@@ -62,10 +62,7 @@ test('ボタンを押している最中に、ほかの人の操作で描き直�
   await expect(count).toHaveText('×3')
 })
 
-// 今のコードでは失敗する。ロビーでは、押している最中でも届いたメッセージですぐ描き直すので、
-// 押したボタンが作成し直されて click が届かない。毎回走らせて失敗することを確認する。ロビーを
-// 差分を当てる形へ移して通るようになると実行が失敗になるので、その時に `test` に直す（#242）。
-test.fail('ロビーでボタンを押している最中に、ほかの人の操作で描き直されても、離すと押した操作が効く', async ({
+test('ロビーでボタンを押している最中に、ほかの人の操作で描き直されても、離すと押した操作が効く', async ({
   browser,
 }) => {
   const a = await join(browser, SCENARIO_SERVER)
@@ -180,9 +177,76 @@ test('日本語入力の変換中に、ほかの人の操作で描き直され�
 
   await ime.send('Input.insertText', { text: '対戦部屋' })
 
-  // 確定すると、待っていた描き直しがかかり、打った文字は作成し直した入力欄に残る。
+  // 確定すると、待っていた描き直しがかかる。入力欄は同じ要素のまま、打った文字とフォーカスが残る。
   await expect(roomCount(a)).toHaveText(String(before + 1))
   await expect(input).toHaveValue('対戦部屋')
+  expect(await state()).toMatchObject({ sameInput: true, focused: true })
+})
+
+test('使用するデッキの一覧を途中までスクロールしている時に、ほかの人が部屋を作っても、位置とフォーカスが残る', async ({
+  browser,
+}) => {
+  const a = await join(browser, SCENARIO_SERVER)
+  const b = await join(browser, SCENARIO_SERVER)
+  // 最初から持っているデッキは 1 つなので、枠の高さを行より小さくしてはみ出させる。
+  await a.addStyleTag({ content: '.lobby .lobby__decks { flex: none; height: 40px; min-height: 0; overflow: auto }' })
+  const list = a.locator('.lobby__decks')
+  const deck = list.getByRole('radio').first()
+  await expect(deck).toBeVisible()
+  expect(await list.evaluate((node) => node.scrollHeight - node.clientHeight)).toBeGreaterThan(10)
+  await deck.evaluate((node: HTMLElement) => node.focus({ preventScroll: true }))
+  await list.evaluate((node) => {
+    node.scrollTop = 10
+  })
+
+  const roomName = uniqueName('デッキ選びの間の部屋')
+  await createRoom(b, roomName)
+  await waitForMessage(a, roomName)
+
+  expect(await list.evaluate((node) => node.scrollTop)).toBe(10)
+  await expect(deck).toBeFocused()
+})
+
+test('名前を決定する画面の入力欄を日本語入力で変換している時に描き直されても、変換が切れない', async ({ browser }) => {
+  // 名前の無い人は用意していないので、対戦サーバとの通信の間に入り、名前を尋ねるメッセージを画面へ送る。
+  let ask = (): void => {}
+  const a = await join(browser, SCENARIO_SERVER, {
+    prepare: (page) =>
+      page.routeWebSocket(
+        (url) => url.port === String(SCENARIO_SERVER.port),
+        (socket) => {
+          socket.connectToServer()
+          ask = () => socket.send(JSON.stringify({ kind: '名前を決めてほしい' }))
+        },
+      ),
+  })
+  ask()
+  const input = a.locator('.naming__input')
+  await input.click()
+  await input.evaluate((node: HTMLInputElement) => {
+    const events: string[] = []
+    Object.assign(window, { composingInput: node, compositionEvents: events })
+    for (const type of ['compositionstart', 'compositionend']) node.addEventListener(type, () => events.push(type))
+  })
+  const ime = await a.context().newCDPSession(a)
+  const compose = (text: string) =>
+    ime.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length })
+  await compose('なまえ')
+  const asked = await a.evaluate(() => window.handled.length)
+
+  ask()
+  await a.waitForFunction((before) => window.handled.length > before, asked)
+  await compose('なまえらん')
+  await ime.send('Input.insertText', { text: '名前欄' })
+
+  await expect(input).toHaveValue('名前欄')
+  await expect(input).toBeFocused()
+  expect(
+    await a.evaluate(() => {
+      const held = window as unknown as { composingInput: HTMLInputElement; compositionEvents: string[] }
+      return { connected: held.composingInput.isConnected, events: held.compositionEvents }
+    }),
+  ).toEqual({ connected: true, events: ['compositionstart', 'compositionend'] })
 })
 
 test('デッキの一覧を途中までスクロールしている時に、ほかの人が部屋を作っても、位置とフォーカスが残る', async ({ browser }) => {
@@ -236,6 +300,7 @@ test('共有のダイアログをスクロールして解説を選択してい�
 })
 
 for (const [name, open, field] of [
+  ['部屋を探す欄', async () => {}, '.lobby__rooms-panel input[type="search"]'],
   [
     'デッキの名前の絞り込み',
     async (page: Page) => page.getByRole('button', { name: 'デッキ一覧' }).click(),
