@@ -392,4 +392,3 @@ test('「…」のメニューの余白をマウスで押した後でも Escape 
   await expect(menu).toHaveCount(0)
   await expect(more).toBeFocused()
 })
-

@@ -89,7 +89,7 @@ export interface LobbyView {
   readonly roomPage: number
   /** コピー・複製・削除の返事を待っているか。重ねて押させない。2 度押すとデッキが 2 つできる。 */
   readonly waiting: boolean
-  /** スマートフォンの並べ方の状態と窓口（ADR-0034）。PC の幅では `undefined`。 */
+  /** スマートフォンの並べ方の状態とメソッド（ADR-0034）。PC の幅では `undefined`。 */
   readonly phone: PhoneControl | undefined
   /** 右の列のお知らせ（ADR-0045）。 */
   readonly notices: LobbyNotices

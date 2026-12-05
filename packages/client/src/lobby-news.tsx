@@ -27,7 +27,7 @@ import type { PhoneControl } from './phone.js'
  * Preact の `key` にする。
  */
 
-/** お知らせの状態と、押した動きを進める窓口。ロビーの描き直しのたびに、呼ぶ側が渡す。 */
+/** お知らせの状態と、押した動きを進めるメソッド。ロビーの描き直しのたびに、呼ぶ側が渡す。 */
 export interface LobbyNotices {
   readonly state: NoticesState
   /** 描き直したあとに 1 度だけ行うフォーカスの置き直し。呼ぶ側が `takePending` で取り出してから渡す。 */
