@@ -1735,7 +1735,7 @@ body {
   font-weight: bold;
 }
 
-/* 絵文字だけのボタン（`render.ts` の `iconButton`）。文字のボタンと並んでも高さが揃うようにする。 */
+/* 絵文字だけのボタン。文字のボタンと並んでも高さが揃うようにする。 */
 .icon-button {
   min-width: 2.2em;
   line-height: 1.2;

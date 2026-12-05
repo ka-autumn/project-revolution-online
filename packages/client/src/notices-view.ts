@@ -41,13 +41,13 @@ export type NoticeWindow =
 export type NoticesPending =
   /** 開いた窓の中へ（全件の窓は選んでいるタブ、中身の窓は題）。 */
   | { readonly kind: '窓の中へ' }
-  /** 閉じた、または一覧へ戻ったので、`key`（`data-keep-focus` の値）の要素へ。`scroll` があれば一覧をその位置へ。 */
+  /** 閉じた、または一覧へ戻ったので、`key` が指す要素（`lobby-news.tsx` の `NoticeFocus`）へ。`scroll` があれば一覧をその位置へ。 */
   | { readonly kind: '元へ'; readonly key: string; readonly scroll: number | undefined }
 
 export interface NoticesState {
   readonly load: NoticesLoad
   readonly window: NoticeWindow | undefined
-  /** 窓を開いた元の押せるものの印（`data-keep-focus` の値）。閉じたとき、手をここへ戻す。 */
+  /** 窓を開いた元の押せるものを指す名前。閉じたとき、フォーカスをここへ戻す。 */
   readonly opener: string | undefined
   readonly pending: NoticesPending | undefined
 }
@@ -67,7 +67,7 @@ export type NoticesAction =
   | { readonly kind: '一覧へ'; readonly opener: string }
   | { readonly kind: '閉じる' }
 
-/** 一覧の中の 1 件の印（`data-keep-focus`）。 */
+/** 一覧の中の 1 件を指す名前。 */
 export function listItemKey(id: string): string {
   return `お知らせ一覧-${id}`
 }

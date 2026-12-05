@@ -94,7 +94,6 @@ import {
 } from './recipe.js'
 import {
   KEEP_FOCUS,
-  KEEP_FOCUS_INSTEAD,
   KEEP_SCROLL,
   actionsElement,
   choiceElement,
@@ -106,11 +105,8 @@ import {
   shownPickerElement,
   choosesFrom,
   duelElement,
-  awaitingElement,
   leaveElement,
   lockForReply,
-  lobbyElement,
-  nameElement,
   overlayElement,
   areaSheetElement,
   askElement,
@@ -122,7 +118,6 @@ import {
 import type {
   AskHandlers,
   BoardPicking,
-  ChosenRules,
   ListZone,
   PeekProps,
   PhoneListOptions,
@@ -170,6 +165,12 @@ import { MyShareList, RecipeList, RecipeNotice, RecipeScreen } from './recipe-sc
 import type { MyShareHandlers, RecipeListHandlers, RecipeViewHandlers } from './recipe-screens.js'
 import { Fragment, h } from 'preact'
 import type { ComponentChild } from 'preact'
+import { AwaitingScreen } from './awaiting-screen.js'
+import { LobbyScreen } from './lobby-screen.js'
+import type { ChosenRules, LobbyScreenProps } from './lobby-screen.js'
+import { NamingScreen } from './naming-screen.js'
+import type { NamingScreenProps } from './naming-screen.js'
+import { StatusLine } from './status-line.js'
 
 /**
  * クライアントの起動点。
@@ -269,13 +270,13 @@ function statusOf(session: Session, link: Link): string | undefined {
     case '繋いでいる':
       return '待っています'
     case '名前を決める':
-      // 名前を決めるところが自分で全部を出す（`nameElement`）ので、上に足す 1 行は要らない。
+      // 名前を決定するところが自分で全部を表示する（`naming-screen.tsx`）ので、上に足す 1 行は要らない。
       return undefined
     case 'ロビー':
-      // ロビーは自分で全部を出す（`lobbyElement`）ので、上に足す 1 行は要らない。
+      // ロビーは自分で全部を表示する（`lobby-screen.tsx`）ので、上に足す 1 行は要らない。
       return undefined
     case '相手を待っている':
-      // 待っている画面が見出しを自分で出す（`awaitingElement`）ので、上に足す 1 行は要らない。
+      // 待っている画面が見出しを自分で表示する（`awaiting-screen.tsx`）ので、上に足す 1 行は要らない。
       return undefined
     case '打っている':
       return session.stage.board === undefined ? '盤面を待っています' : undefined
@@ -402,16 +403,15 @@ function line(className: string, text: string): HTMLElement {
 /**
  * ロビーで押せるものと、打ち込みかけている部屋の名前（#175）。
  *
- * 名前をここに持つのは、画面が丸ごと描き直される（`draw`）ためである。ほかの人が部屋を
- * 作ればロビーが届いて描き直しが起きるので、入力欄に置いたままにすると打ち込みかけが消える。
+ * 打ち込みかけた名前をここに持つのは、ロビーを離れて（デッキ一覧を開く、切断する）戻ると、入力欄が
+ * 作成し直されるためである。
  */
 interface Lobby {
   readonly name: string
   /**
    * 選んでいるデッキ（ADR-0021）。まだ選んでいなければ `undefined`。
    *
-   * 名前と同じ理由でここに持つ。画面は丸ごと描き直されるので、選んだものを `select` に
-   * 置いたままにすると、ほかの人が部屋を作るたびに選び直しになる。
+   * 名前と同じ理由でここに持つ。送る時にも、ここの値を取得する。
    */
   readonly deck: DeckId | undefined
   /** CPU の席に座らせるものとして選んでいるデッキ（#195）。`deck` と同じ理由でここに持つ。 */
@@ -449,8 +449,8 @@ interface Lobby {
 /**
  * 表示名を決めるところで押せるものと、打ち込みかけている名前（ADR-0020）。
  *
- * 打ち込みかけをここに持つのは、部屋の名前と同じ理由である（`Lobby`）。画面は丸ごと描き直され
- * るので、入力欄に置いたままにすると、繋ぎ直しなどで描き直しが起きた時に消える。
+ * 打ち込みかけをここに持つのは、部屋の名前と同じ理由である（`Lobby`）。繋ぎ直しの間はこの画面を
+ * 表示しないので、入力欄に置いたままにすると消える。
  */
 interface Naming {
   readonly draft: string
@@ -484,8 +484,8 @@ interface DeckBuilding {
 /**
  * 描き直す前に手を置いていた要素の印（`render.ts` の `KEEP_FOCUS`）と、打っていた位置。
  *
- * 手を置いていたのは入力欄とは限らない。押して選ぶ行・「…」・タブ・ページ送り・カルーセルも
- * 描き直しで作り直されるので、同じ印で手を戻す。入力欄でなければ、位置は持たない（`null`）。
+ * フォーカスがあったのは入力欄とは限らない。対戦画面は押して選ぶ札やボタンも描き直しで作成し直すので、
+ * 同じ属性でフォーカスを戻す。入力欄でなければ、位置は持たない（`null`）。
  * 手が印の付いた要素に無ければ `undefined`。名前は、入力欄だけだった頃のまま残している。
  */
 interface Typing {
@@ -512,23 +512,11 @@ function typingIn(root: HTMLElement): Typing | undefined {
   }
 }
 
-/**
- * 作り直した要素に、手を戻す。入力欄なら、打っていた位置も戻す。
- *
- * 戻し先が押せなくなっていたら（端のページへ移ったあとの「‹」「›」）、その要素が持つ代わりの印
- * （`KEEP_FOCUS_INSTEAD`）の要素へ移す。押せない要素には手を置けない。
- */
+/** 作成し直した要素に、フォーカスを戻す。入力欄なら、打っていた位置も戻す。 */
 function restoreTyping(root: HTMLElement, typing: Typing | undefined): void {
   if (typing === undefined) return
 
-  const find = (key: string): HTMLElement | undefined =>
-    [...root.querySelectorAll<HTMLElement>('[data-keep-focus]')].find((node) => node.dataset[KEEP_FOCUS] === key)
-
-  let node = find(typing.key)
-  if (node instanceof HTMLButtonElement && node.disabled) {
-    const instead = node.dataset[KEEP_FOCUS_INSTEAD]
-    node = instead === undefined ? undefined : find(instead)
-  }
+  const node = [...root.querySelectorAll<HTMLElement>('[data-keep-focus]')].find((each) => each.dataset[KEEP_FOCUS] === typing.key)
   if (node === undefined) return
 
   node.focus()
@@ -601,8 +589,8 @@ function revealPickedCpuDeck(root: HTMLElement): void {
 }
 
 /**
- * ロビーを出しているか。組むところ・レシピを開いている間や、繋がっていない間は出さない。
- * `draw` が出すかどうかを決めるのと、ロビーの見え方の状態を整えるのが、同じ答えを見る。
+ * ロビーを表示するか。組むところ・レシピを開いている間や、繋がっていない間は表示しない。
+ * 部品へ渡す値を組み立てるところ（`lobbyPropsOf`）と、ロビーの見え方の状態を整えるところが、同じ答えを見る。
  */
 function lobbyIsShown(session: Session, link: Link, builder: Builder): boolean {
   const stage = session.stage
@@ -795,11 +783,7 @@ function buildingDialogsOf(session: Session, link: Link, building: DeckBuilding)
   return [confirm, share]
 }
 
-/**
- * `draw` が組み立てるかたまりの前に置く部品（`screen-root.tsx`、ADR-0078）。デッキ構築の画面、その上に重ねる
- * ダイアログの順に並べる。ダイアログがロビーより前に来る順番は、この並びで保つ。部品へ渡す値の組み立てで
- * 投げたものは、根の部品ではなく、呼ぶ側の `redraw` の `catch` が受け止める。
- */
+/** デッキ構築の画面と、その上に重ねるダイアログ。 */
 function buildingViewOf(session: Session, link: Link, building: DeckBuilding, phone: PhoneControl | undefined): ComponentChild {
   const editor = deckEditorPropsOf(session, link, building, phone)
   const screen = editor === undefined ? buildingListViewOf(session, link, building, phone) : h(DeckEditor, editor)
@@ -808,13 +792,135 @@ function buildingViewOf(session: Session, link: Link, building: DeckBuilding, ph
 }
 
 /**
- * いまの状態を丸ごと描き直す。
+ * 表示名を決定する画面の部品（`naming-screen.tsx`）に渡すもの。表示しない時は `undefined`。名前を決定するまで、
+ * ほかへは進めない（ADR-0020）。ロビーと同じく、送れる間だけ表示する。
+ */
+function namingPropsOf(session: Session, link: Link, naming: Naming): NamingScreenProps | undefined {
+  // 断りの返事は 1 度だけ使う。この画面を表示しない描き直しでも下ろし、後で表示した時に持ち越さない。
+  const refused = naming.takeRefusalArrived()
+  const stage = session.stage
+  if (stage.kind !== '名前を決める' || link.kind !== '繋がっている') return undefined
+
+  return { draft: naming.draft, reason: stage.reason, refused, handlers: { onDraft: naming.onDraft, onDecide: naming.onDecide } }
+}
+
+/** ロビーの部品（`lobby-screen.tsx`）に渡すもの。表示しない時は `undefined`。 */
+function lobbyPropsOf(session: Session, link: Link, lobby: Lobby, building: DeckBuilding, phone: PhoneControl | undefined): LobbyScreenProps | undefined {
+  const stage = session.stage
+  const { builder } = building
+  const pool = session.pool
+  const owned = session.ownedDecks
+  // ロビーは繋がっている間だけ表示する。作成する・入るは送らないと何も起きないので、押せる状態で表示しない。
+  if (stage.kind !== 'ロビー' || !lobbyIsShown(session, link, builder)) return undefined
+
+  // 席に着くのに選ぶのは自分のデッキである（ADR-0021、#194）。既製デッキはデッキを組む
+  // ところでコピーしてから使う。デッキを持てない立て方でだけ、既製デッキがここに並ぶ。
+  const seatable = seatableDecks(session.ownedDecks, stage.presets)
+  // 選んでいるルールに合わないかは、CPU のデッキの選べる・選べないにだけ効く（ADR-0029、#243）。
+  const judged = judgedRulesOf(lobby.rules, stage.restrictions)
+  const shownDecks = lobbyDecks(pool, owned, stage.presets, judged)
+  // 使用するデッキは、使えないカードが入っていなければ選べる。選べないものは選んだ状態にもしない。
+  // 前に選んでいたデッキや、サーバが既定にしたデッキがそれなら、「デッキを選んでください」を表示する。
+  const choosable = choosableDecks(seatable, shownDecks)
+  const chosenDeck = seatedChoice(choosable, lobby.deck, stage.chosen)
+  // 入れるかは、選んでいるデッキをその部屋のルールで判定する。部屋のルールが届いていない（古いサーバ）
+  // なら判定しない。ロビーで選んでいるルールには左右されない。
+  const refusalUnder = (rules: WireRoomRules): HandRefusal | undefined =>
+    joinRefusal(shownDecks, chosenDeck, judgedRulesOfRoom(rules, stage.restrictions))
+  return {
+    view: {
+      own: stage.own,
+      rooms: lobbyView(stage.rooms, refusalUnder),
+      name: lobby.name,
+      decks: shownDecks,
+      // 選んでいなければ、サーバが決定した既定を選んだ状態で表示する。どれを既定にするかを決定するのは
+      // サーバである（ADR-0010）。前に選んだものが残っているかを判定するのもそちらで、ここは
+      // もう無いデッキを選んだ状態にしないだけである。
+      chosenDeck,
+      // CPU の席に座らせるデッキも、選べるのは同じ棚である（#195）。
+      chosenCpuDeck: seatedChoice(choosableDecks(seatable, shownDecks, isCpuChoosable), lobby.cpuDeck, stage.cpuChosen),
+      restrictions: stage.restrictions,
+      rules: lobby.rules,
+      deckPage: lobby.deckPage,
+      menu: lobby.menu,
+      roomTab: lobby.roomTab,
+      roomQuery: lobby.roomQuery,
+      roomPage: lobby.roomPage,
+      waiting: builder.waiting.kind !== '無し',
+      phone,
+      notices: { state: lobby.notices, pending: lobby.noticesPending, send: lobby.onNotices },
+    },
+    handlers: {
+      onCreate: lobby.onCreate,
+      onJoin: lobby.onJoin,
+      onName: lobby.onName,
+      onDeck: lobby.onDeck,
+      onCpuDeck: lobby.onCpuDeck,
+      onFormat: lobby.onFormat,
+      onRestriction: lobby.onRestriction,
+      onDeckPage: lobby.onDeckPage,
+      onMenu: lobby.onMenu,
+      onRoomTab: lobby.onRoomTab,
+      onRoomQuery: lobby.onRoomQuery,
+      onRoomPage: lobby.onRoomPage,
+      ...(building.onBuild === undefined ? {} : { onBuild: building.onBuild }),
+      // 「…」のメニューは、デッキ一覧の各デッキの操作と同じもの（ADR-0029）。組めない立て方では表示しない。
+      ...(building.onBuild === undefined
+        ? {}
+        : {
+            deckActions: {
+              onOpen: building.list.onOpen,
+              onDuplicate: building.list.onDuplicate,
+              onShare: building.list.onShare,
+              onDelete: building.list.onDelete,
+            },
+          }),
+    },
+    makerCatalog: session.makers ?? {},
+  }
+}
+
+/**
+ * `draw` が組み立てるかたまりの前に置く部品（`screen-root.tsx`、ADR-0078）。状態の 1 行、名前を決定する画面、
+ * デッキ構築の画面とそのダイアログ、ロビー、相手を待っている画面の順に並べる。対戦画面はかたまりが後ろに
+ * 組み立てる。ダイアログがロビーより前に来る順番と、状態の 1 行が対戦画面より前に来る順番は、この並びで保つ。
+ * 表示しないものは `undefined` にして位置を変更しないので、前の画面が現れたり消えたりしても、後ろの要素は残る。
+ * 部品へ渡す値の組み立てで投げたものは、根の部品ではなく、呼ぶ側の `redraw` の `catch` が受け止める。
+ */
+function screensOf(
+  session: Session,
+  link: Link,
+  lobby: Lobby,
+  naming: Naming,
+  building: DeckBuilding,
+  phone: PhoneControl | undefined,
+): ComponentChild {
+  const status = statusOf(session, link)
+  const namingProps = namingPropsOf(session, link, naming)
+  const lobbyProps = lobbyPropsOf(session, link, lobby, building, phone)
+  // 待っている間は、やめて戻れる。相手が来ないまま閉じ込められない（#175）。
+  const awaiting = session.stage.kind === '相手を待っている' && link.kind === '繋がっている'
+
+  return h(
+    Fragment,
+    null,
+    status === undefined ? undefined : h(StatusLine, { text: status }),
+    namingProps === undefined ? undefined : h(NamingScreen, namingProps),
+    buildingViewOf(session, link, building, phone),
+    lobbyProps === undefined ? undefined : h(LobbyScreen, lobbyProps),
+    awaiting ? h(AwaitingScreen, { onLeave: lobby.onLeave }) : undefined,
+  )
+}
+
+/**
+ * 対戦画面を、いまの状態から丸ごと描き直す。
  *
  * 差分を当てずに毎回作り直している。盤面も差分ではなくまるごと届く（`wire.ts`）ので、
  * 追いつかせるものが無い。
  *
  * `root` は `#board` そのものではなく、根の部品が持つかたまりの要素（`screen-root.tsx`、ADR-0078）。
- * `board` は `#board` で、かたまりの前に置いた部品（デッキ構築の画面と、その上に重ねるダイアログ）もこの中にある。
+ * ここで組み立てるのは対戦画面と、断られた理由の 1 行である。`board` は `#board` で、かたまりの前に置いた
+ * 部品（`screensOf`）もこの中にある。
  * 根の部品の組み立てとして呼ぶので、投げると根の部品が受け止める。
  *
  * `overlay` は盤面の一部ではなく、いま出す分だけを呼ぶ側（`mount` のタイマー）が渡す。
@@ -830,18 +936,13 @@ function draw(
   overlay: Overlay,
   picking: Picking,
   lobby: Lobby,
-  naming: Naming,
   building: DeckBuilding,
   duel: DuelInteraction,
   phone: PhoneControl | undefined,
   phonePending: PhonePending | undefined,
 ): void {
-  // 打ち込みかけの場所は描き直すと消える。打っていた人には返す（`lobbyElement`）。
   configureCardMetadata(session.makers ?? {})
-  const typing = document.activeElement?.classList.contains('lobby__name') === true
-  // 「これにする」をマウスで押すと手はボタンにあるので、断りの返事による描き直しでは押した経路によらず返す。
-  const refusalArrived = naming.takeRefusalArrived()
-  const typingName = refusalArrived || document.activeElement?.classList.contains('naming__input') === true
+  // 打ち込みかけの場所は描き直すと消える。打っていた人には返す。
   const typingDeck = typingIn(root)
   const scrolled = scrollPositions(root)
   // 対戦画面の手の置き場所（盤面・ダイアログ・一覧）。描き直す前に印を取り、あとで戻す。
@@ -850,110 +951,16 @@ function draw(
   const focusMemory = focusBefore(root)
   root.replaceChildren()
 
-  const status = statusOf(session, link)
-  if (status !== undefined) root.append(line('status', status))
-
-  // 繋がっていない間は打てない。送っても捨てられる（`connection.ts`）ので、押せる形で出さない。
-  // 盤面は出したままにする。 見えているものは切れる前にサーバから届いたもので、読むぶんには
+  // 繋がっていない間は打てない。送っても捨てられる（`connection.ts`）ので、押せる状態で表示しない。
+  // 盤面は表示したままにする。見えているものは切れる前にサーバから届いたもので、読む分には
   // 正しい。繋ぎ直せばいまの盤面が届いて置き換わる（ADR-0016）。
   const connected = link.kind === '繋がっている'
 
   const stage = session.stage
-  // 名前を決めるまで、ほかへは進めない（ADR-0020）。ロビーと同じく、送れる間だけ出す。
-  if (stage.kind === '名前を決める' && connected) {
-    root.append(nameElement(naming.draft, stage.reason, { onDraft: naming.onDraft, onDecide: naming.onDecide }))
-    // 描き直しで打ち込みかけの場所を見失わないように、打っていた人には返す。
-    // 画面に置いた後でなければ、フォーカスは移らない。
-    const input = root.querySelector<HTMLInputElement>('.naming__input')
-    if (typingName && input !== null) {
-      input.focus()
-      input.setSelectionRange(input.value.length, input.value.length)
-    }
-  }
-
-  // デッキ構築の画面と、その上に重ねるダイアログは、かたまりの前に置く部品が描く
-  // （`buildingViewOf`）。ここは、ロビーを表示するかと、ロビーに渡すものを決定する。
+  // 組むところを開いているか。断られた理由を、ここで表示するかを決定する。
   const { builder } = building
-  const pool = session.pool
-  const owned = session.ownedDecks
   const builderOpen =
-    stage.kind === 'ロビー' && connected && builder.screen !== '閉じている' && pool !== undefined && owned !== undefined
-
-  // ロビーは繋がっている間だけ出す。作る・入るは送らないと何も起きないので、押せる形で出さない。
-  if (stage.kind === 'ロビー' && lobbyIsShown(session, link, builder)) {
-    // 席に着くのに選ぶのは自分のデッキである（ADR-0021、#194）。既製デッキはデッキを組む
-    // ところでコピーしてから使う。デッキを持てない立て方でだけ、既製デッキがここに並ぶ。
-    const seatable = seatableDecks(session.ownedDecks, stage.presets)
-    // 選んでいるルールに合わないかは、CPU のデッキの選べる・選べないにだけ効く（ADR-0029、#243）。
-    const judged = judgedRulesOf(lobby.rules, stage.restrictions)
-    const shownDecks = lobbyDecks(pool, owned, stage.presets, judged)
-    // 使用するデッキは、使えないカードが入っていなければ選べる。選べないものは選んだ状態にもしない——
-    // 前に選んでいたデッキや、サーバが既定にしたデッキがそれなら、「デッキを選んでください」を出す。
-    const choosable = choosableDecks(seatable, shownDecks)
-    const chosenDeck = seatedChoice(choosable, lobby.deck, stage.chosen)
-    // 入れるかは、選んでいるデッキをその部屋のルールで判定する。部屋のルールが届いていない（古いサーバ）
-    // なら判定しない。ロビーで選んでいるルールには左右されない。
-    const refusalUnder = (rules: WireRoomRules): HandRefusal | undefined =>
-      joinRefusal(shownDecks, chosenDeck, judgedRulesOfRoom(rules, stage.restrictions))
-    root.append(
-      lobbyElement(
-        {
-          own: stage.own,
-          rooms: lobbyView(stage.rooms, refusalUnder),
-          name: lobby.name,
-          decks: shownDecks,
-          // 選んでいなければ、サーバが決めた既定を選んだ状態で出す。どれを既定にするかを決めるのは
-          // サーバである（ADR-0010）——前に選んだものが残っているかを見るのもそちらで、ここは
-          // もう無いデッキを選んだ状態にしないだけである。
-          chosenDeck,
-          // CPU の席に座らせるデッキも、選べるのは同じ棚である（#195）。
-          chosenCpuDeck: seatedChoice(choosableDecks(seatable, shownDecks, isCpuChoosable), lobby.cpuDeck, stage.cpuChosen),
-          restrictions: stage.restrictions,
-          rules: lobby.rules,
-          deckPage: lobby.deckPage,
-          menu: lobby.menu,
-          roomTab: lobby.roomTab,
-          roomQuery: lobby.roomQuery,
-          roomPage: lobby.roomPage,
-          waiting: builder.waiting.kind !== '無し',
-          phone,
-          notices: { state: lobby.notices, pending: lobby.noticesPending, send: lobby.onNotices },
-        },
-        {
-          onCreate: lobby.onCreate,
-          onJoin: lobby.onJoin,
-          onName: lobby.onName,
-          onDeck: lobby.onDeck,
-          onCpuDeck: lobby.onCpuDeck,
-          onFormat: lobby.onFormat,
-          onRestriction: lobby.onRestriction,
-          onDeckPage: lobby.onDeckPage,
-          onMenu: lobby.onMenu,
-          onRoomTab: lobby.onRoomTab,
-          onRoomQuery: lobby.onRoomQuery,
-          onRoomPage: lobby.onRoomPage,
-          ...(building.onBuild === undefined ? {} : { onBuild: building.onBuild }),
-          // 「…」のメニューは、デッキ一覧の各デッキの操作と同じもの（ADR-0029）。組めない立て方では出さない。
-          ...(building.onBuild === undefined
-            ? {}
-            : {
-                deckActions: {
-                  onOpen: building.list.onOpen,
-                  onDuplicate: building.list.onDuplicate,
-                  onShare: building.list.onShare,
-                  onDelete: building.list.onDelete,
-                },
-              }),
-        },
-        typing,
-      ),
-    )
-  }
-
-  // 待っている間は、やめて戻れる。相手が来ないまま閉じ込められない（#175）。
-  if (stage.kind === '相手を待っている' && connected) {
-    root.append(awaitingElement(lobby.onLeave))
-  }
+    stage.kind === 'ロビー' && connected && builder.screen !== '閉じている' && session.pool !== undefined && session.ownedDecks !== undefined
 
   if (stage.kind === '打っている' && stage.board !== undefined) {
     const board = stage.board
@@ -1566,7 +1573,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   let chosenFormat: DuelFormat | undefined
   let chosenRestriction: RestrictionChoice | undefined
   // ロビーの見え方の状態（ADR-0029）。使用するデッキのページ、開いている「…」のメニュー、
-  // 対戦部屋一覧のタブ・探す文字・ページ。画面は丸ごと描き直されるので、ここに持つ。
+  // 対戦部屋一覧のタブ・探す文字・ページ。ロビーを離れて戻っても残すので、ここに持つ。
   let lobbyDeckPage = 0
   let lobbyMenu: DeckId | undefined
   let lobbyRoomTab: RoomTab = 'すべて'
@@ -1576,8 +1583,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   let phoneState: PhoneState = initialPhone()
   // 右の列のお知らせ（ADR-0045）。ロビーを出した時に 1 度だけ置き場から取りに行き、取れたら描き直す。
   // 置き場の URL はビルド時に渡す（`VITE_NOTICES_URL`、`env.d.ts`）。無ければ取りに行かない。
-  // 取れた時の描き直しは、押している最中なら手を離すまで待つ。待たないと、押した要素が click の前に
-  // 作り直され、押したことが消える（`onEditNameLeave` と同じ扱い）。
+  // 取れた時の描き直しは、押している最中なら手を離すまで待つ（`onEditNameLeave` と同じ扱い）。
   const noticesFeed = createNoticesFeed({
     url: import.meta.env.VITE_NOTICES_URL,
     onChange: () => {
@@ -2443,7 +2449,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       roomName = name
     },
     onDeck: (deck) => {
-      // 押して選ぶ行（`render.ts` の `deckRowElement`）は、選んだ印を描き直して出す。
+      // 押して選ぶ行（`lobby-decks.tsx`）は、選んだ行を描き直して表示する。
       chosenDeck = deck
       redraw()
     },
@@ -2525,13 +2531,14 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       }
       const phone: PhoneControl | undefined = isPhoneWidth() ? phoneControl() : undefined
       const deckBuilding = building()
-      const component = buildingViewOf(session, link, deckBuilding, phone)
+      const lobbyControls = lobby()
+      const component = screensOf(session, link, lobbyControls, naming(), deckBuilding, phone)
       let drawn = false
       showScreen(root, {
         kind: 'かたまり',
         component,
         build: (chunk) => {
-          draw(chunk, root, session, link, connection, overlay, picking(), lobby(), naming(), deckBuilding, duelInteraction(), phone, pending)
+          draw(chunk, root, session, link, connection, overlay, picking(), lobbyControls, deckBuilding, duelInteraction(), phone, pending)
           drawn = true
         },
       })

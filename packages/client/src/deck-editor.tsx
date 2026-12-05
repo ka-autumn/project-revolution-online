@@ -7,7 +7,8 @@ import { Star } from './card-icons.js'
 import { DECK_DESCRIPTION_LIMIT, DECK_NAME_LIMIT } from './deck-builder.js'
 import type { AutoDeckLabel, CardDetail, CheckView, DeckEditorModal, DeckRow, LevelBar, PoolRow, PoolView, TypeCount } from './deck-builder.js'
 import { LabelList } from './deck-labels.js'
-import { PHONE_BACKDROP, phonePanelId, phoneTabId, rulesSummaryOf, tabAfterKey } from './phone.js'
+import { PhoneBackdrop, PhoneClose, phoneSheetAttributes, phoneSheetEscape, PhoneTabs, phoneTabpanelAttributes, PhoneToggle, usePhoneTabpanelRef } from './phone-parts.js'
+import { rulesSummaryOf } from './phone.js'
 import type { BuilderTab, PhoneControl } from './phone.js'
 import { builderSight } from './phone-scroll.js'
 import { PoolDetailContent, PoolDetailPanel } from './pool-detail.js'
@@ -17,7 +18,7 @@ import { COLORLESS, isFiltering, typeShownAs } from './pool-filter.js'
 import type { FilterChoices, PoolFilter } from './pool-filter.js'
 import { CardRow, PoolList, UnusableCardRow, ViewSwitch } from './pool-list.js'
 import type { OnPreview } from './pool-list.js'
-import type { ChosenRules, LobbyHandlers } from './render.js'
+import type { ChosenRules, LobbyHandlers } from './lobby-screen.js'
 import { RulesPicker } from './rules-picker.js'
 
 /*
@@ -115,74 +116,6 @@ export interface DeckEditorView {
 /** デッキ構築のタブの並びの名前。タブと中身の両方が同じ名前で結ぶ。 */
 const BUILDER_TABS = 'デッキ構築'
 
-/* ---------- スマートフォンの並べ方でだけ表示する部品（ADR-0034、`phone.ts`） ---------- */
-
-/** 畳んだ欄を開閉する、幅いっぱいのボタン。 */
-export function PhoneToggle({ label, open, className, onPress }: { readonly label: string; readonly open: boolean; readonly className: string; readonly onPress: () => void }) {
-  return (
-    <button class={`choice__button phone-only phone-toggle ${className}`} aria-expanded={open} onClick={onPress}>
-      <span class="">{label}</span>
-      <span class="phone-toggle__mark" aria-hidden="true">
-        {open ? '▲' : '▼'}
-      </span>
-    </button>
-  )
-}
-
-/**
- * 「カードを探す」「デッキ」のタブ。押したタブが選ばれ、左右の矢印・Home・End で移る。矢印で移った時は、
- * 移った先のタブへフォーカスを移す。
- */
-function BuilderTabs({ count, current, onChoose }: { readonly count: number; readonly current: BuilderTab; readonly onChoose: (tab: BuilderTab) => void }) {
-  const tabs: readonly { readonly value: BuilderTab; readonly label: string; readonly panels: number }[] = [
-    { value: '探す', label: 'カードを探す', panels: 2 },
-    { value: 'デッキ', label: `デッキ（${count} 枚）`, panels: 1 },
-  ]
-  const nodes = useRef(new Map<BuilderTab, HTMLButtonElement>())
-  const moveTo = useRef<BuilderTab | undefined>(undefined)
-  // 選んだタブでの描き直しが済んでから移す。移る先が Tab で止まれる（`tabIndex` が 0 になる）のは、その後である。
-  useLayoutEffect(() => {
-    const to = moveTo.current
-    if (to === undefined) return
-    moveTo.current = undefined
-    nodes.current.get(to)?.focus()
-  })
-
-  return (
-    <div class="phone-only deckbuild__tabs" role="tablist" aria-label={BUILDER_TABS}>
-      {tabs.map((tab) => (
-        <button
-          key={tab.value}
-          ref={(node: HTMLButtonElement | null) => {
-            if (node !== null) nodes.current.set(tab.value, node)
-          }}
-          class="choice__button phone-tab"
-          id={phoneTabId(BUILDER_TABS, tab.value)}
-          role="tab"
-          aria-controls={Array.from({ length: tab.panels }, (_, at) => phonePanelId(BUILDER_TABS, tab.value, at)).join(' ')}
-          aria-selected={tab.value === current}
-          tabIndex={tab.value === current ? 0 : -1}
-          onClick={() => onChoose(tab.value)}
-          onKeyDown={(event) => {
-            const to = tabAfterKey(
-              tabs.map((each) => each.value),
-              tab.value,
-              event.key,
-            )
-            if (to === undefined) return
-
-            event.preventDefault()
-            moveTo.current = to
-            onChoose(to)
-          }}
-        >
-          {tab.label}
-        </button>
-      ))}
-    </div>
-  )
-}
-
 /** 3 つの列の 1 つ。スマートフォンでは、`tab` のタブが表示する中身の `at` 番目の塊になる。 */
 function Column({ className, phone, tab, at, children }: {
   readonly className: string
@@ -191,13 +124,8 @@ function Column({ className, phone, tab, at, children }: {
   readonly at: number
   readonly children: ComponentChildren
 }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const marks =
-    phone === undefined ? {} : { id: phonePanelId(BUILDER_TABS, tab, at), role: 'tabpanel' as const, 'aria-labelledby': phoneTabId(BUILDER_TABS, tab) }
-  // 幅が PC に戻った時、Preact は `id` を空にするだけで属性を残すので、取り除く。
-  useLayoutEffect(() => {
-    if (phone === undefined) ref.current!.removeAttribute('id')
-  })
+  const ref = usePhoneTabpanelRef<HTMLDivElement>(phone)
+  const marks = phoneTabpanelAttributes(phone, BUILDER_TABS, tab, at)
 
   return (
     <div ref={ref} class={`column ${className}`} {...marks}>
@@ -565,19 +493,8 @@ function CardSheet({ cardKey, detail, view, handlers, phone, makerCatalog }: {
 
   return (
     <>
-      {/* シートの外を暗くした背面。押すと閉じる。 */}
-      <div class={`phone-only phone-sheet-backdrop ${PHONE_BACKDROP}`} onClick={close} />
-      <section
-        class="phone-sheet"
-        role="dialog"
-        aria-modal="true"
-        aria-label={`「${detail.name}」の詳細`}
-        tabIndex={-1}
-        data-phone-sheet=""
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') close()
-        }}
-      >
+      <PhoneBackdrop onClose={close} />
+      <section class="phone-sheet" {...phoneSheetAttributes(`「${detail.name}」の詳細`)} onKeyDown={phoneSheetEscape(close)}>
         <div class="detail">
           <PoolDetailContent detail={detail} makerCatalog={makerCatalog} />
         </div>
@@ -590,9 +507,7 @@ function CardSheet({ cardKey, detail, view, handlers, phone, makerCatalog }: {
             1 枚入れる
           </button>
         </div>
-        <button class="choice__button phone-sheet__close" onClick={close}>
-          閉じる
-        </button>
+        <PhoneClose label="閉じる" onClose={close} />
       </section>
     </>
   )
@@ -630,8 +545,13 @@ export function DeckEditor({ view, handlers, makerCatalog, expansionCodes }: Dec
     <div class={phone === undefined ? 'deckbuild' : `deckbuild deckbuild--tab-${phone.state.builderTab}`}>
       <EditorTopbar view={view} handlers={handlers} />
       {phone !== undefined && (
-        <BuilderTabs
-          count={view.count}
+        <PhoneTabs<BuilderTab>
+          name={BUILDER_TABS}
+          className="deckbuild__tabs"
+          tabs={[
+            { value: '探す', label: 'カードを探す', panels: 2 },
+            { value: 'デッキ', label: `デッキ（${view.count} 枚）`, panels: 1 },
+          ]}
           current={phone.state.builderTab}
           // 押した時点のページの見え方を渡す。スクロールの置き直しは、描き直したあとに `index.ts` が行う。
           onChoose={(tab) => phone.send({ kind: 'デッキ構築のタブ', tab, sight: builderSight() })}
