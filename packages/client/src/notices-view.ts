@@ -1,8 +1,9 @@
 /**
  * ロビーのお知らせの、取り方と窓の状態（ADR-0045、ADR-0029）。
  *
- * 画面は丸ごと描き直される（`index.ts` の `draw`）ので、取れた結果と、開いている窓・絞り込み・
- * 手の置き直しはここに持つ。描く側（`render.ts`）は読むだけで、押した動きは `reduceNotices` で進める。
+ * お知らせの部品は、デッキ構築を開くなどでロビーを離れると取り除かれ、戻ると作成し直される。取得した結果と、
+ * 開いている窓・絞り込み・フォーカスの移し先は、部品の外のここに持つ。描く側（`lobby-news.tsx`）は参照する
+ * だけで、押した操作は `reduceNotices` で状態を進める。
  *
  * 形の読み取りは `@revolution/notices` の `readNotices` に任せる。ここでは別の判定を作らず、読めた件だけを使う。
  */
@@ -41,13 +42,13 @@ export type NoticeWindow =
 export type NoticesPending =
   /** 開いた窓の中へ（全件の窓は選んでいるタブ、中身の窓は題）。 */
   | { readonly kind: '窓の中へ' }
-  /** 閉じた、または一覧へ戻ったので、`key`（`data-keep-focus` の値）の要素へ。`scroll` があれば一覧をその位置へ。 */
+  /** 閉じた、または一覧へ戻ったので、`key` が指す要素（`lobby-news.tsx` の `NoticeFocus`）へ。`scroll` があれば一覧をその位置へ。 */
   | { readonly kind: '元へ'; readonly key: string; readonly scroll: number | undefined }
 
 export interface NoticesState {
   readonly load: NoticesLoad
   readonly window: NoticeWindow | undefined
-  /** 窓を開いた元の押せるものの印（`data-keep-focus` の値）。閉じたとき、手をここへ戻す。 */
+  /** 窓を開いた元の押せるものを指す名前。閉じたとき、フォーカスをここへ戻す。 */
   readonly opener: string | undefined
   readonly pending: NoticesPending | undefined
 }
@@ -67,7 +68,7 @@ export type NoticesAction =
   | { readonly kind: '一覧へ'; readonly opener: string }
   | { readonly kind: '閉じる' }
 
-/** 一覧の中の 1 件の印（`data-keep-focus`）。 */
+/** 一覧の中の 1 件を指す名前。 */
 export function listItemKey(id: string): string {
   return `お知らせ一覧-${id}`
 }

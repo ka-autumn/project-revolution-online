@@ -1,7 +1,7 @@
 import type { DeckId, MakerCatalog } from '@revolution/engine'
 
-import { LEVEL_ICON_URL, PoolCard } from './card-face.js'
-import { PhoneToggle } from './deck-editor.js'
+import { BackCard, LEVEL_ICON_URL, PoolCard } from './card-face.js'
+import { PhoneToggle } from './phone-parts.js'
 import type { AutoDeckLabel, DeckColor, OwnedDeckRow, PresetRow } from './deck-builder.js'
 import { LabelIcons, LabelList } from './deck-labels.js'
 import { ColorChipContent, FilterRow } from './filter-chips.js'
@@ -137,15 +137,6 @@ function DeckSearchPanel({ view, handlers }: Pick<DeckListProps, 'view' | 'handl
         />
       </div>
     </section>
-  )
-}
-
-/** 裏面。表紙のカードが決まらない時に表示する。 */
-function BackCard() {
-  return (
-    <div class="card card--back">
-      <div class="card__face" />
-    </div>
   )
 }
 

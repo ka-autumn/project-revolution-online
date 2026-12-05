@@ -4,7 +4,7 @@ import { primaryColorOf } from './view-model.js'
 
 /*
  * カードの面の外に添える文の部品（ADR-0027・ADR-0043・ADR-0078）。デッキ構築では部品を直に並べ、
- * 対戦画面とレシピは `render.ts` の橋渡しを通して使う。
+ * 対戦画面は `render.ts` の橋渡しを通して使う。
  */
 
 /** フレーバーの文。 */

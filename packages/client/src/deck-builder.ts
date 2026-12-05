@@ -23,7 +23,7 @@ import type {
 import { COLORLESS, emptyFilter } from './pool-filter.js'
 import type { PoolFilter } from './pool-filter.js'
 import type { SharingState } from './recipe.js'
-import type { ChosenRules } from './render.js'
+import type { ChosenRules } from './lobby-screen.js'
 import { squareLabel, triggerIconLabel } from './view-model.js'
 import type { DetailRow, HandRefusal } from './view-model.js'
 

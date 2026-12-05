@@ -1,11 +1,11 @@
 import { DUEL_FORMATS } from '@revolution/engine'
 import type { DuelFormat, RestrictionChoice, WireRestrictionList } from '@revolution/engine'
 
-import type { ChosenRules } from './render.js'
+import type { ChosenRules } from './lobby-screen.js'
 
 /*
- * 作成する部屋のルール・組むデッキのルールを選ぶ部品（ADR-0021・ADR-0078）。デッキ構築と共有のダイアログは部品を直に並べ、
- * ロビーは `render.ts` の橋渡しを通して使う。
+ * 作成する部屋のルール・組むデッキのルールを選ぶ部品（ADR-0021・ADR-0078）。ロビー・デッキ構築・共有の
+ * ダイアログで使う。
  */
 
 /** 禁止／制限リストを当てないことを指す `select` の値。リストの識別子とは重ならない——リストは番号で指す。 */
@@ -23,8 +23,6 @@ export interface RulesPickerProps {
   readonly onFormat: (format: DuelFormat) => void
   readonly onRestriction: (restriction: RestrictionChoice) => void
   readonly caption?: string | undefined
-  /** 作成し直す画面で、フォーカスを戻すための名前（`render.ts` の `KEEP_FOCUS`）の前半。 */
-  readonly focusKey?: string | undefined
 }
 
 /**
@@ -32,7 +30,7 @@ export interface RulesPickerProps {
  *
  * 形式が 1 つしか無くても表示する。どの形式で打つ部屋かは、部屋を作成する人にも分かっていなければならない。
  */
-export function RulesPicker({ restrictions, chosen, onFormat, onRestriction, caption, focusKey }: RulesPickerProps) {
+export function RulesPicker({ restrictions, chosen, onFormat, onRestriction, caption }: RulesPickerProps) {
   return (
     <div class="lobby__rules">
       {caption !== undefined && <p class="lobby__rules-caption">{caption}</p>}
@@ -40,7 +38,6 @@ export function RulesPicker({ restrictions, chosen, onFormat, onRestriction, cap
         <span class="lobby__rule-label">形式</span>
         <select
           class="lobby__rule-select"
-          {...(focusKey === undefined ? {} : { 'data-keep-focus': `${focusKey}-形式` })}
           onChange={(event) => {
             const format = DUEL_FORMATS.find((each) => each === event.currentTarget.value)
             if (format !== undefined) onFormat(format)
@@ -58,7 +55,6 @@ export function RulesPicker({ restrictions, chosen, onFormat, onRestriction, cap
         <span class="lobby__rule-label">禁止／制限リスト</span>
         <select
           class="lobby__rule-select"
-          {...(focusKey === undefined ? {} : { 'data-keep-focus': `${focusKey}-リスト` })}
           onChange={(event) => {
             const value = event.currentTarget.value
             if (value === UNRESTRICTED_VALUE) return onRestriction({ kind: '制限なし' })

@@ -77,6 +77,8 @@ export async function releasePlayers(): Promise<void> {
 
 export interface PlayerOptions {
   readonly viewport?: { readonly width: number; readonly height: number }
+  /** 画面を開く前に行う準備。 */
+  readonly prepare?: (page: Page) => Promise<void>
 }
 
 /** 別のコンテキストで、ログイン済みの人として画面を開き、ロビーに着く。 */
@@ -86,6 +88,9 @@ export async function join(browser: Browser, server: GameServer, options: Player
   // Cookie はポートを区別しないので、`localhost` に置けば対戦サーバとの握手に付く。
   await context.addCookies([{ name: SESSION_COOKIE, value: takeSession(server), domain: 'localhost', path: '/' }])
   const page = await context.newPage()
+  // 通信の間に入る準備は、下の仕込みより先に行う。後にすると、仕込んだ `WebSocket` が置き換えられて、
+  // 受け取ったメッセージを書き留められない。
+  await options.prepare?.(page)
   await page.addInitScript(() => {
     window.handled = []
     const Original = window.WebSocket

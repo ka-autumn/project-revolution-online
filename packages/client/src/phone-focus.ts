@@ -9,15 +9,10 @@
  * - 開いた直後は手をシートの中へ、閉じた直後は開いた元の押せるものへ移す。それ以外の描き直しでは動かさない
  *   （シートの中の手は、要素が残る画面ではそのまま残り、作成し直す画面では `KEEP_FOCUS` が戻す）。
  */
-import { PHONE_BACKDROP, PHONE_OPENER, PHONE_SHEET, type PhonePending } from './phone.js'
+import { dataAttributeNameOf, PHONE_BACKDROP, PHONE_OPENER, PHONE_SHEET, type PhonePending } from './phone.js'
 
-const SHEET = `[data-${dashed(PHONE_SHEET)}]`
-const OPENER = `[data-${dashed(PHONE_OPENER)}]`
-
-/** `dataset` の名前（camelCase）を、属性の名前（`data-` の後ろ）にする。 */
-function dashed(name: string): string {
-  return name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)
-}
+const SHEET = `[${dataAttributeNameOf(PHONE_SHEET)}]`
+const OPENER = `[${dataAttributeNameOf(PHONE_OPENER)}]`
 
 /** `blockBehind` が操作できなくした要素。 */
 let blocked: HTMLElement[] = []
