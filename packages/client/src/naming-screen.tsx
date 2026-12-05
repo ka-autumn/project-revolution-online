@@ -23,7 +23,7 @@ export interface NamingScreenProps {
  * 表示名を決定するところ（ADR-0020・ADR-0078）。決定するまで、ほかへは進めない。
  *
  * ここにルールの判断は無い。上限を入力欄に持たせているのは打ち込みかけを切るためだけで、
- * 断るのはサーバである（ADR-0010）。通らなかった理由も、こちらで作らずに届いたものを表示する。
+ * 断るのはサーバである（ADR-0010）。通らなかった理由も、こちらで作成せずに届いたものを表示する。
  */
 export function NamingScreen({ draft, reason, refused, handlers }: NamingScreenProps) {
   const input = useRef<HTMLInputElement>(null)

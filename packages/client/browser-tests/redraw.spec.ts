@@ -183,7 +183,7 @@ test('日本語入力の変換中に、ほかの人の操作で描き直され�
   expect(await state()).toMatchObject({ sameInput: true, focused: true })
 })
 
-test('使用するデッキの一覧を途中までスクロールしている時に、ほかの人が部屋を作っても、位置とフォーカスが残る', async ({
+test('使用するデッキの一覧を途中までスクロールしている時に、ほかの人が部屋を作成しても、位置とフォーカスが残る', async ({
   browser,
 }) => {
   const a = await join(browser, SCENARIO_SERVER)
