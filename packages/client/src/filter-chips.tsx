@@ -5,8 +5,7 @@ import type { DeckColor } from './deck-builder.js'
 import { COLORLESS, toggled } from './pool-filter.js'
 
 /*
- * 絞り込みの選択肢の部品（ADR-0028・ADR-0078）。デッキ構築では部品を直に並べ、デッキ一覧・共有の
- * ダイアログ・レシピの一覧は `render.ts` の橋渡しを通して使う。
+ * 絞り込みの選択肢の部品（ADR-0028・ADR-0078）。デッキ構築の画面とダイアログは部品を直に並べる。
  */
 
 /** 絞り込みの値 1 つ。選んでいるものは、色だけでなく太さでも分かる（`chip--選択中`、`aria-pressed` にも反映される）。 */

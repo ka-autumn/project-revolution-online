@@ -4,8 +4,8 @@ import { LEVEL_ICON_URL } from './card-face.js'
 import type { AutoDeckLabel } from './deck-builder.js'
 
 /*
- * デッキの中身から自動で付くラベルの部品（ADR-0028・ADR-0078）。デッキ構築では部品を直に並べ、ロビーと
- * デッキ一覧は `render.ts` の橋渡しを通して使う。
+ * デッキの中身から自動で付くラベルの部品（ADR-0028・ADR-0078）。デッキ構築では部品を直に並べ、ロビーは
+ * `render.ts` の橋渡しを通して使う。
  */
 
 /** ラベルの中身を表す絵文字（ADR-0028）。色の構成は色のアイコンで表すので、ここには多色だけを持つ。 */

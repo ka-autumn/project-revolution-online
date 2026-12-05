@@ -4,6 +4,7 @@ import {
   createRoom,
   join,
   openDeckEditor,
+  openShareDialog,
   releasePlayers,
   seatWaitingPlayer,
   uniqueName,
@@ -182,4 +183,120 @@ test('日本語入力の変換中に、ほかの人の操作で描き直され�
   // 確定すると、待っていた描き直しがかかり、打った文字は作成し直した入力欄に残る。
   await expect(roomCount(a)).toHaveText(String(before + 1))
   await expect(input).toHaveValue('対戦部屋')
+})
+
+test('デッキの一覧を途中までスクロールしている時に、ほかの人が部屋を作っても、位置とフォーカスが残る', async ({ browser }) => {
+  const a = await join(browser, SCENARIO_SERVER)
+  const b = await join(browser, SCENARIO_SERVER)
+  await a.getByRole('button', { name: 'デッキ一覧' }).click()
+  // 最初から持っているデッキは 1 つで、画面を低くしただけでは枠からはみ出さないので、枠の高さを小さくする。
+  await a.addStyleTag({ content: '.deckbuild--list .decklist { flex: none; height: 80px }' })
+  const list = a.locator('.deckbuild--list .decklist')
+  await expect(list.locator('.deckcard')).toHaveCount(1)
+  expect(await list.evaluate((node) => node.scrollHeight - node.clientHeight)).toBeGreaterThan(20)
+  const search = a.getByRole('searchbox', { name: 'デッキの名前で探す' })
+  await search.focus()
+  await list.evaluate((node) => {
+    node.scrollTop = 20
+  })
+
+  const roomName = uniqueName('一覧の間の部屋')
+  await createRoom(b, roomName)
+  await waitForMessage(a, roomName)
+
+  expect(await list.evaluate((node) => node.scrollTop)).toBe(20)
+  await expect(search).toBeFocused()
+})
+
+test('共有のダイアログをスクロールして解説を選択している時に、ほかの人が部屋を作っても、位置と選択範囲が残る', async ({
+  browser,
+}) => {
+  const a = await join(browser, SCENARIO_SERVER)
+  const b = await join(browser, SCENARIO_SERVER)
+  await openShareDialog(a)
+  // スマートフォンの幅で画面を低くして、ダイアログの中をはみ出させる。
+  await a.setViewportSize({ width: 390, height: 420 })
+  const box = a.locator('.confirm__box.share')
+  const description = a.getByRole('textbox', { name: '共有する解説' })
+  await description.fill('打ちかけの解説')
+  await description.evaluate((node: HTMLTextAreaElement) => node.setSelectionRange(2, 5))
+  expect(await box.evaluate((node) => node.scrollHeight - node.clientHeight)).toBeGreaterThan(20)
+  await box.evaluate((node) => {
+    node.scrollTop = 20
+  })
+
+  const roomName = uniqueName('共有の間の部屋')
+  await createRoom(b, roomName)
+  await waitForMessage(a, roomName)
+
+  expect(await box.evaluate((node) => node.scrollTop)).toBe(20)
+  await expect(description).toBeFocused()
+  await expect(description).toHaveValue('打ちかけの解説')
+  expect(await description.evaluate((node: HTMLTextAreaElement) => [node.selectionStart, node.selectionEnd])).toEqual([2, 5])
+})
+
+for (const [name, open, field] of [
+  [
+    'デッキの名前の絞り込み',
+    async (page: Page) => page.getByRole('button', { name: 'デッキ一覧' }).click(),
+    '.deckbuild--list input[type="search"]',
+  ],
+  ['共有する名前', openShareDialog, '.share__name'],
+  ['共有する解説', openShareDialog, '.share__description'],
+] as const) {
+  test(`${name}を日本語入力で変換している時に、ほかの人の操作で描き直されても、変換が切れない`, async ({ browser }) => {
+    const a = await join(browser, SCENARIO_SERVER)
+    const b = await join(browser, SCENARIO_SERVER)
+    await open(a)
+    const input = a.locator(field)
+    await input.fill('')
+    await input.evaluate((node: HTMLInputElement) => {
+      const events: string[] = []
+      Object.assign(window, { composingInput: node, compositionEvents: events })
+      for (const type of ['compositionstart', 'compositionend']) node.addEventListener(type, () => events.push(type))
+    })
+    const ime = await a.context().newCDPSession(a)
+    const compose = (text: string) =>
+      ime.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length })
+    await compose('たいせん')
+
+    const roomName = uniqueName('変換中の部屋')
+    await createRoom(b, roomName)
+    await waitForMessage(a, roomName)
+    await compose('たいせんよう')
+    await ime.send('Input.insertText', { text: '対戦用' })
+
+    await expect(input).toHaveValue('対戦用')
+    await expect(input).toBeFocused()
+    expect(
+      await a.evaluate(() => {
+        const held = window as unknown as { composingInput: HTMLInputElement; compositionEvents: string[] }
+        return { connected: held.composingInput.isConnected, events: held.compositionEvents }
+      }),
+    ).toEqual({ connected: true, events: ['compositionstart', 'compositionend'] })
+  })
+}
+
+test('確認の問いの文をマウスで押した後でも Escape でやめられ、枠にフォーカスの枠線は表示されない', async ({ browser }) => {
+  const a = await join(browser, SCENARIO_SERVER)
+  await a.getByRole('button', { name: 'デッキ一覧' }).click()
+  await a.getByRole('button', { name: /を削除する/ }).click()
+  const box = a.getByRole('alertdialog')
+  await expect(box.getByRole('button').first()).toBeFocused()
+  const outlineOf = () =>
+    box.evaluate((node) => {
+      const style = getComputedStyle(node)
+      return { focusVisible: node.matches(':focus-visible'), outline: style.outlineStyle, border: style.borderColor, shadow: style.boxShadow }
+    })
+  const before = await outlineOf()
+
+  await a.locator('.confirm__message').click()
+
+  await expect(box).toBeFocused()
+  expect(await outlineOf()).toEqual(before)
+  expect(before.outline).toBe('none')
+
+  await a.keyboard.press('Escape')
+
+  await expect(box).toHaveCount(0)
 })

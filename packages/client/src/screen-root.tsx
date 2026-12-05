@@ -21,7 +21,7 @@ export type Screen =
       readonly build: (chunk: HTMLElement) => void
       /**
        * かたまりの前に置く部品。部品の要素は描き直しをまたいで残る。部品へ移した画面を渡し、かたまりには
-       * 残り（重ねて表示するダイアログなど）を組み立てる。
+       * まだ移していない画面を組み立てる。
        */
       readonly component?: ComponentChild
     }

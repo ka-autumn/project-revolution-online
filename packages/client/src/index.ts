@@ -105,22 +105,16 @@ import {
   seriesPickerElement,
   shownPickerElement,
   choosesFrom,
-  confirmElement,
-  deckListElement,
   duelElement,
   awaitingElement,
   leaveElement,
   lockForReply,
   lobbyElement,
-  myShareListElement,
   nameElement,
   overlayElement,
   areaSheetElement,
   askElement,
   pickElement,
-  recipeElement,
-  recipeListElement,
-  shareDialogElement,
   sheetDetailElement,
   viewPileElement,
   waitingForOverlayElement,
@@ -129,14 +123,9 @@ import type {
   AskHandlers,
   BoardPicking,
   ChosenRules,
-  DeckListHandlers,
   ListZone,
-  MyShareHandlers,
   PeekProps,
   PhoneListOptions,
-  RecipeListHandlers,
-  RecipeViewHandlers,
-  ShareDialogHandlers,
 } from './render.js'
 import { applyMessage, connecting, roomOf, sessionAfterLinkChange } from './session.js'
 import type { Session } from './session.js'
@@ -171,9 +160,16 @@ import { settlePhoneFocus } from './phone-focus.js'
 import { openPayList, settlePayState } from './pay-list.js'
 import type { PayEvent, PayState } from './pay-list.js'
 import { BUILD_FAILED, removeScreen, showScreen } from './screen-root.js'
+import { ConfirmDialog, ShareDialog } from './building-dialogs.js'
+import type { ShareDialogHandlers } from './building-dialogs.js'
 import { DeckEditor } from './deck-editor.js'
 import type { DeckEditorHandlers, DeckEditorProps } from './deck-editor.js'
-import { h } from 'preact'
+import { DeckList } from './deck-list.js'
+import type { DeckListHandlers } from './deck-list.js'
+import { MyShareList, RecipeList, RecipeNotice, RecipeScreen } from './recipe-screens.js'
+import type { MyShareHandlers, RecipeListHandlers, RecipeViewHandlers } from './recipe-screens.js'
+import { Fragment, h } from 'preact'
+import type { ComponentChild } from 'preact'
 
 /**
  * クライアントの起動点。
@@ -688,13 +684,137 @@ function deckEditorPropsOf(session: Session, link: Link, building: DeckBuilding,
 }
 
 /**
+ * デッキ構築の画面のうち、組むところの外（一覧・自分の共有・レシピの一覧・レシピ）の部品。表示しない時は `undefined`。
+ */
+function buildingListViewOf(session: Session, link: Link, building: DeckBuilding, phone: PhoneControl | undefined): ComponentChild {
+  const stage = session.stage
+  const { builder } = building
+  const pool = session.pool
+  const owned = session.ownedDecks
+  const connected = link.kind === '繋がっている'
+  // `/recipe/<鍵>` を直に開いたが、ログインを持たない立て方だった（ADR-0022）。プールが届かないので、識別子から
+  // 名前を取得できない。
+  if (stage.kind === 'ロビー' && connected && builder.screen === 'レシピ' && pool === undefined) {
+    return h(RecipeNotice, {
+      message: 'ログインしていないと開けません',
+      leave: { label: 'ロビーに戻る', onLeave: building.recipeView.onClose },
+    })
+  }
+  // ロビーを離れたら表示しないが、組みかけは覚えたままにする。
+  if (stage.kind !== 'ロビー' || !connected || pool === undefined || owned === undefined) return undefined
+
+  switch (builder.screen) {
+    case 'デッキを選ぶ': {
+      const allRows = ownedDeckRows(pool, owned)
+      return h(DeckList, {
+        view: {
+          decks: filterOwnedDeckRows(allRows, builder.deckSearch, builder.deckColorFilter, builder.deckLabelFilter),
+          total: allRows.length,
+          allColors: deckColorChoices(allRows),
+          allLabels: deckLabelChoices(allRows),
+          search: builder.deckSearch,
+          colorFilter: builder.deckColorFilter,
+          labelFilter: builder.deckLabelFilter,
+          presets: presetRows(pool, stage.presets),
+          waiting: builder.waiting.kind !== '無し',
+          refusal: builder.refusal,
+          phone,
+        },
+        handlers: building.list,
+        makerCatalog: session.makers ?? {},
+      })
+    }
+    // 自分が出した共有を並べるところ（ADR-0022）。繋いだ時から届いているので、尋ね直さない。
+    case '自分の共有':
+      return h(MyShareList, {
+        rows: myShareRows(session.myShares ?? []),
+        refusalCount: builder.refusalCount,
+        linkOf: (key) => shareLinkOf(location.origin, key),
+        handlers: building.myShares,
+      })
+    // 「一覧に載せる」共有があるレシピの一覧（ADR-0022）。届くまでは読み込み中を表示する。
+    case 'レシピの一覧': {
+      const list = session.recipeList
+      if (list === undefined) return h(RecipeNotice, { message: '読み込んでいます' })
+      return h(RecipeList, { rows: recipeSummaryRows(list.recipes), order: list.order, handlers: building.recipeList })
+    }
+    // レシピの画面（ADR-0022、`/recipe/<鍵>`）。
+    case 'レシピ': {
+      const view = session.recipeView
+      const leave = { label: 'デッキの一覧に戻る', onLeave: building.recipeView.onClose }
+      if (builder.viewingRecipeLoading || view === undefined) return h(RecipeNotice, { message: '読み込んでいます', leave })
+      // 鍵を知らない場合と、共有が 1 つも残っていない場合の両方がここに来る（ADR-0022）。
+      if (view.recipe === undefined) return h(RecipeNotice, { message: 'このレシピは開けません', leave })
+      return h(RecipeScreen, {
+        cards: recipeCardRows(pool, view.recipe.cards),
+        shares: shareRowsOf(view.recipe),
+        copying: builder.waiting.kind !== '無し',
+        handlers: building.recipeView,
+      })
+    }
+    default:
+      return undefined
+  }
+}
+
+/**
+ * デッキ構築のダイアログ（確認・共有）。ロビーのデッキの「…」からも開く（ADR-0029）ので、組むところが開いていなくても、
+ * ロビーにいて組める立て方なら表示する。表示しないダイアログは `undefined` にして、並びの位置を保つ。
+ */
+function buildingDialogsOf(session: Session, link: Link, building: DeckBuilding): readonly [ComponentChild, ComponentChild] {
+  const stage = session.stage
+  const { builder } = building
+  if (stage.kind !== 'ロビー' || link.kind !== '繋がっている' || session.pool === undefined || session.ownedDecks === undefined) {
+    return [undefined, undefined]
+  }
+
+  // 尋ねている間は、組むところの上に重ねる。ブラウザの確認ダイアログは使わない（`ConfirmDialog`）。別の問いに
+  // 替わった時は、やめる側へフォーカスを移し直すように、問いの文を `key` にする。
+  const confirm =
+    builder.confirming === undefined
+      ? undefined
+      : h(ConfirmDialog, {
+          key: confirmView(builder.confirming).message,
+          view: confirmView(builder.confirming),
+          onConfirm: building.confirm.onConfirm,
+          onCancel: building.confirm.onCancel,
+        })
+
+  // 共有するダイアログも、同じく画面の中に重ねる（ADR-0022）。
+  const sharing = builder.sharing
+  const share =
+    sharing === undefined || building.sharing === undefined
+      ? undefined
+      : h(ShareDialog, {
+          state: sharing,
+          restrictions: stage.restrictions,
+          link: sharing.kind === '共有した' ? ownShareLinkOf(sharing.share) : undefined,
+          handlers: building.sharing,
+        })
+
+  return [confirm, share]
+}
+
+/**
+ * `draw` が組み立てるかたまりの前に置く部品（`screen-root.tsx`、ADR-0078）。デッキ構築の画面、その上に重ねる
+ * ダイアログの順に並べる。ダイアログがロビーより前に来る順番は、この並びで保つ。部品へ渡す値の組み立てで
+ * 投げたものは、根の部品ではなく、呼ぶ側の `redraw` の `catch` が受け止める。
+ */
+function buildingViewOf(session: Session, link: Link, building: DeckBuilding, phone: PhoneControl | undefined): ComponentChild {
+  const editor = deckEditorPropsOf(session, link, building, phone)
+  const screen = editor === undefined ? buildingListViewOf(session, link, building, phone) : h(DeckEditor, editor)
+
+  return h(Fragment, null, screen, ...buildingDialogsOf(session, link, building))
+}
+
+/**
  * いまの状態を丸ごと描き直す。
  *
  * 差分を当てずに毎回作り直している。盤面も差分ではなくまるごと届く（`wire.ts`）ので、
  * 追いつかせるものが無い。
  *
  * `root` は `#board` そのものではなく、根の部品が持つかたまりの要素（`screen-root.tsx`、ADR-0078）。
- * `board` は `#board` で、かたまりの前に置いた部品（デッキを組む画面）もこの中にある。
+ * `board` は `#board` で、かたまりの前に置いた部品（デッキ構築の画面と、その上に重ねるダイアログ）もこの中にある。
  * 根の部品の組み立てとして呼ぶので、投げると根の部品が受け止める。
  *
  * `overlay` は盤面の一部ではなく、いま出す分だけを呼ぶ側（`mount` のタイマー）が渡す。
@@ -751,96 +871,13 @@ function draw(
     }
   }
 
-  // デッキを組むところはロビーから開く（#193）。ロビーの代わりに出す。 部屋に入ったり名前を
-  // 尋ねられたりしてロビーを離れたら表示しないが、組みかけは覚えたままにする。
+  // デッキ構築の画面と、その上に重ねるダイアログは、かたまりの前に置く部品が描く
+  // （`buildingViewOf`）。ここは、ロビーを表示するかと、ロビーに渡すものを決定する。
   const { builder } = building
   const pool = session.pool
   const owned = session.ownedDecks
   const builderOpen =
     stage.kind === 'ロビー' && connected && builder.screen !== '閉じている' && pool !== undefined && owned !== undefined
-  // `/recipe/<鍵>` を直に開いたが、ログインを持たない立て方だった（ADR-0022）。プールが届か
-  // ないので、識別子から名前を出す手立てが無い。 `builderOpen` には乗せず、ここだけ別に出す。
-  const viewingRecipeWithoutLogin =
-    stage.kind === 'ロビー' && connected && builder.screen === 'レシピ' && pool === undefined
-
-  if (builderOpen && builder.screen === 'デッキを選ぶ') {
-    const allRows = ownedDeckRows(pool, owned)
-    root.append(
-      deckListElement(
-        {
-          decks: filterOwnedDeckRows(allRows, builder.deckSearch, builder.deckColorFilter, builder.deckLabelFilter),
-          total: allRows.length,
-          allColors: deckColorChoices(allRows),
-          allLabels: deckLabelChoices(allRows),
-          search: builder.deckSearch,
-          colorFilter: builder.deckColorFilter,
-          labelFilter: builder.deckLabelFilter,
-          presets: presetRows(pool, stage.presets),
-          waiting: builder.waiting.kind !== '無し',
-          refusal: builder.refusal,
-          phone,
-        },
-        building.list,
-      ),
-    )
-  }
-
-  // 自分が出した共有を並べるところ（ADR-0022）。繋いだ時から届いているので、尋ね直さない。
-  if (builderOpen && builder.screen === '自分の共有') {
-    root.append(
-      myShareListElement(myShareRows(session.myShares ?? []), (key) => shareLinkOf(location.origin, key), building.myShares),
-    )
-  }
-
-  // 「一覧に載せる」共有があるレシピの一覧（ADR-0022）。届くまでは読み込み中を出す。
-  if (builderOpen && builder.screen === 'レシピの一覧') {
-    const list = session.recipeList
-    if (list === undefined) root.append(line('status', '読み込んでいます'))
-    else root.append(recipeListElement(recipeSummaryRows(list.recipes), list.order, building.recipeList))
-  }
-
-  // レシピの画面（ADR-0022、`/recipe/<鍵>`）。ログインを持たない立て方では開けない。
-  if (viewingRecipeWithoutLogin) {
-    root.append(line('status', 'ログインしていないと開けません'))
-    root.append(leaveElement('ロビーに戻る', building.recipeView.onClose))
-  }
-  if (builderOpen && builder.screen === 'レシピ') {
-    const view = session.recipeView
-    if (builder.viewingRecipeLoading || view === undefined) {
-      root.append(line('status', '読み込んでいます'))
-      root.append(leaveElement('デッキの一覧に戻る', building.recipeView.onClose))
-    } else if (view.recipe === undefined) {
-      // 鍵を知らない場合と、共有が 1 つも残っていない場合の両方がここに来る（ADR-0022）。
-      root.append(line('status', 'このレシピは開けません'))
-      root.append(leaveElement('デッキの一覧に戻る', building.recipeView.onClose))
-    } else {
-      root.append(
-        recipeElement(recipeCardRows(pool, view.recipe.cards), shareRowsOf(view.recipe), builder.waiting.kind !== '無し', building.recipeView),
-      )
-    }
-  }
-
-  // デッキ構築の窓（確認・共有）は、ロビーのデッキの「…」からも開く（ADR-0029）ので、組むところが
-  // 開いていなくても、ロビーにいて組める立て方なら出す。
-  const buildingDialogs = stage.kind === 'ロビー' && connected && pool !== undefined && owned !== undefined
-
-  // 尋ねている間は、組むところの上に重ねる。ブラウザの確認ダイアログは使わない（`confirmElement`）。
-  if (buildingDialogs && builder.confirming !== undefined) {
-    root.append(confirmElement(confirmView(builder.confirming), building.confirm.onConfirm, building.confirm.onCancel))
-  }
-
-  // 共有するダイアログも、同じく画面の中に重ねる（ADR-0022）。
-  if (buildingDialogs && builder.sharing !== undefined && building.sharing !== undefined) {
-    const sharing = builder.sharing
-    root.append(
-      shareDialogElement(
-        sharing,
-        stage.restrictions,
-        sharing.kind === '共有した' ? ownShareLinkOf(sharing.share) : undefined,
-        building.sharing,
-      ),
-    )
-  }
 
   // ロビーは繋がっている間だけ出す。作る・入るは送らないと何も起きないので、押せる形で出さない。
   if (stage.kind === 'ロビー' && lobbyIsShown(session, link, builder)) {
@@ -2488,11 +2525,11 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       }
       const phone: PhoneControl | undefined = isPhoneWidth() ? phoneControl() : undefined
       const deckBuilding = building()
-      const editor = deckEditorPropsOf(session, link, deckBuilding, phone)
+      const component = buildingViewOf(session, link, deckBuilding, phone)
       let drawn = false
       showScreen(root, {
         kind: 'かたまり',
-        component: editor === undefined ? undefined : h(DeckEditor, editor),
+        component,
         build: (chunk) => {
           draw(chunk, root, session, link, connection, overlay, picking(), lobby(), naming(), deckBuilding, duelInteraction(), phone, pending)
           drawn = true

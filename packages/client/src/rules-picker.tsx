@@ -4,8 +4,8 @@ import type { DuelFormat, RestrictionChoice, WireRestrictionList } from '@revolu
 import type { ChosenRules } from './render.js'
 
 /*
- * 作成する部屋のルール・組むデッキのルールを選ぶ部品（ADR-0021・ADR-0078）。デッキ構築では部品を直に並べ、
- * ロビーと共有のダイアログは `render.ts` の橋渡しを通して使う。
+ * 作成する部屋のルール・組むデッキのルールを選ぶ部品（ADR-0021・ADR-0078）。デッキ構築と共有のダイアログは部品を直に並べ、
+ * ロビーは `render.ts` の橋渡しを通して使う。
  */
 
 /** 禁止／制限リストを当てないことを指す `select` の値。リストの識別子とは重ならない——リストは番号で指す。 */
@@ -15,7 +15,7 @@ const UNRESTRICTED_VALUE = '制限なし'
  * `option` に `value` の属性を付ける。JSX の `value` で渡すと、表示の文字と同じ値は属性として書き込まれない
  * （Preact は、要素がすでに同じ値を持つ時は何もしない）。
  */
-const valueAttribute = (value: string) => (node: HTMLOptionElement | null): void => node?.setAttribute('value', value)
+export const valueAttribute = (value: string) => (node: HTMLOptionElement | null): void => node?.setAttribute('value', value)
 
 export interface RulesPickerProps {
   readonly restrictions: readonly WireRestrictionList[]

@@ -112,6 +112,13 @@ export async function openDeckEditor(page: Page): Promise<void> {
   await expect(page.locator('.pool__item').first()).toBeVisible()
 }
 
+/** デッキ一覧を開いて、最初から持っているデッキの共有のダイアログを開く。 */
+export async function openShareDialog(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'デッキ一覧' }).click()
+  await page.getByRole('button', { name: '🔗 共有' }).click()
+  await expect(page.locator('.confirm__box.share')).toBeVisible()
+}
+
 /** ロビーの入力欄から、対人戦の部屋を作成する。 */
 export async function createRoom(page: Page, roomName: string): Promise<void> {
   await page.locator('.lobby__name').fill(roomName)

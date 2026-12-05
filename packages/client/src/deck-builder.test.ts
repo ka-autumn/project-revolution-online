@@ -206,6 +206,27 @@ describe('保存する', () => {
     expect(builder.checking).toBe(0)
     expect(builder.refusal).toBe('デッキの名前を入れてください')
   })
+
+  it('断られるたびに回数が 1 増え、理由が前と同じでも増える', () => {
+    const refused = { kind: '行えなかった', reason: 'その共有はありません' } as const
+
+    const once = applyToBuilder(closedBuilder(), refused)
+    const twice = applyToBuilder(once, refused)
+
+    expect([once.refusalCount, twice.refusalCount]).toEqual([1, 2])
+  })
+
+  it('ほかの返事では、断られた回数は変化しない', () => {
+    const waiting: Builder = { ...editing(newDraft()), checking: 1, refusalCount: 3 }
+
+    const replies = [
+      { kind: 'デッキを確かめた', violations: [] },
+      { kind: 'デッキを保存した', deck: OWNED, violations: [] },
+      { kind: 'レシピ', recipe: undefined },
+    ] as const
+
+    expect(replies.map((reply) => applyToBuilder(waiting, reply).refusalCount)).toEqual([3, 3, 3])
+  })
 })
 
 /** ADR-0022。共有する下書きは、`Builder.sharing` に持つ。 */

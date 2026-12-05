@@ -5,8 +5,7 @@ import { FOCUS_KEY_ATTRIBUTE, REGION_ATTRIBUTE, type Region, wireBoardKeyboard }
 import { highlightedSquares } from './area-highlight.js'
 import { CardFace, LEVEL_ICON_URL, PoolCard } from './card-face.js'
 import { Flavor, OperationalNote } from './card-notes.js'
-import { LabelIcons, LabelList } from './deck-labels.js'
-import { Chip, ColorChipContent, FilterRow } from './filter-chips.js'
+import { LabelList } from './deck-labels.js'
 import { RulesPicker } from './rules-picker.js'
 import type { FaceOptions } from './card-face.js'
 import { starElement } from './card-icons.js'
@@ -28,13 +27,8 @@ import type {
   Player,
   PublicShare,
   PublicShareCard,
-  RecipeKey,
-  RecipeListOrder,
   RestrictionChoice,
   RoomCode,
-  ShareId,
-  ShareKey,
-  ShareVisibility,
   Square,
   WireCandidate,
   WireCardFace,
@@ -44,11 +38,8 @@ import type {
   WireRoomRules,
 } from '@revolution/engine'
 import { h } from 'preact'
-import type { ComponentChild } from 'preact'
 import cardBackMini from './assets/card-back-mini.svg'
 import {
-  DECK_DESCRIPTION_LIMIT,
-  DECK_NAME_LIMIT,
   POOL_BATCH,
   UNUSABLE_REASON,
   cpuRefusal,
@@ -60,12 +51,10 @@ import {
 } from './deck-builder.js'
 import type {
   AutoDeckLabel,
-  ConfirmView,
   DeckColor,
   LobbyDeck,
-  OwnedDeckRow,
-  PresetRow,
 } from './deck-builder.js'
+import type { DeckListHandlers } from './deck-list.js'
 import type { ActionView, AimKind, AskOption, AskView, ChoiceView, DestinationView, MayView, PickView } from './input-model.js'
 import { countName, DISPLAY_NAME_LIMIT } from './name-count.js'
 import { zoneTally } from './zone-tally.js'
@@ -95,7 +84,7 @@ import type { DuelSheet, LobbyMode, PhoneControl } from './phone.js'
 import { peekGuide, peekStats } from './phone-peek.js'
 import type { PeekPlace } from './phone-peek.js'
 import { COLORLESS } from './pool-filter.js'
-import type { CopyState, MyShareRow, PublicCardSection, RecipeCardRow, RecipeSummaryRow, ShareDraft, ShareRow, SharingState } from './recipe.js'
+import type { CopyState, PublicCardSection, ShareDraft } from './recipe.js'
 import type {
   AbilityView,
   BattleView,
@@ -1143,7 +1132,7 @@ export interface LobbyView {
  * スマートフォンの並べ方でだけ出す部品（ADR-0034、`phone.ts`）。
  *
  * `PhoneControl` が渡されたとき（幅 768px 以下）にだけ作る。PC の幅では作らないので、PC の DOM には
- * 入り込まない。押した元・閉じる口・フォーカスの扱いは、既存の窓（`confirmElement`）に合わせる——
+ * 入り込まない。押した元・閉じる操作・フォーカスの扱いは、既存のダイアログ（`building-dialogs.tsx` の `ConfirmDialog`）に合わせる——
  * 開いたら中へ、閉じたら開いた元へ手を戻す（置き直しは `phone-focus.ts`）。
  */
 
@@ -2333,49 +2322,6 @@ export function lobbyElement(view: LobbyView, handlers: LobbyHandlers, focused =
   return node
 }
 
-/** デッキを選ぶところで押せるもの（#193、ADR-0028）。 */
-export interface DeckListHandlers {
-  readonly onOpen: (deck: DeckId) => void
-  readonly onNew: () => void
-  /** 既製デッキをコピーして、そのまま組み始める（ADR-0022）。 */
-  readonly onCopy: (preset: DeckId) => void
-  /** 自分のデッキを、新しいデッキとして保存し直す（ADR-0028）。 */
-  readonly onDuplicate: (deck: DeckId) => void
-  /** 共有する下書きを開く（ADR-0022・ADR-0028）。 */
-  readonly onShare: (deck: DeckId) => void
-  /** 自分のデッキを消す。最後の 1 つは消せないが、断るのはサーバである。 */
-  readonly onDelete: (deck: DeckId, name: string) => void
-  readonly onClose: () => void
-  /** 自分が出した共有を並べるところを開く（ADR-0022）。 */
-  readonly onMyShares: () => void
-  /** 「一覧に載せる」共有があるレシピの一覧を開く（ADR-0022）。 */
-  readonly onRecipeList: () => void
-  readonly onSearch: (search: string) => void
-  readonly onColorFilter: (colors: readonly string[]) => void
-  readonly onLabelFilter: (labels: readonly string[]) => void
-}
-
-/** デッキ一覧に出すもの（#193、ADR-0028）。探した後の絞り込み結果と、選べるものの両方を持つ。 */
-export interface DeckListView {
-  /** 探した後のデッキ。並べるのはこれだけ。 */
-  readonly decks: readonly OwnedDeckRow[]
-  /** 探す前のデッキの数。「何件のうち何件」を出す。 */
-  readonly total: number
-  /** 「入っている色」で選べるもの。実際にどれかのデッキが持つ色だけ。 */
-  readonly allColors: readonly string[]
-  /** 「ラベル」で選べるもの。実際にどれかのデッキに付いているラベルだけ。 */
-  readonly allLabels: readonly AutoDeckLabel[]
-  readonly search: string
-  readonly colorFilter: readonly string[]
-  readonly labelFilter: readonly string[]
-  readonly presets: readonly PresetRow[]
-  /** コピー・複製・削除の返事を待っているか。重ねて押させない——2 度押すとデッキが 2 つできる。 */
-  readonly waiting: boolean
-  readonly refusal: string | undefined
-  /** スマートフォンの並べ方の状態と窓口（ADR-0034）。PC の幅では `undefined`。 */
-  readonly phone: PhoneControl | undefined
-}
-
 /**
  * 絵文字だけのボタン。何をするかは読み上げと、カーソルを合わせた時の説明に書く。
  *
@@ -2387,204 +2333,6 @@ function iconButton(icon: string, label: string, onPress: () => void): HTMLEleme
   node.classList.add('icon-button')
   node.setAttribute('aria-label', label)
   node.title = label
-
-  return node
-}
-
-/** デッキ一覧の上の帯（ADR-0028）。 */
-function listTopbarElement(handlers: DeckListHandlers): HTMLElement {
-  const bar = element('header', 'panel topbar')
-  bar.append(
-    button('← ロビーに戻る', handlers.onClose),
-    element('h1', 'topbar__title', 'デッキ一覧'),
-    element('span', 'topbar__sub', '自分のデッキを組む・共有する'),
-    element('span', 'topbar__spacer'),
-    button('自分の共有', handlers.onMyShares),
-    button('共有されたレシピ', handlers.onRecipeList),
-    button('＋ 新しく作る', handlers.onNew, true),
-  )
-
-  return bar
-}
-
-/** デッキを探すところ（ADR-0028）。名前・入っている色・自動のラベルで絞り込む。 */
-function deckSearchPanelElement(view: DeckListView, handlers: DeckListHandlers): HTMLElement {
-  const panel = sectionPanel('', 'デッキを探す')
-  const body = element('div', 'panel__body')
-
-  const search = document.createElement('input')
-  search.type = 'search'
-  search.placeholder = 'デッキの名前で探す'
-  search.setAttribute('aria-label', 'デッキの名前で探す')
-  search.value = view.search
-  search.dataset[KEEP_FOCUS] = 'デッキ一覧の検索'
-  search.addEventListener('input', (event) => {
-    if (!(event instanceof InputEvent && event.isComposing)) handlers.onSearch(search.value)
-  })
-  search.addEventListener('compositionend', () => handlers.onSearch(search.value))
-  body.append(search)
-
-  const colorRow = filterRow(
-    '入っている色',
-    view.allColors,
-    view.colorFilter,
-    handlers.onColorFilter,
-    (color) => h(ColorChipContent, { color: color as DeckColor }),
-  )
-  if (colorRow !== undefined) body.append(colorRow)
-
-  const labelValues = view.allLabels.map((label) => label.label)
-  const labelOf = (value: string): AutoDeckLabel | undefined => view.allLabels.find((label) => label.label === value)
-  const labelRow = filterRow(
-    'ラベル',
-    labelValues,
-    view.labelFilter,
-    handlers.onLabelFilter,
-    (value) => {
-      const label = labelOf(value)
-      return label === undefined ? value : [h(LabelIcons, { label }), value]
-    },
-    (value) => {
-      const label = labelOf(value)
-      return label === undefined ? value : `${label.group}：${label.label}`
-    },
-  )
-  if (labelRow !== undefined) body.append(labelRow)
-
-  panel.append(body)
-
-  return panel
-}
-
-/**
- * 既製デッキからコピーして作るところ（ADR-0022）。自分のデッキと同じく、表紙のカードを小さく添える
- * （ADR-0028）。表紙のカードが決まらないデッキはカードの裏面を出す。読み上げにはデッキの名前があるので、隠す。
- */
-function presetsPanelElement(presets: readonly PresetRow[], waiting: boolean, handlers: DeckListHandlers): HTMLElement | undefined {
-  if (presets.length === 0) return undefined
-
-  const panel = sectionPanel('', '既製デッキからコピーして作る')
-  const body = element('div', 'presets')
-  for (const preset of presets) {
-    const row = element('div', 'preset')
-    const art = element('span', 'preset__art')
-    art.setAttribute('aria-hidden', 'true')
-    if (preset.cover !== undefined) {
-      art.append(poolCardElement(preset.cover))
-    } else {
-      art.append(backCardElement())
-    }
-    row.append(art, element('span', 'preset__name', preset.name))
-    const copy = smallButton('コピーして組む', () => handlers.onCopy(preset.id))
-    copy.toggleAttribute('disabled', waiting)
-    row.append(copy)
-    body.append(row)
-  }
-  panel.append(body)
-
-  return panel
-}
-
-/** 自分のデッキ 1 つのカード（ADR-0028）。 */
-function deckCardElement(row: OwnedDeckRow, waiting: boolean, handlers: DeckListHandlers): HTMLElement {
-  const card = element('article', 'deckcard')
-
-  const faceWrap = element('div', 'deckcard__face')
-  if (row.cover !== undefined) faceWrap.append(poolCardElement(row.cover))
-  card.append(faceWrap)
-
-  const main = element('div', 'deckcard__main')
-  const head = element('div', 'deckcard__head')
-  head.append(element('h3', 'deckcard__name', row.name))
-  main.append(head)
-  main.append(element('p', 'deckcard__desc', row.description === '' ? '（解説はありません）' : row.description))
-  const count = element('span', 'deckcard__count', String(row.count))
-  count.append(element('small', '', ' 枚'))
-  main.append(count)
-
-  const colors = element('div', 'colors')
-  colors.setAttribute('aria-label', '色ごとの枚数')
-  for (const { color, count: colorCount } of row.colorCounts) {
-    const item = element('span', '')
-    if (color === COLORLESS) {
-      // 無色にはレベルアイコンが無いので、名前で出す。
-      item.append(document.createTextNode(`${color} ${colorCount}`))
-    } else {
-      const icon = document.createElement('img')
-      icon.src = LEVEL_ICON_URL[color]
-      icon.alt = color
-      item.append(icon, document.createTextNode(String(colorCount)))
-    }
-    colors.append(item)
-  }
-  main.append(colors, labelListElement(row.labels))
-  card.append(main)
-
-  const actions = element('div', 'deckcard__actions')
-  const edit = button('✏️ 編集', () => handlers.onOpen(row.id))
-  const duplicate = button('⧉ 複製', () => handlers.onDuplicate(row.id))
-  duplicate.toggleAttribute('disabled', waiting || row.hasUnusable)
-  const share = button('🔗 共有', () => handlers.onShare(row.id))
-  const remove = iconButton('🗑️', `「${row.name}」を削除する`, () => handlers.onDelete(row.id, row.name))
-  remove.toggleAttribute('disabled', waiting)
-  actions.append(edit, duplicate, share, remove)
-  card.append(actions)
-
-  // 複製できない理由。押せないボタンだけを出すと、何が悪いのか分からない。
-  if (row.hasUnusable) {
-    const note = element('p', 'deckcard__note', '使えなくなったカードが入っているので複製できません。編集で抜いてください')
-    note.id = `deckcard-note-${row.id}`
-    duplicate.setAttribute('aria-describedby', note.id)
-    card.append(note)
-  }
-
-  return card
-}
-
-/**
- * どのデッキを組むかを選ぶところ（#193、ADR-0028）。上に帯、下に 2 列
- * （探す・既製デッキ／自分のデッキ）を並べる。
- */
-export function deckListElement(view: DeckListView, handlers: DeckListHandlers): HTMLElement {
-  const node = element('div', 'deckbuild deckbuild--list')
-  node.append(listTopbarElement(handlers))
-
-  const columns = element('div', 'columns')
-
-  const left = element('div', 'column column--left')
-  // スマートフォンでは、絞り込みを畳んでおき、押すと開く。絞り込み中なら、畳んでいても分かるようにする（ADR-0034）。
-  const phone = view.phone
-  if (phone !== undefined) {
-    const filtering = view.search !== '' || view.colorFilter.length > 0 || view.labelFilter.length > 0
-    left.append(
-      phoneToggleElement(filtering ? '絞り込み（絞り込み中）' : '絞り込み', phone.state.listFilter, '一覧の絞り込み', 'phone-filter-toggle', () =>
-        phone.send({ kind: '一覧の絞り込みを開閉' }),
-      ),
-    )
-  }
-  if (phone === undefined || phone.state.listFilter) left.append(deckSearchPanelElement(view, handlers))
-  // 既製デッキの欄は、PC では左の列の下。スマートフォンでは自分のデッキの下に置く。見た目の順と Tab・読み上げの順を
-  // 一致させるため、CSS の `order` ではなく DOM の順で並べる。
-  const presetsPanel = presetsPanelElement(view.presets, view.waiting, handlers)
-  if (presetsPanel !== undefined && phone === undefined) left.append(presetsPanel)
-
-  const center = element('div', 'column column--center')
-  const aside = element('span', 'panel__aside')
-  aside.append(element('strong', '', String(view.decks.length)), ` / ${view.total} 件`)
-  const mine = sectionPanel('', '自分のデッキ', aside)
-  const scroller = element('div', 'decklist')
-  const grid = element('div', 'decklist__grid')
-  for (const deck of view.decks) grid.append(deckCardElement(deck, view.waiting, handlers))
-  scroller.append(grid)
-  if (view.decks.length === 0) scroller.append(element('p', 'pool__none', '条件に合うデッキがありません'))
-  mine.append(scroller)
-  center.append(mine)
-
-  columns.append(left, center)
-  if (presetsPanel !== undefined && phone !== undefined) columns.append(presetsPanel)
-  node.append(columns)
-
-  if (view.refusal !== undefined) node.append(element('p', 'refusal', `行えませんでした: ${view.refusal}`))
 
   return node
 }
@@ -2602,9 +2350,9 @@ export const KEEP_SCROLL = 'keepScroll'
  * 描き直しても、手を置いていた要素に手を戻す印（`index.ts` の `draw`）。
  *
  * 付けるのは入力欄だけではない。押して選ぶ行・「…」・タブ・ページ送り・カルーセルのように、押した
- * あとに画面が作り直される要素にも付ける——戻さないと、押すたびに手が文書の先頭へ落ちる。入力欄なら、
- * 打っていた位置も戻す。デッキ一覧の検索は 1 文字打つたびに一覧を作成し直すので、戻さないと 1 文字ごとに
- * 打つ場所を見失う。値は画面の中で重ならない名前にする。
+ * あとに画面が作成し直される要素にも付ける——戻さないと、押すたびに手が文書の先頭へ落ちる。入力欄なら、
+ * 打っていた位置も戻す。ロビーの部屋を探す入力欄は 1 文字打つたびに一覧を作成し直すので、戻さないと 1 文字ごとに
+ * 打つ場所を見失う。値は画面の中で重ならない名前にする。要素が残る部品の画面（デッキ構築）には付けない（ADR-0078）。
  */
 export const KEEP_FOCUS = 'keepFocus'
 
@@ -2614,25 +2362,6 @@ export const KEEP_FOCUS = 'keepFocus'
  * 置けないので、今のページの番号のボタンへ移す。
  */
 export const KEEP_FOCUS_INSTEAD = 'keepFocusInstead'
-
-/** 絞り込みの値 1 つ（`Chip`）の橋渡し（ADR-0078）。 */
-function chip(label: string, pressed: boolean, onPress: () => void): HTMLElement {
-  return renderDetachedElement(h(Chip, { pressed, onPress, children: label }))
-}
-
-/** 折りたためない絞り込みの軸 1 つ（`FilterRow`）の橋渡し。選べるものが無ければ `undefined`。 */
-function filterRow<T>(
-  label: string,
-  values: readonly T[],
-  chosen: readonly T[],
-  onChoose: (next: readonly T[]) => void,
-  render: (value: T) => ComponentChild,
-  ariaLabelOf?: (value: T) => string,
-): HTMLElement | undefined {
-  if (values.length === 0) return undefined
-
-  return renderDetachedElement(h(FilterRow<T>, { label, values, chosen, onChoose, render, ariaLabelOf }))
-}
 
 /** カードの面を、盤面に関わらない場所（デッキ一覧・ロビー・レシピ）で使う枠（`PoolCard`）の橋渡し（ADR-0078）。 */
 function poolCardElement(face: WireCardFace, options: FaceOptions = {}): HTMLElement {
@@ -2644,14 +2373,6 @@ function labelListElement(labels: readonly AutoDeckLabel[], extraClass = ''): HT
   return renderDetachedElement(h(LabelList, { labels, extraClass }))
 }
 
-/** 見出しの右に添える、小さいボタン。 */
-function smallButton(label: string, onPress: () => void): HTMLElement {
-  const node = button(label, onPress)
-  node.classList.add('button--small')
-
-  return node
-}
-
 /** 見出し（`panel__head`）を持つ、組むところ・デッキ一覧のパネル。 */
 function sectionPanel(extraClass: string, title: string, aside?: HTMLElement): HTMLElement {
   const node = element('section', `panel ${extraClass}`.trim())
@@ -2659,249 +2380,6 @@ function sectionPanel(extraClass: string, title: string, aside?: HTMLElement): H
   head.append(element('h2', 'panel__title', title))
   if (aside !== undefined) head.append(aside)
   node.append(head)
-
-  return node
-}
-
-/** 公開の段階を選ぶところ（ADR-0022）。選べるのは 2 つだけなので、`select` ではなくボタンで選ばせる。 */
-function visibilityPicker(chosen: ShareVisibility, onVisibility: (visibility: ShareVisibility) => void): HTMLElement {
-  const node = element('div', 'share__visibility')
-  node.append(element('span', 'share__visibility-label', '公開の段階'))
-  const options: readonly ShareVisibility[] = ['リンクを知っている人だけ', '一覧に載せる']
-  for (const option of options) node.append(chip(option, option === chosen, () => onVisibility(option)))
-
-  return node
-}
-
-/** 共有するダイアログと、自分の共有・レシピの一覧・レシピの画面で押せるもの（ADR-0022）。 */
-export interface ShareDialogHandlers {
-  readonly onName: (name: string) => void
-  readonly onDescription: (description: string) => void
-  readonly onVisibility: (visibility: ShareVisibility) => void
-  readonly onFormat: (format: DuelFormat) => void
-  readonly onRestriction: (restriction: RestrictionChoice) => void
-  readonly onShare: () => void
-  /** リンクをコピーする。組み立てるのは呼ぶ側（`recipe.ts` の `recipeLinkOf`）。 */
-  readonly onCopyLink: (link: string) => void
-  readonly onClose: () => void
-}
-
-/**
- * デッキを共有するダイアログ（ADR-0022）。確認ダイアログと同じく、画面の中に重ねる——ブラウザの
- * 確認ダイアログは使わない（`confirmElement` と同じ理由）。
- *
- * 共有できたら、打ち込むところの代わりにリンクを出す。リンクは呼ぶ側が組み立てて渡す——渡す人が
- * アドレスバーをコピーすると `?participant=` まで付いてきて、席に座れる合言葉を渡すことになる
- * （ADR-0022）ため、ここでは打ち込んだ値をそのまま出さない。
- */
-export function shareDialogElement(state: SharingState, restrictions: readonly WireRestrictionList[], link: string | undefined, handlers: ShareDialogHandlers): HTMLElement {
-  const layer = element('div', 'confirm')
-  const box = element('div', 'confirm__box share')
-  box.setAttribute('role', 'dialog')
-  box.setAttribute('aria-modal', 'true')
-  layer.append(box)
-
-  if (state.kind === '共有した') {
-    box.append(element('p', 'share__done', '共有しました。このリンクを渡せます'))
-    if (link !== undefined) {
-      const field = document.createElement('input')
-      field.className = 'share__link'
-      field.type = 'text'
-      field.readOnly = true
-      field.value = link
-      field.setAttribute('aria-label', '共有のリンク')
-      box.append(field)
-    }
-    const buttons = element('div', 'confirm__buttons')
-    buttons.append(
-      button('リンクをコピーする', () => link !== undefined && handlers.onCopyLink(link)),
-      button('閉じる', handlers.onClose),
-    )
-    box.append(buttons)
-    return layer
-  }
-
-  const { draft } = state
-  box.append(element('h2', 'share__title', 'デッキを共有する'))
-
-  const name = document.createElement('input')
-  name.className = 'share__name'
-  name.type = 'text'
-  name.maxLength = DECK_NAME_LIMIT
-  name.value = draft.name
-  name.setAttribute('aria-label', '共有する名前')
-  name.dataset[KEEP_FOCUS] = '共有する名前'
-  name.addEventListener('input', () => handlers.onName(name.value))
-  box.append(name)
-
-  const description = document.createElement('textarea')
-  description.className = 'share__description'
-  description.maxLength = DECK_DESCRIPTION_LIMIT
-  description.rows = 2
-  description.placeholder = '解説（無くてもかまいません）'
-  description.value = draft.description
-  description.setAttribute('aria-label', '共有する解説')
-  description.dataset[KEEP_FOCUS] = '共有する解説'
-  description.addEventListener('input', () => handlers.onDescription(description.value))
-  box.append(description)
-
-  box.append(visibilityPicker(draft.visibility, handlers.onVisibility))
-  // 共有する人が形式と禁止／制限リストを選んで規定を確かめる（ADR-0022）。部屋を作る時と同じ
-  // 選び方（`rulesPicker`）を使う。
-  box.append(rulesPicker(restrictions, { format: draft.format, restriction: draft.restriction }, handlers))
-
-  if (state.refusal !== undefined) box.append(element('p', 'refusal', `行えませんでした: ${state.refusal}`))
-
-  const buttons = element('div', 'confirm__buttons')
-  const share = button('共有する', handlers.onShare)
-  share.toggleAttribute('disabled', state.sending)
-  buttons.append(button('やめる', handlers.onClose), share)
-  box.append(buttons)
-
-  return layer
-}
-
-/** 自分の共有を並べるところで押せるもの（ADR-0022）。 */
-export interface MyShareHandlers {
-  readonly onVisibility: (share: ShareId, visibility: ShareVisibility) => void
-  readonly onRevoke: (share: ShareId, name: string) => void
-  readonly onCopyLink: (link: string) => void
-  readonly onClose: () => void
-}
-
-/**
- * 自分が出した共有を並べ、公開の段階を変えたり取り消したりするところ（ADR-0022）。
- *
- * 取り消したものも並べる——取り消した本人には、取り消したことが見えたままでよい
- * （`Session.myShares`）。
- */
-export function myShareListElement(rows: readonly MyShareRow[], linkOf: (key: ShareKey) => string, handlers: MyShareHandlers): HTMLElement {
-  const node = element('section', 'decks')
-  const head = element('div', 'decks__head')
-  head.append(element('h2', 'decks__title', '自分の共有'), button('デッキの一覧に戻る', handlers.onClose))
-  node.append(head)
-
-  if (rows.length === 0) node.append(element('p', 'decks__none', 'まだ何も共有していません'))
-
-  const list = element('div', 'decks__list')
-  for (const row of rows) {
-    const item = element('div', 'decks__row share__row')
-    item.append(element('span', 'decks__name', row.name))
-    if (row.revoked) {
-      item.append(element('span', 'share__revoked', '取り消し済み'))
-      list.append(item)
-      continue
-    }
-
-    item.append(button('リンクをコピーする', () => handlers.onCopyLink(linkOf(row.key))))
-
-    const visibility = document.createElement('select')
-    visibility.className = 'share__visibility-select'
-    visibility.setAttribute('aria-label', `「${row.name}」の公開の段階`)
-    for (const option of ['リンクを知っている人だけ', '一覧に載せる'] as const) {
-      const choice = document.createElement('option')
-      choice.value = option
-      choice.textContent = option
-      choice.selected = option === row.visibility
-      visibility.append(choice)
-    }
-    visibility.addEventListener('change', () => {
-      const value = visibility.value
-      if (value === 'リンクを知っている人だけ' || value === '一覧に載せる') handlers.onVisibility(row.id, value)
-    })
-    item.append(visibility)
-    item.append(button('取り消す', () => handlers.onRevoke(row.id, row.name)))
-    list.append(item)
-  }
-  node.append(list)
-
-  return node
-}
-
-/** レシピの一覧で押せるもの（ADR-0022）。 */
-export interface RecipeListHandlers {
-  readonly onOrder: (order: RecipeListOrder) => void
-  readonly onOpen: (key: RecipeKey) => void
-  readonly onClose: () => void
-}
-
-/**
- * 「一覧に載せる」共有があるレシピの一覧（ADR-0022）。
- *
- * 絞り込みは作らない（範囲外、ADR-0022）。並べ方だけ、新着順とコピー数順を切り替えられる。
- */
-export function recipeListElement(rows: readonly RecipeSummaryRow[], order: RecipeListOrder, handlers: RecipeListHandlers): HTMLElement {
-  const node = element('section', 'decks')
-  const head = element('div', 'decks__head')
-  head.append(element('h2', 'decks__title', '共有されたレシピ'), button('デッキの一覧に戻る', handlers.onClose))
-  node.append(head)
-
-  const orderRow = element('div', 'share__order')
-  const orders: readonly RecipeListOrder[] = ['新着', 'コピー数']
-  for (const option of orders) orderRow.append(chip(option, option === order, () => handlers.onOrder(option)))
-  node.append(orderRow)
-
-  if (rows.length === 0) node.append(element('p', 'decks__none', 'まだ一覧に載っているレシピがありません'))
-
-  const list = element('div', 'decks__list')
-  for (const row of rows) {
-    const item = element('div', 'decks__row')
-    item.append(element('span', 'decks__name', row.name))
-    if (row.description !== '') item.append(element('span', 'share__description-preview', row.description))
-    item.append(element('span', 'share__copies', `コピー ${row.copies} 回`))
-    item.append(button('見る', () => handlers.onOpen(row.key)))
-    list.append(item)
-  }
-  node.append(list)
-
-  return node
-}
-
-/** レシピの画面で押せるもの（ADR-0022）。 */
-export interface RecipeViewHandlers {
-  readonly onCopy: (share: ShareId) => void
-  readonly onClose: () => void
-}
-
-/**
- * `/recipe/<鍵>` の画面（ADR-0022）。開けるのはログインしている人だけ——ここに渡す `cards` は
- * カードプールを引いた後の形で、それが届くのは席に着ける人だけである。
- *
- * 共有を全部並べる。 同じ中身に複数の人の読みが並びうる。共有ごとにコピーできる。
- */
-export function recipeElement(
-  cards: readonly RecipeCardRow[],
-  shares: readonly ShareRow[],
-  copying: boolean,
-  handlers: RecipeViewHandlers,
-): HTMLElement {
-  const node = element('section', 'decks')
-  const head = element('div', 'decks__head')
-  head.append(element('h2', 'decks__title', 'レシピ'), button('デッキの一覧に戻る', handlers.onClose))
-  node.append(head)
-
-  const cardList = element('div', 'decks__list')
-  for (const row of cards) {
-    const item = element('div', 'decks__row')
-    item.append(element('span', 'decks__name', row.name), element('span', 'decks__count', `${row.count} 枚`))
-    cardList.append(item)
-  }
-  node.append(cardList)
-
-  node.append(element('h2', 'decks__title', '共有'))
-  const shareList = element('div', 'decks__list')
-  for (const share of shares) {
-    const item = element('div', 'decks__row')
-    item.append(element('span', 'decks__name', `${share.name}（${share.sharer}）`))
-    if (share.description !== '') item.append(element('span', 'share__description-preview', share.description))
-    // 書き込むだけで読み出す経路が無かったので、確かめた形式とリストを添える（ADR-0022）。
-    item.append(element('span', 'share__rules', share.rulesLabel))
-    const copy = button('コピーして自分のデッキにする', () => handlers.onCopy(share.id))
-    copy.toggleAttribute('disabled', copying)
-    item.append(copy)
-    shareList.append(item)
-  }
-  node.append(shareList)
 
   return node
 }
@@ -3037,44 +2515,6 @@ export function publicShareLoadingElement(): HTMLElement {
  */
 export function publicShareNotFoundElement(): HTMLElement {
   return element('section', 'decks public-share', 'この共有は見つかりませんでした。取り消されたか、URL が違います。')
-}
-
-/**
- * 押す前に尋ねるところ（#193）。ブラウザの確認ダイアログは使わない。
- *
- * 画面の上に重ね、答えるまで下を押せなくする。尋ねている間に描き直されても、呼ぶ側が状態として
- * 持っているので消えない（`deck-builder.ts` の `BuilderConfirm`）。初めにやめる側に手を置く——
- * 戻せないことを尋ねているので、Enter を押しただけで進まないようにする。Escape でもやめられる。
- */
-export function confirmElement(view: ConfirmView, onConfirm: () => void, onCancel: () => void): HTMLElement {
-  const layer = element('div', 'confirm')
-  const box = element('div', 'confirm__box')
-  box.setAttribute('role', 'alertdialog')
-  box.setAttribute('aria-modal', 'true')
-  const message = element('p', 'confirm__message', view.message)
-  message.id = 'confirm-message'
-  box.setAttribute('aria-describedby', message.id)
-  box.append(message)
-
-  const buttons = element('div', 'confirm__buttons')
-  const cancel = button(view.cancelLabel, onCancel)
-  const confirm = button(view.confirmLabel, onConfirm)
-  confirm.classList.add('confirm__danger')
-  buttons.append(cancel, confirm)
-  box.append(buttons)
-  layer.append(box)
-
-  layer.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') onCancel()
-  })
-  // 重ねた層の外側（暗くしたところ）を押しても、やめる。
-  layer.addEventListener('click', (event) => {
-    if (event.target === layer) onCancel()
-  })
-  // 付け終わってから手を置く。まだ文書に無い要素には置けない。
-  queueMicrotask(() => cancel.focus())
-
-  return layer
 }
 
 /** 名前を決めるところで押せるもの（ADR-0020）。 */
@@ -3216,7 +2656,7 @@ export interface AskHandlers {
 
 /**
  * 選んだカードの手を聞くダイアログ（#249）。画面の中に重ねる。ブラウザの確認ダイアログは
- * 使わない（`confirmElement` と同じ）。
+ * 使わない（`building-dialogs.tsx` の `ConfirmDialog` と同じ）。
  *
  * 手が 1 つなら確認（左にキャンセル、右に手）、2 つ以上なら選ぶ（手を縦に並べ、最後にキャンセル）。
  * 見出し（カード名）と何を聞いているかは、読み上げに結び付ける。最初の手に手を置く——デッキ構築の

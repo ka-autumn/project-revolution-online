@@ -118,7 +118,7 @@ const BUILDER_TABS = 'デッキ構築'
 /* ---------- スマートフォンの並べ方でだけ表示する部品（ADR-0034、`phone.ts`） ---------- */
 
 /** 畳んだ欄を開閉する、幅いっぱいのボタン。 */
-function PhoneToggle({ label, open, className, onPress }: { readonly label: string; readonly open: boolean; readonly className: string; readonly onPress: () => void }) {
+export function PhoneToggle({ label, open, className, onPress }: { readonly label: string; readonly open: boolean; readonly className: string; readonly onPress: () => void }) {
   return (
     <button class={`choice__button phone-only phone-toggle ${className}`} aria-expanded={open} onClick={onPress}>
       <span class="">{label}</span>
