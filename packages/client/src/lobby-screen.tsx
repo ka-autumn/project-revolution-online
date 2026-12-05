@@ -27,7 +27,7 @@ export type LobbyDeckActions = Pick<DeckListHandlers, 'onOpen' | 'onDuplicate' |
 
 /** ロビーで押せるもの（#175）。 */
 export interface LobbyHandlers {
-  /** 部屋を作って入る。名前は空でもよい。 */
+  /** 部屋を作成して入る。名前は空でもよい。 */
   readonly onCreate: (name: string, against: OpponentKind) => void
   /** 相手を待っている部屋に入る。 */
   readonly onJoin: (code: RoomCode) => void
@@ -60,7 +60,7 @@ export interface LobbyHandlers {
 /**
  * 作成する部屋のルールとして、ロビーで選んでいるもの（ADR-0021）。まだ選んでいなければ `undefined`。
  *
- * 選ばないまま作ってもよい。選ばなかったものは、サーバが既定を当てる（`server` の `room.ts`
+ * 選ばないまま作成してもよい。選ばなかったものは、サーバが既定を当てる（`server` の `room.ts`
  * の `rulesFor`）。画面はどれが既定かを決定しない（ADR-0010）。
  */
 export interface ChosenRules {

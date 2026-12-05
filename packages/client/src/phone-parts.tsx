@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'preact/hooks'
 
-import { PHONE_BACKDROP, PHONE_OPENER, PHONE_SHEET, phonePanelId, phoneTabId, tabAfterKey } from './phone.js'
+import { dataAttributeNameOf, PHONE_BACKDROP, PHONE_OPENER, PHONE_SHEET, phonePanelId, phoneTabId, tabAfterKey } from './phone.js'
 import type { DuelSheet, PhoneControl } from './phone.js'
 
 /*
@@ -11,9 +11,6 @@ import type { DuelSheet, PhoneControl } from './phone.js'
  * 入り込まない。押した元・閉じる操作・フォーカスの扱いは、既存のダイアログ（`building-dialogs.tsx` の
  * `ConfirmDialog`）に合わせる。開いたら中へ、閉じたら開いた元へフォーカスを移す（置き直しは `phone-focus.ts`）。
  */
-
-/** `dataset` の名前（camelCase）を、属性の名前にする。 */
-const dataAttribute = (name: string): string => `data-${name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`
 
 /** 畳んだ欄を開閉する、幅いっぱいのボタン。 */
 export function PhoneToggle({ label, open, className, onPress }: {
@@ -128,7 +125,7 @@ export function phoneSheetAttributes(label: string) {
     'aria-modal': 'true' as const,
     'aria-label': label,
     tabIndex: -1,
-    [dataAttribute(PHONE_SHEET)]: '',
+    [dataAttributeNameOf(PHONE_SHEET)]: '',
   }
 }
 
@@ -175,7 +172,7 @@ export function PhoneOpen({ label, className, sheet, phone }: {
     <button
       class={`choice__button phone-only ${className}`}
       aria-haspopup="dialog"
-      {...{ [dataAttribute(PHONE_OPENER)]: sheet }}
+      {...{ [dataAttributeNameOf(PHONE_OPENER)]: sheet }}
       onClick={() => phone.send({ kind: '対戦のシートを開く', sheet, opener: sheet })}
     >
       {label}

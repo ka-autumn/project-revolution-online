@@ -365,3 +365,31 @@ test('確認の問いの文をマウスで押した後でも Escape でやめら
 
   await expect(box).toHaveCount(0)
 })
+
+test('「…」のメニューの余白をマウスで押した後でも Escape で閉じて「…」へ戻り、枠にフォーカスの枠線は表示されない', async ({ browser }) => {
+  const a = await join(browser, SCENARIO_SERVER)
+  const more = a.locator('.lobby__deck-menu').first()
+  const menu = a.locator('.lobby__menu')
+  const looksOf = () =>
+    menu.evaluate((node) => {
+      const style = getComputedStyle(node)
+      return { outline: style.outlineStyle, border: style.borderColor, shadow: style.boxShadow }
+    })
+  // キーボードで開いた後でも枠線が表示されないことを確認するため、Enter で開く。
+  await more.press('Enter')
+  await expect(menu.getByRole('button').first()).toBeFocused()
+  const before = await looksOf()
+
+  // 枠の内側の余白（左上の角の近く）を押す。
+  await menu.click({ position: { x: 2, y: 8 } })
+
+  await expect(menu).toBeFocused()
+  expect(await looksOf()).toEqual(before)
+  expect(before.outline).toBe('none')
+
+  await a.keyboard.press('Escape')
+
+  await expect(menu).toHaveCount(0)
+  await expect(more).toBeFocused()
+})
+

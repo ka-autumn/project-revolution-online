@@ -11,7 +11,6 @@ import { initialNotices } from './notices-view.js'
 import { settlePhoneFocus } from './phone-focus.js'
 import { initialPhone } from './phone.js'
 import type { PhoneControl, PhoneState } from './phone.js'
-import { markPhoneSheet } from './phone-parts.js'
 import { BUILD_FAILED, removeScreen, showScreen } from './screen-root.js'
 import type { RoomView } from './view-model.js'
 
@@ -228,6 +227,67 @@ describe('ロビーの要素は描き直しをまたいで残る（ADR-0078）',
   })
 })
 
+describe('ロビーのページ送りとお知らせ（ADR-0078）', () => {
+  it('お知らせのパネルの一覧と、全件の窓の本文の枠は、描き直してもスクロールした位置が残る', () => {
+    show(viewOf({ notices: noticesOf({ kind: '一覧', tab: 'すべて' }) }))
+    const panel = find('.lobby__news-panel .lobby__news-list')
+    const body = find('.lobby__news-window-body')
+    panel.scrollTop = 15
+    body.scrollTop = 35
+
+    show(viewOf({ notices: noticesOf({ kind: '一覧', tab: 'すべて' }), rooms: [room(100), ...viewOf().rooms] }))
+
+    expect(find('.lobby__news-panel .lobby__news-list')).toBe(panel)
+    expect(find('.lobby__news-window-body')).toBe(body)
+    expect(panel.scrollTop).toBe(15)
+    expect(body.scrollTop).toBe(35)
+  })
+
+  it.each([
+    ['次のページ', 0, 1, '2 ページ'],
+    ['前のページ', 1, 0, '1 ページ'],
+  ] as const)('端のページに着いて「%s」が押せなくなると、フォーカスは今のページの番号へ移る', (label, from, to, current) => {
+    const pagerButton = (name: string): HTMLButtonElement => find(`[aria-label="部屋のページ"] [aria-label="${name}"]`)
+    show(viewOf({ roomPage: from }))
+    pagerButton(label).focus()
+
+    show(viewOf({ roomPage: to }))
+
+    expect(pagerButton(label).disabled).toBe(true)
+    expect(document.activeElement).toBe(pagerButton(current))
+  })
+
+  const detailOf = (id: string, count = 2) => ({
+    state: { ...noticesOf({ kind: '中身', id, origin: { kind: 'パネル' } }).state, load: { kind: '読めた' as const, notices: [notice(0), notice(1)].slice(0, count) } },
+    pending: undefined,
+    send: vi.fn(),
+  })
+  const footButton = (text: string): HTMLButtonElement =>
+    [...root().querySelectorAll<HTMLButtonElement>('.lobby__news-window-foot button')].find((node) => node.textContent!.includes(text))!
+
+  it.each([
+    ['前のお知らせ', 'n0', 'n1', '次のお知らせ'],
+    ['次のお知らせ', 'n1', 'n0', '前のお知らせ'],
+  ] as const)('端のお知らせに着いて「%s」が押せなくなると、フォーカスは反対側へ移る', (label, from, to, other) => {
+    show(viewOf({ notices: detailOf(from) }))
+    footButton(label).focus()
+
+    show(viewOf({ notices: detailOf(to) }))
+
+    expect(footButton(label).disabled).toBe(true)
+    expect(document.activeElement).toBe(footButton(other))
+  })
+
+  it('前後のどちらへも移れなくなると、フォーカスは「閉じる」へ移る', () => {
+    show(viewOf({ notices: detailOf('n0') }))
+    footButton('前のお知らせ').focus()
+
+    show(viewOf({ notices: detailOf('n0', 1) }))
+
+    expect(document.activeElement).toBe(footButton('閉じる'))
+  })
+})
+
 describe('ロビーの Escape', () => {
   it('「…」のメニューは、メニューの中の Escape で閉じる', () => {
     const onMenu = vi.fn()
@@ -349,45 +409,6 @@ describe('相手を待っている画面', () => {
     find('.awaiting button').click()
 
     expect(onLeave).toHaveBeenCalled()
-  })
-})
-
-/* 対戦画面の「行える手」と「ログ」のシートは、命令的に組み立てた要素にこの関数で同じ性質を付ける。 */
-describe('対戦画面のシート（ADR-0034）', () => {
-  const sheetOf = (canEscape?: () => boolean) => {
-    const onClose = vi.fn()
-    const sheet = markPhoneSheet(document.createElement('div'), 'ログ', onClose, canEscape)
-    document.body.append(sheet)
-
-    return { sheet, onClose, escape: () => sheet.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) }
-  }
-
-  it('名前の付いたダイアログになり、フォーカスを受け取れる', () => {
-    const { sheet } = sheetOf()
-
-    expect(sheet.getAttributeNames().map((name) => [name, sheet.getAttribute(name)])).toEqual([
-      ['role', 'dialog'],
-      ['aria-modal', 'true'],
-      ['aria-label', 'ログ'],
-      ['tabindex', '-1'],
-      ['data-phone-sheet', ''],
-    ])
-  })
-
-  it('Escape で閉じる', () => {
-    const { onClose, escape } = sheetOf()
-
-    escape()
-
-    expect(onClose).toHaveBeenCalledTimes(1)
-  })
-
-  it('閉じるのを見送る間は、Escape で閉じない', () => {
-    const { onClose, escape } = sheetOf(() => false)
-
-    escape()
-
-    expect(onClose).not.toHaveBeenCalled()
   })
 })
 

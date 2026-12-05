@@ -282,7 +282,7 @@ export function PoolCard({ face, pinned, frame, ...props }: FaceProps & {
   )
 }
 
-/** カードの裏面。表紙のカードが決まらない時などに表示する。 */
+/** カードの裏面。表紙のカードが決定されない時などに表示する。 */
 export function BackCard() {
   return (
     <div class="card card--back">

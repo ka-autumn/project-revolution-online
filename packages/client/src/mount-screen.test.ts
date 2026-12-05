@@ -227,6 +227,25 @@ describe('ロビーと名前を決定する画面の選んだ値は、断りの�
     expect(restriction.value).toBe('制限なし')
   })
 
+  it('選んだ CPU が使用するデッキは、断りの返事で描き直しても変化しない', () => {
+    // 見本の自分のデッキはカードが無く CPU に選べないので、自分のデッキを届けず、既製デッキを 2 つ届ける。
+    const presets = [
+      { id: 'p1', name: '既製の1' },
+      { id: 'p2', name: '既製の2' },
+    ]
+    const socket = startWith({ ...lobbyMessages[2], presets, chosen: 'p1', cpuChosen: 'p1' })
+    const thumb = (name: string): HTMLElement => find(`.lobby__thumb[aria-label="${name}"]`)
+    thumb('既製の2').click()
+    const chosen = thumb('既製の2')
+    expect(chosen.getAttribute('aria-checked')).toBe('true')
+
+    socket.receive({ kind: '行えなかった', reason: '部屋がありません' })
+
+    expect(thumb('既製の2')).toBe(chosen)
+    expect(chosen.getAttribute('aria-checked')).toBe('true')
+    expect(thumb('既製の1').getAttribute('aria-checked')).toBe('false')
+  })
+
   it('打ち込んだ部屋名は、返事を待たずに届いた描き直しでも残る', () => {
     const socket = startWith(...lobbyMessages)
     const input = find<HTMLInputElement>('.lobby__name')
@@ -255,5 +274,23 @@ describe('ロビーと名前を決定する画面の選んだ値は、断りの�
     expect(find('.naming__input')).toBe(input)
     expect(input.value).toBe('なまえ')
     expect(document.activeElement).toBe(input)
+  })
+})
+
+describe('お知らせの窓の Escape', () => {
+  it('フォーカスが窓の外（body）にあっても、画面全体で受けた Escape で閉じる', async () => {
+    vi.stubEnv('VITE_NOTICES_URL', 'http://localhost:1/notices.json')
+    const notices = [{ id: 'n0', kind: '修正', date: '2026-01-02', title: '見本のお知らせ', summary: '要約', body: ['本文'] }]
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ notices }))))
+    startWith(...lobbyMessages)
+    await vi.waitFor(() => expect(root.querySelector('.lobby__news-all')).not.toBeNull())
+    find('.lobby__news-all').click()
+    ;(document.activeElement as HTMLElement).blur()
+    expect(document.activeElement).toBe(document.body)
+
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+
+    expect(root.querySelector('.lobby__news-window')).toBeNull()
+    vi.unstubAllEnvs()
   })
 })

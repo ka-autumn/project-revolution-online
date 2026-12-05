@@ -365,5 +365,7 @@ export const phonePanelId = (name: string, value: string, at: number): string =>
 export const PHONE_OPENER = 'phoneOpener'
 /** 開いているシートに付ける印（`data-phone-sheet`）。手を中へ移す先と、外を止めるときの基点になる。 */
 export const PHONE_SHEET = 'phoneSheet'
+/** `dataset` の名前（camelCase）を、属性の名前にする。 */
+export const dataAttributeNameOf = (name: string): string => `data-${name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`
 /** シートの外を暗くした背面の class。外を止めても、押して閉じられるよう残す。 */
 export const PHONE_BACKDROP = 'phone-backdrop'

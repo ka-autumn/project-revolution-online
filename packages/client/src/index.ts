@@ -179,7 +179,7 @@ import { StatusLine } from './status-line.js'
  * 行える手はサーバが盤面と一緒に送る。ロビーでのデッキの判定は、その範囲の外である（ADR-0029）。
  *
  * 4 つに分けている。届いたものを畳む純粋な関数（`session.ts`）、それを画面に出す値にする
- * 純粋な関数（`view-model.ts`）、DOM にするところ（`render.ts`）、そしてソケットを張って
+ * 純粋な関数（`view-model.ts`）、DOM にするところ（画面の部品と `render.ts`）、そしてソケットを張って
  * この 3 つを繋ぐところ（ここ）である。テストがあるのは前の 2 つまでで、DOM を触る層は
  * 薄く保っている。
  */
@@ -270,13 +270,13 @@ function statusOf(session: Session, link: Link): string | undefined {
     case '繋いでいる':
       return '待っています'
     case '名前を決める':
-      // 名前を決定するところが自分で全部を表示する（`naming-screen.tsx`）ので、上に足す 1 行は要らない。
+      // 名前を決定するところが自分で全部を表示する（`naming-screen.tsx`）ので、上に追加する 1 行は要らない。
       return undefined
     case 'ロビー':
-      // ロビーは自分で全部を表示する（`lobby-screen.tsx`）ので、上に足す 1 行は要らない。
+      // ロビーは自分で全部を表示する（`lobby-screen.tsx`）ので、上に追加する 1 行は要らない。
       return undefined
     case '相手を待っている':
-      // 待っている画面が見出しを自分で表示する（`awaiting-screen.tsx`）ので、上に足す 1 行は要らない。
+      // 待っている画面が見出しを自分で表示する（`awaiting-screen.tsx`）ので、上に追加する 1 行は要らない。
       return undefined
     case '打っている':
       return session.stage.board === undefined ? '盤面を待っています' : undefined
@@ -590,7 +590,7 @@ function revealPickedCpuDeck(root: HTMLElement): void {
 
 /**
  * ロビーを表示するか。組むところ・レシピを開いている間や、繋がっていない間は表示しない。
- * 部品へ渡す値を組み立てるところ（`lobbyPropsOf`）と、ロビーの見え方の状態を整えるところが、同じ答えを見る。
+ * 部品へ渡す値を組み立てるところ（`lobbyPropsOf`）と、ロビーの見え方の状態を整えるところが、同じ判定を参照する。
  */
 function lobbyIsShown(session: Session, link: Link, builder: Builder): boolean {
   const stage = session.stage
@@ -2328,7 +2328,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   }
 
   /**
-   * ロビーの見え方の状態を、いま画面に出るものに合わせる（ADR-0029）。描く前に呼ぶ——`draw` は読むだけにする。
+   * ロビーの見え方の状態を、いま画面に出るものに合わせる（ADR-0029）。描く前に呼ぶ——描く側は参照するだけにする。
    *
    * - ロビーを出していない間は、開いている「…」を閉じる。切断・繋ぎ直して部屋へ戻る・「デッキ一覧」を開く
    *   でロビーを離れても、戻った時に同じメニューが開いたままにならない。
@@ -2360,7 +2360,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
 
   /**
    * スマートフォンの状態を、いま画面に出るものに合わせる（ADR-0034）。画面を離れたら、開いていたシートや
-   * 畳んだ欄の開閉を最初に戻す。描く前に呼ぶ——`draw` は読むだけにする。
+   * 畳んだ欄の開閉を最初に戻す。描く前に呼ぶ——描く側は参照するだけにする。
    */
   const settlePhoneView = (): void => {
     const stage = session.stage
@@ -2415,7 +2415,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
     roomQuery: lobbyRoomQuery,
     roomPage: lobbyRoomPage,
     notices: noticesFeed.state(),
-    // 描き直しのたびに取り出す。取り出すのは描く時だけ（`draw` の引数）で、待たされた描き直しには残る。
+    // 描き直しのたびに取り出す。取り出すのは描く時だけ（`redraw` が `lobby()` を呼ぶ時）で、待たされた描き直しには残る。
     noticesPending: noticesFeed.takePending(),
     onNotices: (action) => {
       noticesFeed.send(action)
@@ -2495,12 +2495,12 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   /**
    * 描き直す。組み立てられなくても、白い画面にしない。
    *
-   * `draw` は組み立てる前に中身を捨てる（`replaceChildren`）ので、途中で投げると何も無い画面が
-   * 残る。何が起きたか読めないまま止まるのが一番重い（#175 が繋がりについて書いたのと同じ
+   * 対戦画面を組み立てる `draw` は、組み立てる前にかたまりの中身を捨てる（`replaceChildren`）ので、
+   * 途中で投げると何も無い画面が残る。何が起きたか読めないまま止まるのが一番重い（#175 が繋がりについて書いたのと同じ
    * ことである）。届いたものが思っていた形と違うことは起こりうる——画面とサーバは別々に配られ、
    * 同時には入れ替わらない（ADR-0013、ADR-0015）。
    *
-   * `draw` で投げたものは根の部品が受け止める。その外（状態を整える、描いた後に寸法を測る）で
+   * `draw` や画面の部品で投げたものは根の部品が受け止める。その外（状態を整える、描いた後に寸法を測る）で
    * 投げたものは根の部品には届かないので、ここで受け止める。
    */
   const redraw = (): void => {
@@ -2568,7 +2568,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
         payReveal = undefined
         revealPayZone(root, zone)
       }
-      // 描いたあとに送る。先に送ると、`draw` が戻すスクロールの位置で上書きされる。
+      // 描いたあとに送る。先に送ると、選び直したサムネイルが、まだ選んだ状態に描き直されていない。
       if (revealCpuDeck) {
         revealCpuDeck = false
         revealPickedCpuDeck(root)
@@ -2674,7 +2674,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
         const key = pendingRecipe
         pendingRecipe = undefined
         // ログインを持たない立て方では開けない（ADR-0022）。尋ねずに、開けない理由だけを出す
-        // （`draw` が `session.pool` を見て決める）。
+        // （`buildingListViewOf` が `session.pool` を参照して決定する）。
         const loading = session.pool !== undefined
         updateBuilder({ ...builder, screen: 'レシピ', viewingRecipe: key, viewingRecipeLoading: loading, refusal: undefined })
         if (loading) connection.send({ kind: 'レシピを見る', recipe: key })

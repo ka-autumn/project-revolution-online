@@ -299,7 +299,7 @@ function DetailWindow({ news, notice, shown, notices, focus, onClose }: {
   readonly focus: NoticeFocus
   readonly onClose: () => void
 }) {
-  // 前のお知らせは 1 つ古い件、次のお知らせは 1 つ新しい件（ファイルは新しい順）。前後へ移る範囲は開いた元で決まる。
+  // 前のお知らせは 1 つ古い件、次のお知らせは 1 つ新しい件（ファイルは新しい順）。前後へ移る範囲は、開いた元によって決定される。
   const near = siblingsOf(sequenceOf(notices, shown.origin), notice.id)
   const older = useRef<HTMLButtonElement>(null)
   const newer = useRef<HTMLButtonElement>(null)

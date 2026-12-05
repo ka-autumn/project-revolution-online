@@ -70,7 +70,7 @@ export function NamingScreen({ draft, reason, refused, handlers }: NamingScreenP
                 syncCount()
                 handlers.onDraft(event.currentTarget.value)
               }}
-              // 打ち終わってそのまま押せるようにする。ボタンも残す。キーボードが出ている画面では、
+              // 打ち終わってそのまま押せるようにする。ボタンも残す。キーボードが表示されている画面では、
               // Enter が送るものだと読み取れないことがある。
               onKeyDown={(event) => {
                 if (event.key === 'Enter') decide()

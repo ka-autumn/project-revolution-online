@@ -5,6 +5,7 @@ import { LevelBadge, PoolCard } from './card-face.js'
 import { Star } from './card-icons.js'
 import type { PoolRow, PoolView } from './deck-builder.js'
 import type { DeckEditorHandlers, DeckEditorView } from './deck-editor.js'
+import { dataAttributeNameOf, PHONE_OPENER } from './phone.js'
 import type { PhoneControl } from './phone.js'
 import { primaryColorOf } from './view-model.js'
 
@@ -35,7 +36,7 @@ function tapCard(key: string, place: CardPlace, handlers: DeckEditorHandlers, ph
  * 開いたままの状態を持たないので `aria-pressed` は付けない。
  */
 const detailOpenerOf = (place: CardPlace, key: string, pinned: boolean, phone: PhoneControl | undefined) =>
-  phone === undefined ? { 'aria-pressed': pinned } : { 'aria-haspopup': 'dialog' as const, 'data-phone-opener': cardOpener(place, key) }
+  phone === undefined ? { 'aria-pressed': pinned } : { 'aria-haspopup': 'dialog' as const, [dataAttributeNameOf(PHONE_OPENER)]: cardOpener(place, key) }
 
 /** カーソルを合わせた・フォーカスしたカードを知らせる。2 つ目はその要素。 */
 export type OnPreview = (key: string, source: Element) => void

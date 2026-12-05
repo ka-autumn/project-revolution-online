@@ -6,6 +6,7 @@ import type { LobbyDeck } from './deck-builder.js'
 import { DeckCover, DeckMeta, neighborByArrow, Pager, SectionPanel, titleRef, UNUSABLE_LABEL, unusableText, UnusableSign, useFocusAfterRender } from './lobby-parts.js'
 import type { LobbyDeckActions, LobbyHandlers, LobbyView } from './lobby-screen.js'
 import { PhoneClose, phoneSheetAttributes, phoneSheetEscape } from './phone-parts.js'
+import { dataAttributeNameOf, PHONE_OPENER } from './phone.js'
 import type { PhoneControl } from './phone.js'
 import { RulesPicker } from './rules-picker.js'
 import { DECKS_PER_PAGE, pagedOf } from './view-model.js'
@@ -43,7 +44,9 @@ function DeckMenu({ deck, actions, waiting, onMenu, opensUp, focus }: {
   const duplicateReason = deck.hasUnusable ? '使えなくなったカードが入っているので複製できません。デッキ構築で抜いてください' : undefined
 
   return (
-    <div class={`lobby__menu${opensUp ? ' lobby__menu--up' : ''}`} role="group" aria-label={`「${deck.name}」の操作`}>
+    // 枠もフォーカスを受け取れるようにする。余白などボタン以外の所を押した後も、フォーカスがメニューの中に残り、
+    // Escape で閉じられる。
+    <div class={`lobby__menu${opensUp ? ' lobby__menu--up' : ''}`} role="group" aria-label={`「${deck.name}」の操作`} tabIndex={-1}>
       {/* 使えないカードが入ったデッキでも「デッキ構築」は押せる（カードを抜ける）ので、最初の項目は常に押せる。 */}
       <button ref={focus.register(`first:${deck.id}`)} class="lobby__menu-item" onClick={choose(() => actions.onOpen(deck.id))}>
         デッキ構築
@@ -282,7 +285,7 @@ export function LobbyDeckSummary({ view, phone, makerCatalog }: {
         class="choice__button lobby__deckpick-change"
         aria-label="使用するデッキを変更する"
         aria-haspopup="dialog"
-        {...{ 'data-phone-opener': DECK_SHEET_OPENER }}
+        {...{ [dataAttributeNameOf(PHONE_OPENER)]: DECK_SHEET_OPENER }}
         onClick={() => phone.send({ kind: 'デッキのシートを開く', opener: DECK_SHEET_OPENER })}
       >
         変更
