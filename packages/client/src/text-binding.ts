@@ -1,0 +1,70 @@
+import type { RefObject } from 'preact'
+import { useLayoutEffect, useRef } from 'preact/hooks'
+
+/*
+ * 状態の文字列と、打ち込む欄（`input`・`textarea`）を結ぶ（ADR-0078）。
+ *
+ * 欄に `value` を渡すと、描き直すたびに、欄の中身が状態の値に書き戻される。日本語入力の変換中に
+ * 書き戻すと、組み立て中の文字が消えるので、欄には `value` を渡さず、書き戻しはここの effect が行う。
+ * 変換中は書き戻さない。変換が確定したら、状態へ反映してから書き戻す。
+ */
+
+type TextElement = HTMLInputElement | HTMLTextAreaElement
+
+export interface TextBindingOptions {
+  /** 状態の値。描き直すたびに、欄の中身がこれと異なれば書き戻す（変換中を除く）。 */
+  readonly value: string
+  /** 欄の値を状態へ反映する。 */
+  readonly onValue: (value: string) => void
+  /**
+   * 真なら、変換中は `onValue` を呼ばず、確定した時に 1 回呼ぶ（文字ごとに絞り込み直さない欄）。
+   * 偽なら、変換中も入力のたびに呼ぶ。
+   */
+  readonly holdWhileComposing?: boolean
+  /** 変換中かどうかによらず、入力のたびに呼ぶ（状態を介さずに欄から直接読む表示を更新する時に使う）。 */
+  readonly onEveryInput?: () => void
+}
+
+export interface TextBinding<E extends TextElement> {
+  readonly ref: RefObject<E | null>
+  readonly onInput: (event: Event) => void
+  readonly onCompositionStart: () => void
+  readonly onCompositionEnd: (event: Event) => void
+}
+
+/** 欄に展開して使う。`ref` は、呼ぶ側が欄の中身を直接読む時にも使える。 */
+export function useTextBinding<E extends TextElement>({
+  value,
+  onValue,
+  holdWhileComposing = false,
+  onEveryInput,
+}: TextBindingOptions): TextBinding<E> {
+  const ref = useRef<E>(null)
+  const composing = useRef(false)
+
+  useLayoutEffect(() => {
+    const element = ref.current!
+    if (!composing.current && element.value !== value) element.value = value
+  })
+
+  return {
+    ref,
+    onInput: (event) => {
+      // `compositionend` が届かないまま入力が続いた時に、変換中のまま取り残されないようにする。
+      composing.current = event instanceof InputEvent && event.isComposing
+      onEveryInput?.()
+      if (composing.current && holdWhileComposing) return
+
+      onValue((event.currentTarget as E).value)
+    },
+    onCompositionStart: () => {
+      composing.current = true
+    },
+    onCompositionEnd: (event) => {
+      composing.current = false
+      onEveryInput?.()
+      // 確定で文字が変わっても、状態が古いまま書き戻して確定した文字を消さないよう、どちらの欄でも反映する。
+      onValue((event.currentTarget as E).value)
+    },
+  }
+}

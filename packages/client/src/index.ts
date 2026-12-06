@@ -1507,10 +1507,6 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   let nameDraft = ''
   // 名前を断る返事が届いて、まだ描き直していない間は真。描き直しが入力欄へフォーカスを戻す印になる。
   let nameRefusalArrived = false
-  // 変換中（IME で文字を組み立てている間）か。入力欄の値を描き直しで書き換えると、組み立て中の文字が消える。
-  let composing = false
-  // 変換中に描き直しを頼まれた。確定したら 1 回だけ描き直す。
-  let redrawAfterComposition = false
   // CPU のデッキを選び直した。次に描いたあと、選んだサムネイルが見えるところまで列を送る。
   let revealCpuDeck = false
   /**
@@ -2405,18 +2401,6 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
    * 投げたものは根の部品には届かないので、ここで受け止める。
    */
   const redraw = (): void => {
-    // 変換中は描き直さない（すべての入力欄が対象）。描き直しは入力欄の値を状態の値へ書き戻し、変換中の文字を消す。
-    // ほかの人の操作による切り替わり（切断の表示など）も、例外なく待つ。確定したら 1 回描き直す
-    // （`onCompositionEnd`）。変換が終わらないまま手が欄を離れた時（`compositionend` が来なかった時）に
-    // 画面が止まらないよう、手が入力欄に無ければ、変換中とは見なさない。
-    const active = document.activeElement
-    const typingInField = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement
-    if (composing && typingInField) {
-      redrawAfterComposition = true
-      return
-    }
-    composing = false
-    redrawAfterComposition = false
     try {
       settleLobbyView()
       settlePhoneView()
@@ -2688,22 +2672,6 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
     },
   })
 
-  // 変換の始まりと終わり。捕捉段で受ける——欄自身の `compositionend` の処理（確定した値で描き直す）が
-  // 動く時には、すでに「変換中」が解けていなければ、その描き直しまで後に回ってしまう。
-  const onCompositionStart = (): void => {
-    composing = true
-  }
-  const onCompositionEnd = (): void => {
-    composing = false
-    if (!redrawAfterComposition) return
-
-    // 入力欄自身の処理がこの後すぐ描き直すことがある。それで済めば（`redraw` がフラグを下ろす）、描き直さない。
-    // `compositionend` の後に `input` が続くブラウザもあるので、1 拍おいてから見る。
-    setTimeout(() => {
-      if (redrawAfterComposition) redraw()
-    }, 0)
-  }
-
   // Esc は、ダイアログ・一覧が開いていれば、手がどこにあっても一番上の層の動きに回す（ADR-0033）。
   // 開いていなければ、選びかけを外す（#249）。何も選んでいなければ何もしない。
   const onKeyDown = (event: KeyboardEvent): void => {
@@ -2746,8 +2714,6 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   redraw()
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('popstate', onPopState)
-  window.addEventListener('compositionstart', onCompositionStart, true)
-  window.addEventListener('compositionend', onCompositionEnd, true)
 
   return () => {
     if (overlayTimer !== undefined) clearTimeout(overlayTimer)
@@ -2760,8 +2726,6 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
     unwireFinger()
     window.removeEventListener('keydown', onKeyDown)
     window.removeEventListener('popstate', onPopState)
-    window.removeEventListener('compositionstart', onCompositionStart, true)
-    window.removeEventListener('compositionend', onCompositionEnd, true)
     connection.close()
     removeScreen(root)
   }

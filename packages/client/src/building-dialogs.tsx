@@ -7,6 +7,7 @@ import { Chip } from './filter-chips.js'
 import { SHARE_VISIBILITIES } from './recipe-screens.js'
 import type { ShareDraft, SharingState } from './recipe.js'
 import { RulesPicker } from './rules-picker.js'
+import { useTextBinding } from './text-binding.js'
 
 /*
  * デッキ構築の上に重ねるダイアログ（確認と共有）の部品（#193、ADR-0022・ADR-0078）。ロビーのデッキの「…」からも開くので、
@@ -109,25 +110,32 @@ function ShareDraftBox({ draft, sending, refusal, restrictions, handlers }: {
   readonly restrictions: readonly WireRestrictionList[]
   readonly handlers: ShareDialogHandlers
 }) {
+  const name = useTextBinding<HTMLInputElement>({ value: draft.name, onValue: handlers.onName })
+  const description = useTextBinding<HTMLTextAreaElement>({ value: draft.description, onValue: handlers.onDescription })
+
   return (
     <div class="confirm__box share" role="dialog" aria-modal="true">
       <h2 class="share__title">デッキを共有する</h2>
       <input
+        ref={name.ref}
         class="share__name"
         type="text"
         maxLength={DECK_NAME_LIMIT}
-        value={draft.name}
         aria-label="共有する名前"
-        onInput={(event) => handlers.onName(event.currentTarget.value)}
+        onInput={name.onInput}
+        onCompositionStart={name.onCompositionStart}
+        onCompositionEnd={name.onCompositionEnd}
       />
       <textarea
+        ref={description.ref}
         class="share__description"
         maxLength={DECK_DESCRIPTION_LIMIT}
         rows={2}
         placeholder="解説（無くてもかまいません）"
-        value={draft.description}
         aria-label="共有する解説"
-        onInput={(event) => handlers.onDescription(event.currentTarget.value)}
+        onInput={description.onInput}
+        onCompositionStart={description.onCompositionStart}
+        onCompositionEnd={description.onCompositionEnd}
       />
       <VisibilityPicker chosen={draft.visibility} onVisibility={handlers.onVisibility} />
       {/* 共有する人が形式と禁止／制限リストを選んで規定を確認する（ADR-0022）。部屋を作成する時と同じ選び方を使う。 */}

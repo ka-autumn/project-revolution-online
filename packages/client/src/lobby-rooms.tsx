@@ -4,6 +4,7 @@ import { Avatar, Pager, RefusalText, refusedAttributes, SectionPanel, titleRef }
 import type { LobbyHandlers, LobbyView } from './lobby-screen.js'
 import { phoneTabpanelAttributes, usePhoneTabpanelRef } from './phone-parts.js'
 import type { PhoneControl } from './phone.js'
+import { useTextBinding } from './text-binding.js'
 import { ROOM_TABS, roomListView } from './view-model.js'
 import type { RoomView } from './view-model.js'
 
@@ -115,6 +116,8 @@ export function LobbyRoomsPanel({ view, handlers, phone, tabsName }: {
 }) {
   const list = roomListView(view.rooms, view.roomTab, view.roomQuery, view.roomPage)
   const ref = usePhoneTabpanelRef<HTMLElement>(phone)
+  // 変換している間は絞り込まない。確定してから絞り込む。
+  const search = useTextBinding<HTMLInputElement>({ value: view.roomQuery, onValue: handlers.onRoomQuery, holdWhileComposing: true })
 
   return (
     <SectionPanel extraClass="lobby__rooms-panel" title="対戦部屋一覧" frameRef={ref} {...phoneTabpanelAttributes(phone, tabsName, '対人戦', 1)}>
@@ -132,11 +135,10 @@ export function LobbyRoomsPanel({ view, handlers, phone, tabsName }: {
             type="search"
             placeholder="部屋名・プレイヤーで探す"
             aria-label="部屋を探す"
-            value={view.roomQuery}
-            onInput={(event) => {
-              if (!(event instanceof InputEvent && event.isComposing)) handlers.onRoomQuery(event.currentTarget.value)
-            }}
-            onCompositionEnd={(event) => handlers.onRoomQuery(event.currentTarget.value)}
+            ref={search.ref}
+            onInput={search.onInput}
+            onCompositionStart={search.onCompositionStart}
+            onCompositionEnd={search.onCompositionEnd}
           />
         </label>
       </div>

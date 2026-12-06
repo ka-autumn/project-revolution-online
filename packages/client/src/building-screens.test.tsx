@@ -8,7 +8,7 @@ import type { DeckListView } from './deck-list.js'
 import { mount } from './index.js'
 import { MyShareList, RecipeList, RecipeScreen } from './recipe-screens.js'
 import { BUILD_FAILED, removeScreen, showScreen } from './screen-root.js'
-import { unitFace } from './test-support.js'
+import { commitComposition, composeText, unitFace } from './test-support.js'
 
 /*
  * デッキの一覧・自分の共有・レシピの一覧・レシピ・確認と共有のダイアログが部品であること（#242、ADR-0078）。
@@ -170,7 +170,7 @@ describe('デッキの一覧の部品', () => {
     expect(document.activeElement).toBe(chip)
   })
 
-  it('名前を日本語入力で変換している間は絞り込まず、描き直しも待ち、確定してから絞り込む', async () => {
+  it('名前を日本語入力で変換している間は絞り込まず、描き直されても文字が残り、確定してから絞り込む', async () => {
     const search = find<HTMLInputElement>('input[type="search"]')
     search.focus()
     search.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
@@ -404,6 +404,27 @@ describe('確認と共有のダイアログの部品', () => {
 
     expect(find('.share__name')).toBe(field)
     expect(field.value).toBe('なまえ')
+  })
+})
+
+describe('共有のダイアログの解説（ADR-0078）', () => {
+  it('解説を日本語入力で変換している間に描き直されても、打っている文字が残り、確定した文字が残る', () => {
+    start()
+    press('デッキ一覧')
+    press('🔗 共有')
+    const field = find<HTMLTextAreaElement>('.share__description')
+    composeText(field, 'せつめい')
+
+    redraw()
+
+    expect(find('.share__description')).toBe(field)
+    expect(field.value).toBe('せつめい')
+    expect(document.activeElement).toBe(field)
+
+    commitComposition(field, '説明')
+    redraw()
+
+    expect(field.value).toBe('説明')
   })
 })
 

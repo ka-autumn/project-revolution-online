@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from 'preact/hooks'
 
 import { countName, DISPLAY_NAME_LIMIT } from './name-count.js'
+import { useTextBinding } from './text-binding.js'
 
 /** 名前を決定するところで押せるもの（ADR-0020）。 */
 export interface NamingHandlers {
@@ -26,7 +27,9 @@ export interface NamingScreenProps {
  * 断るのはサーバである（ADR-0010）。通らなかった理由も、こちらで作成せずに届いたものを表示する。
  */
 export function NamingScreen({ draft, reason, refused, handlers }: NamingScreenProps) {
-  const input = useRef<HTMLInputElement>(null)
+  // 欄は状態の値を書き戻さない形で結ぶ（変換中の文字を消さないため）。件数の表示は、変換中も欄から直に更新する。
+  const binding = useTextBinding<HTMLInputElement>({ value: draft, onValue: handlers.onDraft, onEveryInput: () => syncCount() })
+  const input = binding.ref
   const count = useRef<HTMLSpanElement>(null)
 
   // 長さの算出方法はサーバに合わせる（`countName`）。入力欄の `maxLength` は UTF-16 の単位なので、絵文字では食い違う。
@@ -64,12 +67,10 @@ export function NamingScreen({ draft, reason, refused, handlers }: NamingScreenP
               type="text"
               maxLength={DISPLAY_NAME_LIMIT}
               placeholder="名前"
-              value={draft}
               aria-describedby="naming-count"
-              onInput={(event) => {
-                syncCount()
-                handlers.onDraft(event.currentTarget.value)
-              }}
+              onInput={binding.onInput}
+              onCompositionStart={binding.onCompositionStart}
+              onCompositionEnd={binding.onCompositionEnd}
               // 打ち終わってそのまま押せるようにする。ボタンも残す。キーボードが表示されている画面では、
               // Enter が送るものだと読み取れないことがある。
               onKeyDown={(event) => {

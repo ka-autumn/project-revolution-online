@@ -1,5 +1,5 @@
 import type { DeckId, DuelFormat, MakerCatalog, OpponentKind, RestrictionChoice, RoomCode, WireLobbyRestrictionList } from '@revolution/engine'
-import { useLayoutEffect, useRef } from 'preact/hooks'
+import { useLayoutEffect } from 'preact/hooks'
 
 import { cpuRefusal, createRefusal, isCpuChoosable } from './deck-builder.js'
 import type { LobbyDeck } from './deck-builder.js'
@@ -11,6 +11,7 @@ import { Avatar, DeckCover, DeckMeta, HandButton, neighborByArrow, unusableText,
 import { LobbyRoomsPanel } from './lobby-rooms.js'
 import { PhoneBackdrop, PhoneTabs, phoneTabpanelAttributes, usePhoneTabpanelRef } from './phone-parts.js'
 import type { LobbyMode, PhoneControl } from './phone.js'
+import { useTextBinding } from './text-binding.js'
 import type { RoomTab, RoomView } from './view-model.js'
 
 /*
@@ -139,7 +140,8 @@ function ModeHead({ title, sub }: { readonly title: string; readonly sub: string
 
 /** 対人戦：部屋を作成する（ADR-0029）。 */
 function HumanMode({ view, handlers }: Pick<LobbyScreenProps, 'view' | 'handlers'>) {
-  const input = useRef<HTMLInputElement>(null)
+  const binding = useTextBinding<HTMLInputElement>({ value: view.name, onValue: handlers.onName })
+  const input = binding.ref
   const ref = usePhoneTabpanelRef<HTMLElement>(view.phone)
   // 押せない手は表示しない（ADR-0029）。使うデッキが選べていないか、選んでいるルールに合わなければ、
   // 押して断られる前に理由を表示する。
@@ -157,8 +159,9 @@ function HumanMode({ view, handlers }: Pick<LobbyScreenProps, 'view' | 'handlers
             type="text"
             maxLength={NAME_LIMIT}
             placeholder="空欄可"
-            value={view.name}
-            onInput={(event) => handlers.onName(event.currentTarget.value)}
+            onInput={binding.onInput}
+            onCompositionStart={binding.onCompositionStart}
+            onCompositionEnd={binding.onCompositionEnd}
           />
         </label>
         <p class="lobby__note">作成した部屋は対戦部屋一覧に出て、ほかのプレイヤーが参加できます。</p>

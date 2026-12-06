@@ -144,3 +144,17 @@ export function renderDetachedElements<T extends Element = HTMLElement>(children
 export function renderDetachedElement<T extends Element = HTMLElement>(children: ComponentChild): T {
   return renderDetachedElements<T>(children)[0]!
 }
+
+/** 日本語入力で変換を始め、変換中の文字を打ち込む（`compositionstart` と、変換中の `input`）。 */
+export function composeText(node: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+  node.focus()
+  node.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+  node.value = value
+  node.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }))
+}
+
+/** 日本語入力の変換を確定する（`compositionend`）。確定した文字を `value` に入れてから届ける。 */
+export function commitComposition(node: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+  node.value = value
+  node.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+}

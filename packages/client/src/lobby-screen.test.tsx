@@ -12,6 +12,7 @@ import { settlePhoneFocus } from './phone-focus.js'
 import { initialPhone } from './phone.js'
 import type { PhoneControl, PhoneState } from './phone.js'
 import { BUILD_FAILED, removeScreen, showScreen } from './screen-root.js'
+import { commitComposition, composeText } from './test-support.js'
 import type { RoomView } from './view-model.js'
 
 /*
@@ -398,6 +399,68 @@ describe('名前を決定する画面（ADR-0020・ADR-0078）', () => {
     expect(document.activeElement).toBe(input)
     expect(input.selectionStart).toBe(3)
     expect(find('.naming__refusal').textContent).toBe('その名前は使えません')
+  })
+})
+
+describe('日本語入力の変換中（ADR-0078）', () => {
+  it('部屋名は、状態が古いまま描き直されても変換中の文字が残り、確定した文字が状態へ渡る', () => {
+    const onName = vi.fn()
+    show(viewOf(), handlers({ onName }))
+    const input = find<HTMLInputElement>('.lobby__name')
+
+    composeText(input, 'へや')
+    show(viewOf({ rooms: [room(100), ...viewOf().rooms] }), handlers({ onName }))
+
+    expect(find('.lobby__name')).toBe(input)
+    expect(input.value).toBe('へや')
+    expect(document.activeElement).toBe(input)
+
+    commitComposition(input, '部屋')
+    show(viewOf({ name: '部屋' }), handlers({ onName }))
+
+    expect(onName).toHaveBeenLastCalledWith('部屋')
+    expect(input.value).toBe('部屋')
+  })
+
+  it('部屋を探す欄は、変換中は絞り込まず、描き直されても文字が残り、確定してから絞り込む', () => {
+    const onRoomQuery = vi.fn()
+    show(viewOf(), handlers({ onRoomQuery }))
+    const input = find<HTMLInputElement>('input[type="search"]')
+
+    composeText(input, 'へや')
+    show(viewOf({ rooms: [room(100), ...viewOf().rooms] }), handlers({ onRoomQuery }))
+
+    expect(find('input[type="search"]')).toBe(input)
+    expect(input.value).toBe('へや')
+    expect(onRoomQuery).not.toHaveBeenCalled()
+
+    commitComposition(input, '部屋')
+    show(viewOf({ roomQuery: '部屋' }), handlers({ onRoomQuery }))
+
+    expect(onRoomQuery).toHaveBeenCalledTimes(1)
+    expect(onRoomQuery).toHaveBeenCalledWith('部屋')
+    expect(input.value).toBe('部屋')
+  })
+
+  it('名前を決定する画面は、状態が古いまま描き直されても変換中の文字が残り、文字数の表示は変換中も更新される', () => {
+    const onDraft = vi.fn()
+    const props: NamingScreenProps = { draft: '', reason: undefined, refused: false, handlers: { onDraft, onDecide: vi.fn() } }
+    showScreen(root(), { kind: '画面', component: <NamingScreen {...props} /> })
+    const input = find<HTMLInputElement>('.naming__input')
+
+    composeText(input, 'なまえ')
+    showScreen(root(), { kind: '画面', component: <NamingScreen {...props} /> })
+
+    expect(find('.naming__input')).toBe(input)
+    expect(input.value).toBe('なまえ')
+    expect(find('.naming__count').textContent).toMatch(/^3 \//)
+
+    commitComposition(input, '名前')
+    showScreen(root(), { kind: '画面', component: <NamingScreen {...props} draft="名前" /> })
+
+    expect(onDraft).toHaveBeenLastCalledWith('名前')
+    expect(input.value).toBe('名前')
+    expect(find('.naming__count').textContent).toMatch(/^2 \//)
   })
 })
 

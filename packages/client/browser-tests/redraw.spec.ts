@@ -176,7 +176,7 @@ test('日本語入力の変換中に、ほかの人の操作で描き直され�
 
   await ime.send('Input.insertText', { text: '対戦部屋' })
 
-  // 確定すると、待っていた描き直しがかかる。入力欄は同じ要素のまま、打った文字とフォーカスが残る。
+  // 確定した後も、入力欄は同じ要素のまま、打った文字とフォーカスが残る。
   await expect(roomCount(a)).toHaveText(String(before + 1))
   await expect(input).toHaveValue('対戦部屋')
   expect(await state()).toMatchObject({ sameInput: true, focused: true })
@@ -307,6 +307,25 @@ for (const [name, open, field] of [
   ],
   ['共有する名前', openShareDialog, '.share__name'],
   ['共有する解説', openShareDialog, '.share__description'],
+  [
+    'デッキの名前の編集',
+    async (page: Page) => {
+      await openDeckEditor(page)
+      await waitForMessage(page, '"kind":"デッキを確かめた"')
+      await page.getByRole('button', { name: 'デッキの名前を変える' }).click()
+    },
+    'input[aria-label="デッキの名前"]',
+  ],
+  [
+    'デッキの解説',
+    async (page: Page) => {
+      await openDeckEditor(page)
+      await waitForMessage(page, '"kind":"デッキを確かめた"')
+      await page.getByRole('button', { name: /解説/ }).first().click()
+    },
+    '.confirm textarea',
+  ],
+  ['カードの絞り込みの欄', openDeckEditor, 'input[aria-label="名前・テキストで探す"]'],
 ] as const) {
   test(`${name}を日本語入力で変換している時に、ほかの人の操作で描き直されても、変換が切れない`, async ({ browser }) => {
     const a = await join(browser, SCENARIO_SERVER)
