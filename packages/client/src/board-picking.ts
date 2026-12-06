@@ -10,7 +10,7 @@ import type { CardView } from './view-model.js'
  */
 
 /**
- * 押せるスクエア 1 つ。押した時に何を送るかはここに無い。 置き先なら手を送り
+ * 押せるスクエア 1 つ。押した時に何を送るかはここに無い。置き先なら手を送り
  * （`input-model.ts` の `DestinationView`）、効果が選ばせているなら候補の番号で答える
  * （同 `ChoiceSquareView`）。どちらかは渡す側が知っている。
  */
@@ -38,7 +38,7 @@ export interface BoardPicking {
    */
   readonly areaPointer?: AreaPointerStore
   /**
-   * 「このエリアを選ぶ」のシート（スマートフォン、ADR-0034）が開いている間の、シートを出したスクエア。
+   * 「このエリアを選ぶ」のシート（スマートフォン、ADR-0034）が開いている間の、シートを表示したスクエア。
    * そのエリアは、カーソルとフォーカスに関わらず強調する。閉じていれば渡されない。
    */
   readonly areaSheet?: Square
@@ -63,7 +63,7 @@ export interface BoardPicking {
   readonly onDeck?: () => void
   readonly onCard: (card: CardId) => void
   /**
-   * 選んでいる行動をやめる。コストなど中のカードから選ぶゾーンの枠の近くに出す。やめられない場面
+   * 選んでいる行動をやめる。コストなど中のカードから選ぶゾーンの枠の近くに表示する。やめられない場面
    * （戻れない選択）では渡されない。
    */
   readonly onCancelChoice?: () => void
@@ -71,7 +71,7 @@ export interface BoardPicking {
   readonly onHidden?: (at: WireCardPosition) => void
   /**
    * 押せるもの以外のところが押された。カードを選んでいる間だけ渡され、選びかけを外す（#249）。
-   * 何を押せるかはここで決定しない（`render.ts` の `keepsPicking` が DOM の目印で見分ける）。
+   * 何を押せるかはここで決定しない（`render.ts` の `keepsPicking` が DOM のクラスや属性で見分ける）。
    */
   readonly onBlank?: () => void
 }

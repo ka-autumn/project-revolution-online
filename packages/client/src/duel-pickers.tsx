@@ -108,7 +108,7 @@ export interface ChooseZoneHandlers {
  * 答えたあとの盤面でいったん閉じ、選択が続けば開き直す（`pay-list.ts`）ので、続けて次の 1 枚を選べる。
  *
  * 一覧の下には、「この行動をやめる」（やめられるときだけ）と、何も送らずに戻る「閉じる」を置く。
- * 送ったあとの止め方は「選ぶ」一覧と同じ（`useSenderLock`）。`picking` が無いとき（演出が出ている間、
+ * 送ったあとの止め方は「選ぶ」一覧と同じ（`useSenderLock`）。`picking` が無いとき（演出が表示されている間、
  * 繋がっていない間）は、押せるカードの無い一覧になる。
  */
 export function ChooseZoneList({ zones, whose, picking, handlers, phone, sent = false, makerCatalog }: {

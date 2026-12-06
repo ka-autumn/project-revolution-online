@@ -30,7 +30,7 @@ function Result({ result }: { readonly result: ResultView }) {
  *
  * `onLeave` を渡すと、決着の帯の下、画面の中央下部に「ロビーに戻る」を表示する（ADR-0027）。
  * 決着した後に押すのはこれだけなので、左の列の操作パネルではなく目に入る所に置く。層は
- * 押せない作りなので、このボタンだけ押せるようにしてある（`style.css` の `.result__leave`）。
+ * 押せないようにしているので、このボタンだけ押せるようにしてある（`style.css` の `.result__leave`）。
  */
 export function DuelOverlay({ overlay, result, onLeave }: {
   readonly overlay: Overlay

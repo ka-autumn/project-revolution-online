@@ -30,6 +30,15 @@ describe('手を聞くダイアログ', () => {
     expect([...container.querySelectorAll('button')].every((each) => each.disabled)).toBe(true)
   })
 
+  it('手が 2 つ以上なら、手を縦に並べ、その下に「キャンセル」を置く', () => {
+    const twoOptions: AskView = { ...view, options: [...view.options, { label: '移動する', aim: 'ユニットを移動する' }] }
+    const { container } = render(<AskDialog view={twoOptions} handlers={{ onChoose: () => undefined, onCancel: () => undefined }} makerCatalog={{}} />)
+
+    expect([...container.querySelectorAll('.dialog__actions button')].map((each) => each.textContent)).toEqual(['プレイする', '移動する'])
+    expect(container.querySelector('.dialog__cancel button')?.textContent).toBe('キャンセル')
+    expect(container.querySelector('.dialog__row')).toBeNull()
+  })
+
   it('「キャンセル」と、暗くしたところを押すと、やめる', () => {
     const onCancel = vi.fn()
     const { container } = render(<AskDialog view={view} handlers={{ onChoose: () => undefined, onCancel }} makerCatalog={{}} />)
@@ -50,7 +59,7 @@ describe('手を聞くダイアログ', () => {
 describe('「このエリアを選ぶ」のシート', () => {
   afterEach(cleanup)
 
-  it('「このエリアを選ぶ」を 1 回だけ渡し、送った後は閉じられない', () => {
+  it('「このエリアを選ぶ」を 1 回だけ渡し、送った後は「通信中…」を表示して、押せなくして閉じられない', async () => {
     const onChoose = vi.fn()
     const onClose = vi.fn()
     const { container } = render(<AreaSheet heading="中央のエリア" cards={[card!]} sent={false} handlers={{ onChoose, onClose }} makerCatalog={{}} />)
@@ -61,6 +70,8 @@ describe('「このエリアを選ぶ」のシート', () => {
 
     expect(onChoose).toHaveBeenCalledTimes(1)
     expect(onClose).not.toHaveBeenCalled()
+    await waitFor(() => expect(container.querySelector('.dialog__sending')?.textContent).toBe('通信中…'))
+    expect([...container.querySelectorAll('button')].every((each) => each.disabled)).toBe(true)
   })
 
   it('空きスクエアでは詳細の枠を置かず、「閉じる」で閉じる', () => {

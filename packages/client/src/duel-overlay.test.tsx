@@ -30,6 +30,12 @@ describe('演出と決着の層', () => {
     expect(onLeave).toHaveBeenCalledTimes(1)
   })
 
+  it('負けた決着は、敗北の帯を表示する', () => {
+    const { container } = render(<DuelOverlay overlay={{ transitions: [], cutIns: [] }} result={{ kind: '敗北', label: '負け' }} />)
+
+    expect(container.querySelector('.overlay-layer--結果-敗北 .result__label')?.textContent).toBe('負け')
+  })
+
   it('戻る先を渡さなければ、「ロビーに戻る」を置かない', () => {
     const { container } = render(<DuelOverlay overlay={{ transitions: [], cutIns: [] }} result={{ kind: '引き分け', label: '引き分け' }} />)
 

@@ -10,7 +10,7 @@ import { faceUpCards } from './layer-test-support.js'
  * カードを選ぶ一覧の足もとに、何枚目かを表示するのは `series` がある選択（N 枚をまとめて選ぶ一覧）だけであること
  * （ADR-0055）。
  *
- * `series` が無い選択で数えられるのは、この行動の中で続けて答えた数（`WireChoice.answered`）にすぎず、
+ * `series` が無い選択で分かるのは、この行動の中で続けて答えた数（`WireChoice.answered`）にすぎず、
  * コストのエネルギーを選んだ答えも含むので、実際の枚数とずれる（#347）。
  */
 type Takes<Component extends (props: never) => unknown, Key extends string> = Key extends keyof Parameters<Component>[0] ? true : false

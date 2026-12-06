@@ -76,6 +76,7 @@ import {
 
 let makerCatalog: MakerCatalog = {}
 
+// 部品のファイルに移した型の再エクスポート。橋渡しと一緒に、対戦画面を部品へ移すプルリクエストで消す（ADR-0078）。
 export type { BoardPicking, PickableSquare } from './board-picking.js'
 export type { AreaSheetHandlers, AskHandlers } from './duel-dialogs.js'
 export type { ChooseZoneHandlers, ChoosePickerHandlers, MayHandlers, PhoneListOptions, PhoneViewList, SeriesPickerHandlers } from './duel-pickers.js'
@@ -145,7 +146,7 @@ function svgElement(tag: string, attributes: Readonly<Record<string, string>>): 
 
 /* ---------- カードの面（ADR-0027） ---------- */
 
-/** 盤面のカード 1 枚（`BoardCard`）の橋渡し（ADR-0078）。対戦画面を部品へ移すプルリクエストで消す（ADR-0078）。 */
+/** 盤面のカード 1 枚（`BoardCard`）の橋渡し。対戦画面を部品へ移すプルリクエストで消す（ADR-0078）。 */
 function cardElement(card: CardView, picking?: BoardPicking, options: FaceOptions = {}): HTMLElement {
   return renderDetachedElement(h(BoardCard, { card, makerCatalog, picking, options }))
 }
