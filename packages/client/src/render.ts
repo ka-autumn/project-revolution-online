@@ -1,25 +1,31 @@
-import { metadataRowsOf } from './card-metadata.js'
 import type { MakerCatalog } from '@revolution/engine'
 
 import { FOCUS_KEY_ATTRIBUTE, REGION_ATTRIBUTE, type Region, wireBoardKeyboard } from './board-keyboard.js'
 import { highlightedSquares } from './area-highlight.js'
-import { CardFace, LEVEL_ICON_URL } from './card-face.js'
-import { Flavor, OperationalNote } from './card-notes.js'
+import { BoardCard } from './board-card.js'
+import { hasPressable, isPickable } from './board-picking.js'
+import type { BoardPicking, PickableSquare } from './board-picking.js'
+import { CardDetailParts } from './card-detail.js'
+import { LEVEL_ICON_URL } from './card-face.js'
+import { Flavor } from './card-notes.js'
 import type { FaceOptions } from './card-face.js'
-import { starElement } from './card-icons.js'
 import { cardTextParagraphs } from './card-text.js'
-import { renderDetachedElement } from './detached-render.js'
+import { renderDetachedElement, renderDetachedElements } from './detached-render.js'
+import { AreaSheet, AskDialog } from './duel-dialogs.js'
+import type { AreaSheetHandlers, AskHandlers } from './duel-dialogs.js'
+import { DuelOverlay } from './duel-overlay.js'
+import { ChooseZoneList, ChoosePicker, MayDialog, SeriesPicker, ShownPicker, ViewPile } from './duel-pickers.js'
+import type { ChooseZoneHandlers, ChoosePickerHandlers, MayHandlers, PhoneListOptions, PhoneViewList, SeriesPickerHandlers } from './duel-pickers.js'
+import { KEEP_FOCUS } from './keep-attributes.js'
 import { markPhoneSheet, PhoneBackdrop, PhoneClose, PhoneOpen } from './phone-parts.js'
-import { grantedAbilitiesBox, grantedParagraphs, keywordsElement } from './granted-keyword.js'
+import { keywordsElement } from './granted-keyword.js'
 import type { AreaPointerStore } from './area-highlight.js'
-import { INITIAL_FOCUS_ATTRIBUTE, ignoreKeyRepeat, onLayerEscape } from './dialog-focus.js'
 import type {
   Area,
   CardId,
   ChoiceAnswer,
   Color,
   LegalAction,
-  MoveDirection,
   Player,
   PublicShare,
   PublicShareCard,
@@ -44,21 +50,15 @@ import type {
   BoardView,
   CardView,
   Overlay,
-  PendingAbilityView,
   PhaseView,
   ResultView,
   SideView,
   ShownCardView,
   SmashJudgmentView,
   SquareView,
-  TransitionView,
   ZoneView,
 } from './view-model.js'
 import {
-  answersOnlyByDeclining,
-  cardInfoRowsOf,
-  dimsUnselectable,
-  keyOfPosition,
   primaryColorOf,
   zoneOf,
 } from './view-model.js'
@@ -76,6 +76,10 @@ import {
 
 let makerCatalog: MakerCatalog = {}
 
+export type { BoardPicking, PickableSquare } from './board-picking.js'
+export type { AreaSheetHandlers, AskHandlers } from './duel-dialogs.js'
+export type { ChooseZoneHandlers, ChoosePickerHandlers, MayHandlers, PhoneListOptions, PhoneViewList, SeriesPickerHandlers } from './duel-pickers.js'
+
 export function configureCardMetadata(makers: MakerCatalog): void {
   makerCatalog = makers
 }
@@ -87,73 +91,6 @@ function element(tag: string, className: string, text?: string): HTMLElement {
   if (text !== undefined) node.textContent = text
 
   return node
-}
-
-/**
- * 盤面をクリックして操作するための手がかり（#94）。押していない時は `undefined`。
- *
- * どれを押せるかはここで決めない。 届いた手が指しているところを `input-model.ts` が
- * すでに並べていて（`pickView`）、ここはそれを描くだけである。
- */
-/**
- * 押せるスクエア 1 つ。押した時に何を送るかはここに無い。 置き先なら手を送り
- * （`input-model.ts` の `DestinationView`）、効果が選ばせているなら候補の番号で答える
- * （同 `ChoiceSquareView`）。どちらかは渡す側が知っている。
- */
-export interface PickableSquare {
-  readonly square: Square
-  readonly label: string
-  /** エリアごと選んでいる（効果がエリアを選ばせている場面、#278）。`input-model.ts` の同名の型と同じ。 */
-  readonly wholeArea?: true
-}
-
-export interface BoardPicking {
-  readonly pickable: readonly CardId[]
-  readonly picked: CardId | undefined
-  /** 光らせるスクエア。押す先がカードだけの場面では空か、渡されない。 */
-  readonly squares?: readonly PickableSquare[]
-  /**
-   * エリアごと選んでいる間の、カーソルとフォーカスのあるスクエアの覚え先（`area-highlight.ts`）。
-   * 描き直しをまたいで持つので、呼ぶ側（`index.ts`）が渡す。エリアを選ぶ場面でだけ渡される。
-   */
-  readonly areaPointer?: AreaPointerStore
-  /**
-   * 「このエリアを選ぶ」のシート（スマートフォン、ADR-0034）が開いている間の、シートを出したスクエア。
-   * そのエリアは、カーソルとフォーカスに関わらず強調する。閉じていれば渡されない。
-   */
-  readonly areaSheet?: Square
-  /**
-   * 押せる裏向きのカードの置き場所（#127）。行える手を選ぶ場面では渡されない。
-   *
-   * 裏向きのカードは識別子を持たない（`view-model.ts` の `CardView`）ので、押せるかどうかも
-   * 置き場所で引く。どれが押せるかはここで決めないのは、表向きのカードと同じである。
-   */
-  readonly hidden?: readonly WireCardPosition[]
-  /**
-   * 光らせる自分のトラップゾーン（#249）。`トラップとしてプレイする` を行える時だけ渡される。
-   * 押した時に何を送るかはここに無い（`onTrapZone`）。
-   */
-  readonly trapZone?: { readonly label: string }
-  readonly onTrapZone?: () => void
-  /**
-   * 山札を押せる（#249）。プランゾーンにカードが無く、プランする手が届いている時だけ渡される。
-   * プランゾーンにカードがあれば、山札の場所に見えているそのカードを押す（`pickable`）。
-   */
-  readonly deck?: { readonly picked: boolean }
-  readonly onDeck?: () => void
-  readonly onCard: (card: CardId) => void
-  /**
-   * 選んでいる行動をやめる。コストなど中のカードから選ぶゾーンの枠の近くに出す。やめられない場面
-   * （戻れない選択）では渡されない。
-   */
-  readonly onCancelChoice?: () => void
-  readonly onSquare?: (square: Square) => void
-  readonly onHidden?: (at: WireCardPosition) => void
-  /**
-   * 押せるもの以外のところが押された。カードを選んでいる間だけ渡され、選びかけを外す（#249）。
-   * 何を押せるかはここで決めない（`keepsPicking` が DOM の目印で見分ける）。
-   */
-  readonly onBlank?: () => void
 }
 
 /**
@@ -188,32 +125,6 @@ function pickableAt(picking: BoardPicking | undefined, square: Square): Pickable
   return picking?.squares?.find((each) => each.square.row === square.row && each.square.column === square.column)
 }
 
-/** その置き場所の裏向きのカードが押せるか。 */
-function picksHidden(picking: BoardPicking | undefined, at: WireCardPosition): boolean {
-  const key = keyOfPosition(at)
-  return picking?.hidden?.some((each) => keyOfPosition(each) === key) ?? false
-}
-
-/** そのカードが押せるか。表向きは識別子で、裏向きは置き場所で引く。 */
-function isPickable(card: CardView, picking: BoardPicking | undefined): boolean {
-  return card.kind === '裏' ? picksHidden(picking, card.at) : (picking?.pickable.includes(card.id) ?? false)
-}
-
-/**
- * 押せるものが 1 つでもあるか。ある間だけ、押せないカード・スクエアを読み上げで「押せません」と
- * 言う（ADR-0033）。何も押せない間（相手の番など）は、全部に付けると耳障りになる。
- */
-function hasPressable(picking: BoardPicking | undefined): boolean {
-  return (
-    picking !== undefined &&
-    (picking.pickable.length > 0 ||
-      (picking.squares?.length ?? 0) > 0 ||
-      (picking.hidden?.length ?? 0) > 0 ||
-      picking.trapZone !== undefined ||
-      picking.deck !== undefined)
-  )
-}
-
 /** 区画の目印を付ける（`board-keyboard.ts`）。 */
 function inRegion<T extends HTMLElement>(node: T, region: Region): T {
   node.dataset[REGION_ATTRIBUTE] = region
@@ -234,60 +145,9 @@ function svgElement(tag: string, attributes: Readonly<Record<string, string>>): 
 
 /* ---------- カードの面（ADR-0027） ---------- */
 
-/** 盤面のカードの見える面（`CardFace`）の橋渡し（ADR-0078）。 */
-function faceElement(card: CardView, options: FaceOptions = {}): HTMLElement {
-  return renderDetachedElement(h(CardFace, { card, makerCatalog, ...options }))
-}
-
+/** 盤面のカード 1 枚（`BoardCard`）の橋渡し（ADR-0078）。対戦画面を部品へ移すプルリクエストで消す（ADR-0078）。 */
 function cardElement(card: CardView, picking?: BoardPicking, options: FaceOptions = {}): HTMLElement {
-  if (card.kind === '裏') {
-    // 裏向きのカードも候補になる（プランのコストのスマッシュ、#127）。押せるかどうかは
-    // 置き場所で引く。識別子は届いていない。
-    const pickable = isPickable(card, picking)
-    // `backCardElement()` を使わないのは、向き・押せるかどうかのクラスを付け、中も `faceElement` で
-    // 作る盤面のカードだから（山札やデッキの表紙の、飾りだけの裏面とは作りが違う）。
-    const back = element('div', `card card--back card--${card.orientation}${pickable ? ' card--押せる' : ''}`)
-    // 押せることを色だけで区別させないのは、表向きのカードと同じである（#94）。
-    back.setAttribute('aria-label', `裏向きのカード（${card.orientation}）${pickable ? '（押せます）' : ''}`)
-    if (pickable && picking?.onHidden !== undefined) {
-      const at = card.at
-      const onHidden = picking.onHidden
-      back.addEventListener('click', () => onHidden(at))
-      // 押せる裏向きのカードは、キーボードでも押せる（ADR-0033）。
-      back.setAttribute('role', 'button')
-      back.tabIndex = 0
-      back.dataset[FOCUS_KEY_ATTRIBUTE] = `h:${keyOfPosition(at)}`
-    }
-    back.append(faceElement(card))
-    return back
-  }
-
-  // 継続効果でデータが変わっていることは、文字（`BP1000→2000`）で分かる。色は添えるだけで、
-  // それだけに頼らない（#91）。
-  const modified = card.modified === undefined ? '' : ' card--変更あり'
-  // 押せるかどうかも色だけで区別させない。押せるカードは `aria-label` にもそう出す（#94）。
-  const pickable = isPickable(card, picking)
-  const picked = picking?.picked === card.id
-  const state = `${pickable ? ' card--押せる' : ''}${picked ? ' card--選択中' : ''}`
-  const color = `card--色-${primaryColorOf(card.colors)}`
-  const node = element('div', `card card--${card.orientation} card--${card.controlledBy}${modified}${state} ${color}`)
-  // 乗せた・フォーカスしたカードをカードの詳細に出すための手がかり（`wireCardDetailHover`）。
-  node.dataset.cardId = card.id
-  // キーボードでも詳細を出せるようにする。マウスを乗せるだけの形にすると触れない人が出る。
-  node.tabIndex = 0
-  const how = picked ? '（選択中）' : pickable ? '（押せます）' : hasPressable(picking) ? '（押せません）' : ''
-  node.setAttribute('aria-label', `${card.controlledBy}の${card.name}${how}`)
-  if (pickable && picking !== undefined) {
-    const id = card.id
-    node.addEventListener('click', () => picking.onCard(id))
-  }
-
-  node.append(faceElement(card, options))
-  // 色だけで区別させない。色を見分けられない人にも分かるように、文字でも出す。面の外側に
-  // 置くので、フリーズで面が寝ても札は寝ない（ADR-0027）。
-  node.append(element('span', 'card__whose', card.controlledBy))
-
-  return node
+  return renderDetachedElement(h(BoardCard, { card, makerCatalog, picking, options }))
 }
 
 /** 裏面（山札の見せ方）。 */
@@ -499,7 +359,7 @@ function ownTrapZoneElement(zone: ZoneView, picking: BoardPicking | undefined): 
 
 /**
  * 束（捨札・リムーブ）。見せるのは一番上の 1 枚と枚数だけ（ADR-0027）。中身があれば押せ、
- * 押すと中身の一覧が開く（`pickerElement` の「見る」）。
+ * 押すと中身の一覧が開く（`duel-pickers.tsx` の `ViewPile`）。
  */
 function pileZoneElement(zone: ZoneView, whose: '自分' | '相手', onOpen: (() => void) | undefined): HTMLElement {
   const node = element('section', `zone zone--${zone.zone}`)
@@ -1025,24 +885,6 @@ function phoneTurnLine(view: Pick<BoardView, 'turnNumber' | 'phases'>): string {
   return phase === undefined ? view.turnNumber : `${view.turnNumber}・${phase.replace(/フェイズ$/, '')}`
 }
 
-/**
- * 描き直しても、スクロールした位置を戻す印（`index.ts` の `draw`）。
- *
- * 命令的に組み立てる対戦画面は、描き直すたびに要素を作成し直す。長い一覧が毎回先頭へ戻ると続けて
- * 選べないので、属性の付いた要素の位置を戻す。縦（`scrollTop`）だけでなく横（`scrollLeft`）も戻す
- * （`index.ts` の `scrollPositions`）。要素が残る部品の画面には付けない（ADR-0078）。
- */
-export const KEEP_SCROLL = 'keepScroll'
-
-/**
- * 描き直しても、手を置いていた要素に手を戻す印（`index.ts` の `draw`）。
- *
- * 付けるのは入力欄だけではない。押したあとに画面が作成し直される要素にも付ける。戻さないと、押すたびに
- * フォーカスが文書の先頭へ移る。入力欄なら、打っていた位置も戻す。値は画面の中で重ならない名前にする。
- * 要素が残る部品の画面には付けない（ADR-0078）。
- */
-export const KEEP_FOCUS = 'keepFocus'
-
 /** カード 1 種の行。`detail` があれば表記の全部を出し、無ければレベル・色だけの要約にする。 */
 function publicShareCardElement(card: PublicShareCard): HTMLElement {
   const item = element('div', 'decks__row public-share__card')
@@ -1220,193 +1062,14 @@ export function pickElement(view: PickView, handlers: PickHandlers, aside?: HTML
   return node
 }
 
-/** 聞くダイアログで押せるもの。 */
-export interface AskHandlers {
-  readonly onChoose: (option: AskOption) => void
-  /** やめる。ダイアログを閉じて、カードを選んでいない状態に戻る。何も送らない。 */
-  readonly onCancel: () => void
+/** 選んだカードの手を聞くダイアログ（`AskDialog`）の橋渡し。対戦画面を部品へ移すプルリクエストで消す（ADR-0078）。 */
+export function askElement(view: AskView, handlers: AskHandlers, detailCard?: CardView, sentBefore = false): HTMLElement {
+  return renderDetachedElement(h(AskDialog, { view, handlers, detailCard, sentBefore, makerCatalog }))
 }
 
-/**
- * 選んだカードの手を聞くダイアログ（#249）。画面の中に重ねる。ブラウザの確認ダイアログは
- * 使わない（`building-dialogs.tsx` の `ConfirmDialog` と同じ）。
- *
- * 手が 1 つなら確認（左にキャンセル、右に手）、2 つ以上なら選ぶ（手を縦に並べ、最後にキャンセル）。
- * 見出し（カード名）と何を聞いているかは、読み上げに結び付ける。最初の手に手を置く——デッキ構築の
- * 確認は戻せないことを聞くのでキャンセルに置くが、ここは手を行うために出しているので、Enter で
- * そのまま進める。Esc・暗くしたところを押すのは、キャンセルと同じ。
- *
- * 手を送ったあとは、返事（盤面など）が届いて描き直されるまで、このダイアログは古い画面のまま残る。
- * その間に押されると 2 通目が送られるので、送った時点ですべてのボタンを押せなくし、通信中であることを
- * 出す。送った手は取り消せないので、キャンセルも Esc も効かせない。アニメーションは使わない（描き直しで
- * 作り直されるため、ADR-0027）。返事より先に描き直されたときは、送ったかどうかを呼ぶ側が `sentBefore` で渡し、
- * 作った時点から止めておく（#253）。
- *
- * スマートフォン（ADR-0034）では、下からのシートになる（見た目は `style.css`）。右の列が無いので、`detail`
- * （カードの詳細）を一番上の段に一緒に出す。手が 1 つも無いときは、カードの詳細を見るだけのシートで、
- * 閉じる口は「閉じる」にする。
- */
-export function askElement(view: AskView, handlers: AskHandlers, detail?: HTMLElement, sentBefore = false): HTMLElement {
-  const layer = element('div', 'dialog')
-  const box = element('div', 'dialog__box')
-  box.setAttribute('role', 'dialog')
-  box.setAttribute('aria-modal', 'true')
-  const title = element('h2', 'dialog__title', view.heading)
-  title.id = 'dialog-title'
-  const lead = element('p', 'dialog__lead', view.lead)
-  lead.id = 'dialog-lead'
-  // 見出しが場所の名前のときだけ、そこにあるカードの名前を見出しと聞く文の間に置く。
-  const subject = view.subject === undefined ? undefined : element('p', 'dialog__subject', view.subject)
-  if (subject !== undefined) subject.id = 'dialog-subject'
-  box.setAttribute('aria-labelledby', title.id)
-  box.setAttribute('aria-describedby', subject === undefined ? lead.id : `${subject.id} ${lead.id}`)
-  // 送っている間の表示の場所。読み上げに伝わるよう、中身が空のうちから置いておく。
-  const sending = element('p', 'dialog__sending')
-  sending.setAttribute('role', 'status')
-  if (detail !== undefined) box.append(detail)
-  box.append(title, ...(subject === undefined ? [] : [subject]), lead, sending)
-
-  let sent = false
-  // 手を置ける箱にする（Tab の止まる先には加えない）。送ったあと、押せなくしたボタンから手を移す先。
-  box.tabIndex = -1
-  const onSent = (): void => {
-    sent = true
-    // ボタンを押せなくすると、そこにあった手が外れる。先に箱へ移して、「通信中…」を読み上げさせる。
-    if (box.contains(document.activeElement)) box.focus({ preventScroll: true })
-    box.setAttribute('aria-busy', 'true')
-    sending.textContent = '通信中…'
-    for (const each of box.querySelectorAll('button')) each.disabled = true
-  }
-  const choose = (option: AskOption): HTMLElement =>
-    button(
-      option.label,
-      () => {
-        if (sent) return
-        // 行き先を絞るだけの選択肢は何も送らず、すぐ描き直されるので、待つことが無い。
-        if ('send' in option) onSent()
-        handlers.onChoose(option)
-      },
-      view.options.length === 1,
-    )
-  const onCancel = (): void => {
-    if (!sent) handlers.onCancel()
-  }
-  const cancel = button(view.options.length === 0 ? '閉じる' : 'キャンセル', onCancel)
-  const first = view.options[0]
-  if (view.options.length === 1 && first !== undefined) {
-    const row = element('div', 'dialog__row')
-    row.append(cancel, choose(first))
-    box.append(row)
-  } else {
-    const actions = element('div', 'dialog__actions')
-    for (const option of view.options) actions.append(choose(option))
-    if (view.options.length > 0) box.append(actions)
-    const foot = element('div', 'dialog__cancel')
-    foot.append(cancel)
-    box.append(foot)
-  }
-  layer.append(box)
-  // 描き直しの前に送っていたなら、作った時点で止める（#253）。
-  if (sentBefore) onSent()
-
-  // Esc は、手がどこにあっても一番上の層が受ける（`index.ts` の窓全体の Esc が、ここへ回す）。
-  onLayerEscape(layer, onCancel)
-  ignoreKeyRepeat(layer)
-  // 重ねた層の外側（暗くしたところ）を押しても、やめる。
-  layer.addEventListener('click', (event) => {
-    if (event.target === layer) onCancel()
-  })
-  // 手を置くのは、開いたときの 1 回だけ（`dialog-focus.ts`）。ここで毎回置くと、描き直すたびに先頭へ戻る。
-
-  return layer
-}
-
-/** 「このエリアを選ぶ」のシートで押せるもの。 */
-export interface AreaSheetHandlers {
-  /** 「このエリアを選ぶ」を押した。答え（候補の番号）を送る。 */
-  readonly onChoose: () => void
-  /** 閉じる。何も送らない。 */
-  readonly onClose: () => void
-}
-
-/**
- * 効果がエリアを選ばせている間、光っているスクエアを押したときの下からのシート（スマートフォン、ADR-0034）。
- *
- * 並びは、見出し（そのエリアの呼び名）→ そのスクエアにいるユニットの詳細（空きスクエアなら無い）→ 聞く文 →
- * 「通信中…」→ ボタン。詳細が先に来る確認・選ぶシートと違い、見出しを一番上に置く。見出しがカードでなくエリアを
- * 指し、何を選ぶシートかを最初に伝えるため。強調したエリアがシートに隠れる場面でも、見出しが選ぶ対象を伝える。
- * 一番下に「このエリアを選ぶ」と「閉じる」を縦に並べ、「このエリアを選ぶ」を押して初めて答えを送る。
- *
- * 詳細が多くても見出しとボタンが画面から出ないよう、詳細だけを包む枠（`dialog__details`）が縦に送れる。
- * 開いた直後の手は「閉じる」に置く。送った答えは取り消せないので、戻せないことを聞く確認として扱う。
- *
- * 送ったかどうか（`sent`）は呼ぶ側の状態（`phone.ts` の `areaSheetSent`）が持つ。送ったあとは返事が届くまで、
- * ボタンを押せなくして「通信中…」を出し、閉じる口（閉じる・Esc・背面）も効かせない。描き直されても同じ。
- */
-export function areaSheetElement(
-  heading: string,
-  details: readonly HTMLElement[],
-  sent: boolean,
-  handlers: AreaSheetHandlers,
-): HTMLElement {
-  const layer = element('div', 'dialog dialog--エリア')
-  const box = element('div', 'dialog__box')
-  box.setAttribute('role', 'dialog')
-  box.setAttribute('aria-modal', 'true')
-  const title = element('h2', 'dialog__title', heading)
-  title.id = 'dialog-title'
-  const lead = element('p', 'dialog__lead', 'このエリアを選びますか')
-  lead.id = 'dialog-lead'
-  box.setAttribute('aria-labelledby', title.id)
-  box.setAttribute('aria-describedby', lead.id)
-  const sending = element('p', 'dialog__sending')
-  sending.setAttribute('role', 'status')
-  box.append(title)
-  if (details.length > 0) {
-    const frame = element('div', 'dialog__details')
-    frame.append(...details)
-    box.append(frame)
-  }
-  box.append(lead, sending)
-
-  // 手を置ける箱にする（Tab の止まる先には加えない）。送ったあと、押せなくしたボタンから手を移す先。
-  box.tabIndex = -1
-  // 押した直後から、描き直しを待たずに止める。描き直したあとの分は、呼ぶ側の状態が `sent` で渡す。
-  let locked = sent
-  const onClose = (): void => {
-    if (!locked) handlers.onClose()
-  }
-  const lockSent = (): void => {
-    // ボタンを押せなくすると、そこにあった手が外れる。先に箱へ移して、「通信中…」を読み上げさせる。
-    if (box.contains(document.activeElement)) box.focus({ preventScroll: true })
-    box.setAttribute('aria-busy', 'true')
-    sending.textContent = '通信中…'
-    for (const each of box.querySelectorAll('button')) each.disabled = true
-  }
-  const onChoose = (): void => {
-    if (locked) return
-    locked = true
-    lockSent()
-    handlers.onChoose()
-  }
-  const choose = button('このエリアを選ぶ', onChoose, true)
-  const actions = element('div', 'dialog__actions')
-  actions.append(choose)
-  const close = button('閉じる', onClose)
-  close.setAttribute(INITIAL_FOCUS_ATTRIBUTE, '')
-  const foot = element('div', 'dialog__cancel')
-  foot.append(close)
-  box.append(actions, foot)
-  layer.append(box)
-  if (sent) lockSent()
-
-  onLayerEscape(layer, onClose)
-  ignoreKeyRepeat(layer)
-  layer.addEventListener('click', (event) => {
-    if (event.target === layer) onClose()
-  })
-
-  return layer
+/** 「このエリアを選ぶ」のシート（`AreaSheet`）の橋渡し。対戦画面を部品へ移すプルリクエストで消す（ADR-0078）。 */
+export function areaSheetElement(heading: string, cards: readonly CardView[], sent: boolean, handlers: AreaSheetHandlers): HTMLElement {
+  return renderDetachedElement(h(AreaSheet, { heading, cards, sent, handlers, makerCatalog }))
 }
 
 /**
@@ -1555,66 +1218,9 @@ function logElement(lines: BoardView['log']): HTMLElement {
   return node
 }
 
-/** フェイズ・ターンの切り替わりを知らせる 1 行（#96）。 */
-function transitionElement(view: TransitionView): HTMLElement {
-  return element('p', 'transition-banner', view.heading)
-}
-
-/** 決着。画面全体を暗くし、光条を背負った大きな文字と帯で出す（ADR-0027）。 */
-function resultElement(result: ResultView): HTMLElement {
-  const node = element('div', `result result--${result.kind}`)
-  const burst = element('div', 'result__burst')
-  burst.setAttribute('aria-hidden', 'true')
-  node.append(burst)
-
-  const ribbon = element('div', 'result__ribbon')
-  ribbon.append(element('p', 'result__label', result.label))
-  node.append(ribbon)
-
-  return node
-}
-
-/**
- * 演出を重ねる層（#96・#104）。
- *
- * 盤面の上に重ねるだけで、押せる場所は塞がない（`style.css` の `.overlay-layer` の
- * `pointer-events: none`）。いつ消すかはここでは決めない。溜めない出し方の管理は
- * `index.ts` のタイマーの仕事である——フェイズ・ターンの切り替わりも効果解決のカットインも、
- * 同じ待ち行列を通って出る（`view-model.ts` の `Overlay`）。
- *
- * `result` を渡すと、決着の帯も同じ層に重ねる。こちらは溜めない演出とは別で、消えずに
- * 出続ける——決着した後は打てる手が無くなる（ADR-0010）ので、時間で消す理由が無い。
- *
- * `onLeave` を渡すと、決着の帯の下、画面の中央下部に「ロビーに戻る」を出す（ADR-0027）。
- * 決着した後に押すのはこれだけなので、左の列の操作パネルではなく目に入る所に置く。層は
- * 押せない作りなので、このボタンだけ押せるようにしてある（`style.css` の `.result__leave`）。
- */
+/** 演出・決着の層（`DuelOverlay`）の橋渡し。対戦画面を部品へ移すプルリクエストで消す（ADR-0078）。 */
 export function overlayElement(overlay: Overlay, result?: ResultView, onLeave?: () => void): HTMLElement {
-  const kind = result === undefined ? '' : ` overlay-layer--結果-${result.kind}`
-  const node = element('div', `overlay-layer${kind}`)
-  for (const view of overlay.transitions) node.append(transitionElement(view))
-
-  for (const view of overlay.cutIns) {
-    const cutIn = element('div', `cut-in cut-in--${view.whose}`)
-    // 誰の効果かを色だけで区別させない。文字でも出す。
-    cutIn.append(element('span', 'cut-in__whose', view.whose))
-    cutIn.append(element('p', 'cut-in__heading', view.heading))
-
-    const lines = element('div', 'cut-in__lines')
-    for (const line of view.lines) lines.append(element('p', 'cut-in__line', line))
-    cutIn.append(lines)
-
-    node.append(cutIn)
-  }
-
-  if (result !== undefined) node.append(resultElement(result))
-  if (result !== undefined && onLeave !== undefined) {
-    const leave = element('div', 'result__leave')
-    leave.append(button('ロビーに戻る', onLeave, true))
-    node.append(leave)
-  }
-
-  return node
+  return renderDetachedElement(h(DuelOverlay, { overlay, result, onLeave }))
 }
 
 /** フェイズの一覧。済んだもの・今のものを見分けられるようにする（ADR-0027）。 */
@@ -1716,24 +1322,6 @@ function detailGuideElement(): HTMLElement {
   return element('p', 'detail__none', 'カードにマウスを乗せるか、フォーカスすると、ここに詳細が出ます。')
 }
 
-/** 移動方向の表示。ムーブアイコンを持たなければ「なし」。 */
-function moveIconLabel(directions: readonly MoveDirection[]): string {
-  return directions.length === 0 ? 'なし' : directions.join('・')
-}
-
-/** カードの詳細の、拡大した面の下に添える補足の 1 行。 */
-function detailNoteOf(card: CardView & { readonly kind: '表' }): string {
-  const notes = [`${card.controlledBy}のカード`]
-  if (card.ownedBy !== undefined) notes.push(`持ち主：${card.ownedBy}`)
-  if (card.orientation === 'フリーズ') notes.push('フリーズ')
-  if (card.modified?.bp !== undefined) notes.push(`BP ${card.bp}→${card.modified.bp}`)
-  if (card.modified?.sp !== undefined) notes.push(`SP ${card.sp}→${card.modified.sp}`)
-  if (card.modified?.moveIcon !== undefined) notes.push(`移動方向 ${moveIconLabel(card.moveIcon)}→${moveIconLabel(card.modified.moveIcon)}`)
-  if (card.damage > 0) notes.push(`ダメージ ${card.damage}`)
-
-  return notes.join('／')
-}
-
 /**
  * カードの詳細（右の列、ADR-0027）。カードの詳細を浮かせて出す仕組みは要らない——固定の
  * 高さで 1 か所に置く。中身の出し入れは `wireCardDetailHover` が行う。
@@ -1753,94 +1341,14 @@ function flavorElement(flavor: string, colors: readonly Color[], type: WireCardF
   return renderDetachedElement(h(Flavor, { flavor, colors, type }))
 }
 
-/** 運用の注記の枠（`OperationalNote`）の橋渡し。 */
-function operationalNoteElement(lines: readonly string[]): HTMLElement {
-  return renderDetachedElement(h(OperationalNote, { lines }))
-}
-
-/**
- * 誘発待ちの枠（ADR-0063）。そのカードを対象にしている、作成された誘発型能力を 1 つにつき 1 行で並べる。
- * 作成したカードが対象のカード自身と違う時だけ、行の末に名前を添える。印刷されたテキストではないので、
- * 面の外に、注記の枠と違う色の枠で表示する。
- */
-function pendingAbilitiesElement(pending: readonly PendingAbilityView[]): HTMLElement {
-  const box = element('div', 'detail__pending')
-  box.append(element('p', 'detail__pending-title', '誘発待ち'))
-  for (const each of pending) box.append(element('p', '', each.by === undefined ? each.text : `${each.text}（${each.by}）`))
-
-  return box
-}
-
-/** 拡大した面と、運用の注記・誘発待ち（持つカードだけ）と、その下の補足の 1 行。 */
-function detailParts(card: CardView & { readonly kind: '表' }): HTMLElement[] {
-  const noted = card.operationalNote.length > 0
-  const waiting = card.pending.length > 0
-  const granted = card.modified?.grantedAbilities ?? []
-  const big = element(
-    'div',
-    `card card--${card.controlledBy} card--色-${primaryColorOf(card.colors)} card--拡大${noted ? ' card--注記つき' : ''}${waiting ? ' card--誘発待ちつき' : ''}`,
-  )
-  big.append(faceElement(card, { big: true }))
-
-  const annotations = element('div', 'detail__annotations')
-  const metadata = element('dl', 'detail__metadata')
-  for (const row of metadataRowsOf(card, makerCatalog)) metadata.append(element('dt', '', row.label), element('dd', '', row.value))
-  if (metadata.childElementCount > 0) annotations.append(metadata)
-  if (noted) annotations.append(operationalNoteElement(card.operationalNote))
-  if (waiting) annotations.append(pendingAbilitiesElement(card.pending))
-  if (granted.length > 0) annotations.append(grantedAbilitiesBox(granted))
-
-  return [big, annotations, element('p', 'detail__note', detailNoteOf(card))]
-}
-
-/**
- * スマートフォンのカードの詳細。左にカードの面、右に文字でカードの情報を全部書く（デッキを組む画面の
- * 詳細と同じ並べ方、ADR-0028）。右の列が無く、面だけでは能力テキストが読み切れないため。
- *
- * 面は、カードの一覧と同じ小さな面（拡大しない）にする。拡大した面は、小さい枠では内容が収まらず潰れる。
- * 能力テキストと運用の注記を含む情報は、右の欄で読む。
- * 面の高さを超える分は、右の欄だけを縦に送る（面と欄が枠をはみ出さない）。
- */
-function phoneDetailParts(card: CardView & { readonly kind: '表' }): HTMLElement[] {
-  const noted = card.operationalNote.length > 0
-  const face = element('div', `card card--${card.controlledBy} card--色-${primaryColorOf(card.colors)}`)
-  face.append(faceElement(card))
-
-  const info = element('div', 'detail__info')
-  // スターは名前の前に出す（デッキを組む画面の詳細と同じ。行を増やさない）。
-  const name = element('div', 'detail__name')
-  name.append(
-    ...[starElement(card.stars, false), starElement(card.reverseStars, true)].filter(
-      (each): each is HTMLElement => each !== undefined,
-    ),
-    document.createTextNode(card.name),
-  )
-  info.append(name)
-  const rows = element('dl', 'detail__rows')
-  for (const row of [...cardInfoRowsOf(card), ...metadataRowsOf(card, makerCatalog)]) rows.append(element('dt', '', row.label), element('dd', '', row.value))
-  info.append(rows)
-  if (card.artwork?.flavor) info.append(flavorElement(card.artwork.flavor, card.colors, card.type))
-  if (card.text.length > 0 || card.grantedKeywords.length > 0) {
-    const text = element('div', 'detail__text')
-    text.append(...cardTextParagraphs(card.text), ...grantedParagraphs(card.grantedKeywords))
-    info.append(text)
-  }
-  if (noted) info.append(operationalNoteElement(card.operationalNote))
-  if (card.pending.length > 0) info.append(pendingAbilitiesElement(card.pending))
-  const granted = card.modified?.grantedAbilities ?? []
-  if (granted.length > 0) info.append(grantedAbilitiesBox(granted))
-  info.append(element('p', 'detail__note', detailNoteOf(card)))
-
-  return [face, info]
-}
-
 function fillDetailPanel(node: HTMLElement, card: (CardView & { readonly kind: '表' }) | undefined): void {
   if (card === undefined) {
     node.replaceChildren(detailGuideElement())
     return
   }
 
-  node.replaceChildren(...detailParts(card), element('p', 'detail__read-guide', 'Dキーで詳細へ・Escキーでカードへ'))
+  // 中身は部品（`CardDetailParts`）にある。橋渡しは対戦画面を部品へ移すプルリクエストで消す（ADR-0078）。
+  node.replaceChildren(...renderDetachedElements(h(CardDetailParts, { card, makerCatalog })), element('p', 'detail__read-guide', 'Dキーで詳細へ・Escキーでカードへ'))
   for (const [selector, label] of [['.card__lines', 'カードの本文'], ['.detail__annotations', '注記・誘発待ち・与えられた能力']] as const) {
     const region = node.querySelector<HTMLElement>(selector)
     if (region === null || region.childElementCount === 0) continue
@@ -1848,28 +1356,6 @@ function fillDetailPanel(node: HTMLElement, card: (CardView & { readonly kind: '
     region.setAttribute('role', 'region')
     region.setAttribute('aria-label', label)
   }
-}
-
-/**
- * カードの詳細（スマートフォン、ADR-0034）。右の列が無いので、シートの上の段・一覧の上の段に出す。
- * 見せるカードが無いとき（表が見えていない、まだ何も押していない）は、`guide` があればその案内を出し、
- * 無ければ何も出さない（`undefined`）。
- */
-function phoneDetailElement(card: CardView | undefined, className: string, guide?: string): HTMLElement | undefined {
-  const shown = card?.kind === '表' ? card : undefined
-  if (shown === undefined && guide === undefined) return undefined
-
-  const node = element('div', `phone-only ${className}`)
-  node.setAttribute('aria-live', 'polite')
-  if (shown === undefined) node.append(element('p', 'detail__none', guide))
-  else node.append(...phoneDetailParts(shown))
-
-  return node
-}
-
-/** 選んだカードで行える手を並べるシートの上の段に出す、カードの詳細。 */
-export function sheetDetailElement(card: CardView | undefined): HTMLElement | undefined {
-  return phoneDetailElement(card, 'dialog__detail')
 }
 
 /**
@@ -1931,328 +1417,29 @@ function wireCardDetailHover(
   }
 }
 
-/** 一覧の問いの文の `id`。一覧が重なっても、同じ `id` を持たないようにする。 */
-let pickerSequence = 0
-
-/**
- * カードの一覧を包む枠（ADR-0027）。捨札・リムーブを見る一覧と、効果で選ばせる一覧の両方が使う。
- * ブラウザ標準のダイアログは使わず、画面の中に重ねる。右の列（カードの詳細）は覆わない
- * ——一覧のカードに乗せて詳細を読みながら選べる（`wireCardDetailHover` が拾う）。
+/*
+ * 盤面の上に重ねる一覧の橋渡し。中身は `duel-pickers.tsx` の部品にある。呼ぶ側（`index.ts`）が
+ * まだ要素を受け取るので置いてある。対戦画面を部品へ移すプルリクエストで消す（ADR-0078）。
  */
-function pickerElement(
-  kind: '見る' | '選ぶ',
-  title: string,
-  lead: string | undefined,
-  cards: readonly HTMLElement[],
-  foot: HTMLElement,
-  sending?: HTMLElement,
-  /** Esc を押したときの動き。手がどこにあっても、一番上の層が受ける（ADR-0033）。 */
-  onEscape?: () => void,
-  /** スマートフォンで、見出しの下に出す、最後に押したカードの詳細（ADR-0034）。 */
-  detail?: HTMLElement,
-): HTMLElement {
-  const node = element('div', `picker picker--${kind}`)
-  node.setAttribute('role', 'dialog')
-  node.setAttribute('aria-modal', 'true')
-  node.setAttribute('aria-label', title)
-  // 手を置ける箱にする（Tab の止まる先には加えない）。
-  node.tabIndex = -1
-  if (onEscape !== undefined) onLayerEscape(node, onEscape)
-  ignoreKeyRepeat(node)
 
-  const box = element('div', 'picker__box')
-  const head = element('div', 'picker__head')
-  head.append(element('h2', 'picker__title', title))
-  if (lead !== undefined) {
-    const leadNode = element('p', 'picker__lead', lead)
-    // 続けて届いた選択で問いの文が変わっても、読み上げで伝わるように、箱の説明に結ぶ。
-    leadNode.id = `picker-lead-${++pickerSequence}`
-    node.setAttribute('aria-describedby', leadNode.id)
-    head.append(leadNode)
-  }
-  if (sending !== undefined) head.append(sending)
-  box.append(head)
-  if (detail !== undefined) box.append(detail)
-
-  const list = element('div', 'picker__cards')
-  for (const card of cards) list.append(card)
-  box.append(list)
-
-  box.append(foot)
-  node.append(box)
-
-  return node
-}
-
-/**
- * スマートフォンで、カードの一覧の上の段に出す詳細と、カードを押したときの動き（ADR-0034）。
- * 一覧は画面いっぱいに出て右の列が無いので、最後に押したカードの詳細を一覧の上に出す。
- */
-export interface PhoneListOptions {
-  /** 最後に押したカード。まだ押していなければ `undefined`（案内を出す）。 */
-  readonly shown: CardView | undefined
-  /**
-   * カードを押した。覚えるだけで、描き直すかは `redraw` で言う。押すことがそのまま描き直しになる
-   * 一覧（選ぶ一覧）は、`redraw` を偽にして二重に描かない。
-   */
-  readonly onShow: (card: CardId, redraw: boolean) => void
-}
-
-/** 捨札・リムーブ・エネルギー・スマッシュの中身を見る一覧で、スマートフォンだけが足すもの。 */
-export interface PhoneViewList extends PhoneListOptions {
-  readonly whose: '自分' | '相手'
-}
-
-const LIST_DETAIL_GUIDE = 'カードを押すと、ここに詳細が出ます。'
-
-function listDetailElement(phone: PhoneListOptions): HTMLElement | undefined {
-  return phoneDetailElement(phone.shown, 'picker__detail', LIST_DETAIL_GUIDE)
-}
-
-/** 指でも、Enter・Space でも押せるものにする。 */
-function pressable(node: HTMLElement, onPress: () => void): void {
-  node.setAttribute('role', 'button')
-  node.tabIndex = 0
-  node.addEventListener('click', onPress)
-  node.addEventListener('keydown', (event) => {
-    if (event.key !== 'Enter' && event.key !== ' ') return
-    event.preventDefault()
-    onPress()
-  })
-}
-
-/** 指で押せるカードにする。押すと詳細に出す（`id` が無い裏向きは、押せるものにしない）。 */
-function tapToShow(node: HTMLElement, onTap: (id: CardId) => void): void {
-  const id = node.dataset.cardId
-  if (id === undefined) return
-
-  pressable(node, () => onTap(id))
-}
-
-/** 一覧の問いの文。ゾーンによって、見るときに知っておくことが違う。 */
-function viewLeadOf(zone: ZoneView['zone']): string {
-  switch (zone) {
-    case 'エネルギーゾーン':
-      return 'フリーズしているカードは横向き'
-    case 'スマッシュゾーン':
-      return '裏向きのカードは中身を見られません'
-    default:
-      return '上にあるカードほど後から置かれたカード'
-  }
-}
-
-/**
- * 捨札・リムーブの中身を見る一覧（ADR-0027）。並べて、「閉じる」だけを置く。
- *
- * スマートフォン（ADR-0034）では、エネルギー・スマッシュの中身もこの一覧で見る。誰のものかを見出しに足し、
- * 上の段に最後に押したカードの詳細を出す。
- */
+/** 中身を見る一覧（`ViewPile`）の橋渡し。 */
 export function viewPileElement(zone: ZoneView, onClose: () => void, phone?: PhoneViewList): HTMLElement {
-  const cards = zone.cards.map((card) => cardElement(card))
-  const foot = element('div', 'picker__foot')
-  foot.append(button('閉じる', onClose))
-  if (phone === undefined) {
-    return pickerElement('見る', `${zone.zone}（${zone.count}）`, viewLeadOf(zone.zone), cards, foot, undefined, onClose)
-  }
-
-  for (const node of cards) tapToShow(node, (id) => phone.onShow(id, true))
-
-  return pickerElement(
-    '見る',
-    `${phone.whose}の${zone.zone}（${zone.count}）`,
-    viewLeadOf(zone.zone),
-    cards,
-    foot,
-    undefined,
-    onClose,
-    listDetailElement(phone),
-  )
+  return renderDetachedElement(h(ViewPile, { zone, onClose, phone, makerCatalog }))
 }
 
-/**
- * 送ったあと、返事が届いて描き直されるまで、押す先をすべて押せなくする（ADR-0031）。「選ぶ」一覧と
- * エネルギー・スマッシュから払う一覧が同じ止め方をする。残ったままの一覧で押されると、2 通目が
- * 送られる。返事より先に描き直されたときは、呼ぶ側が送ったかどうかを渡し、作った時点で `lock` する（#253）。
- */
-function senderLock(): {
-  readonly sending: HTMLElement
-  readonly isSent: () => boolean
-  readonly bind: (root: HTMLElement) => void
-  /** すぐに押せなくする（人が押したのではなく、続きを自動で送っている時）。 */
-  readonly lock: () => void
-  readonly once: <Args extends unknown[]>(run: (...args: Args) => void) => (...args: Args) => void
-} {
-  const sending = element('p', 'picker__sending')
-  sending.setAttribute('role', 'status')
-  let sent = false
-  let root: HTMLElement | undefined
-  const lock = (): void => {
-    sent = true
-    // 押せなくしたボタンから手が外れる。先に一覧の箱へ移して、「通信中…」を読み上げさせる。
-    if (root?.contains(document.activeElement) === true) root.focus({ preventScroll: true })
-    sending.textContent = '通信中…'
-    // `role="dialog"` を持つ外側の要素に付ける（確認ダイアログと同じ、`askElement`）。
-    root?.setAttribute('aria-busy', 'true')
-    for (const each of root?.querySelectorAll<HTMLElement>('button, [role="button"]') ?? []) {
-      if (each instanceof HTMLButtonElement) {
-        each.disabled = true
-        continue
-      }
-      each.setAttribute('aria-disabled', 'true')
-      // 押せなくしたあとも「押せます」と読み上げない。選びかけの「（選択中）」は残す。
-      const label = each.getAttribute('aria-label')
-      if (label !== null) each.setAttribute('aria-label', label.replace('（押せます）', ''))
-    }
-  }
-
-  return {
-    sending,
-    isSent: () => sent,
-    bind: (node) => {
-      root = node
-    },
-    lock,
-    once:
-      <Args extends unknown[]>(run: (...args: Args) => void) =>
-      (...args: Args): void => {
-        if (sent) return
-        lock()
-        run(...args)
-      },
-  }
-}
-
-/** 払う一覧で押せるもの。 */
-export interface ChooseZoneHandlers {
-  /** 行動をやめる。やめられない場面では渡されない。 */
-  readonly onCancel?: () => void
-  /** 何も送らずに一覧を閉じる。選ぶのを待たれている間は、囲んだゾーンのボタンから開き直せる。 */
-  readonly onClose: () => void
-}
-
-/**
- * エネルギー・スマッシュから払うカードを選ぶ一覧（スマートフォン、ADR-0034）。コストの選択中に、
- * 払うカードがあるゾーンのボタンから開く。払えるゾーンが両方なら（プランのコスト）、2 つを「エネルギー」
- * 「スマッシュ」の見出しで分けて 1 つにまとめる。
- *
- * 払うカードを 1 回押すと、その 1 枚を払う。答えは 1 枚ずつ送る（ADR-0008）ので、PC のクリックモードで
- * 盤面のカードを押したときと同じく、確かめる段を挟まない。払う候補でないカード（フリーズしているなど）は、
- * 詳細を上の段に出すだけ。裏向きのスマッシュも、払う候補なら押せる（置き場所で答える、#127）。
- * 答えたあとの盤面でいったん閉じ、選択が続けば開き直す（`pay-list.ts`）ので、続けて次の 1 枚を選べる。
- *
- * 一覧の下には、「この行動をやめる」（やめられるときだけ）と、何も送らずに戻る「閉じる」を置く。
- * 送ったあとの止め方は「選ぶ」一覧と同じ（`senderLock`）。`picking` が無いとき（演出が出ている間、
- * 繋がっていない間）は、押せるカードの無い一覧になる。
- */
+/** エネルギー・スマッシュから払う一覧（`ChooseZoneList`）の橋渡し。 */
 export function chooseZoneListElement(
   zones: readonly ZoneView[],
   whose: '自分' | '相手',
   picking: BoardPicking | undefined,
-  rawHandlers: ChooseZoneHandlers,
+  handlers: ChooseZoneHandlers,
   phone: PhoneListOptions,
-  /** 描き直しの前に、もう答えを送っていたか（#253）。作った時点から止めておく。 */
   sent = false,
 ): HTMLElement {
-  const lock = senderLock()
-  const handlers: ChooseZoneHandlers = {
-    onClose: () => {
-      if (!lock.isSent()) rawHandlers.onClose()
-    },
-    ...(rawHandlers.onCancel === undefined ? {} : { onCancel: lock.once(rawHandlers.onCancel) }),
-  }
-
-  const sectionOf = (zone: ZoneView): HTMLElement => {
-    const name = zone.zone.replace(/ゾーン$/, '')
-    const section = element('section', 'picker__section')
-    section.dataset.zone = zone.zone
-    section.setAttribute('role', 'group')
-    const title = element('h3', 'picker__section-title', name)
-    title.id = `picker-zone-${++pickerSequence}`
-    section.setAttribute('aria-labelledby', title.id)
-
-    const cards = element('div', 'picker__cards')
-    for (const card of zone.cards) {
-      const node = cardElement(card)
-      const pickable = isPickable(card, picking)
-      if (card.kind === '表') {
-        const id = card.id
-        node.classList.toggle('card--押せる', pickable)
-        node.classList.toggle('card--選べない', !pickable)
-        node.setAttribute('aria-label', `${card.controlledBy}の${card.name}${pickable ? '（押せます）' : '（選べません）'}`)
-        pressable(node, () => {
-          // 払う候補でないカードは、詳細を見るだけ。何も送らない。
-          if (!pickable) return phone.onShow(id, true)
-
-          // 払うと描き直すので、詳細は覚えるだけにして二重に描かない。
-          phone.onShow(id, false)
-          lock.once(() => picking?.onCard(id))()
-        })
-      } else if (pickable) {
-        // 裏向きは識別子が無いので、置き場所で答える。候補でない札は、押せるものにしない。
-        const at = card.at
-        node.classList.add('card--押せる')
-        pressable(node, () => lock.once(() => picking?.onHidden?.(at))())
-      }
-      cards.append(node)
-    }
-    section.append(title, cards)
-
-    return section
-  }
-
-  const names = zones.map((zone) => zone.zone.replace(/ゾーン$/, ''))
-  const area = element('div', 'picker__zones')
-  area.dataset[KEEP_SCROLL] = '払う一覧'
-  area.append(...zones.map(sectionOf))
-
-  const foot = element('div', 'picker__foot')
-  if (handlers.onCancel !== undefined) foot.append(button('この行動をやめる', handlers.onCancel))
-  foot.append(button('閉じる', handlers.onClose))
-
-  // Esc は「閉じる」と同じ。何も送らない。行動そのものを取り消すのは「この行動をやめる」だけ（ADR-0033）。
-  const root = pickerElement(
-    '選ぶ',
-    `${whose}の${names.join('・')}`,
-    '支払うカードを押してください（押すとその 1 枚を払います。フリーズしているカードは選べません）',
-    [],
-    foot,
-    lock.sending,
-    handlers.onClose,
-    listDetailElement(phone),
-  )
-  // 見出しで分けた並びを、カードの並びの代わりに置く（カードの並びの箱は、各ゾーンの中にある）。
-  root.querySelector('.picker__box > .picker__cards')?.replaceWith(area)
-  lock.bind(root)
-  if (sent) lock.lock()
-
-  return root
+  return renderDetachedElement(h(ChooseZoneList, { zones, whose, picking, handlers, phone, sent, makerCatalog }))
 }
 
-/** 「選ぶ」一覧で押せるもの。 */
-export interface ChoosePickerHandlers {
-  /** カードを押した。もう一度押すと選び直しになる（`choosePickerElement` が渡す番号）。 */
-  readonly onPick: (index: number | undefined) => void
-  readonly onConfirm: (index: number) => void
-  readonly onDecline: () => void
-  readonly onRewind: () => void
-  readonly onCancel: () => void
-}
-
-/**
- * 効果で山札などから選ばせる一覧（ADR-0027）。盤面に見えていない置き場から選ぶ場面だけに
- * 使う。盤面のユニットを選ぶ場合は盤面・ボタンのままである（`showsChoicePicker`）。
- *
- * 見えている候補はカードの面をそのまま並べる。見えていない候補（`WireCandidate` の
- * `見えていない`）は中身を見せられないので、裏面と位置を示す読み上げの文だけにする。
- *
- * 押すと選びかけになり（`onPick`）、もう一度「これに決める」を押して答える（ADR-0008）。
- *
- * 候補が全部能力のとき（`isAbilityChoice`、ADR-0031）は、カードの面のかわりに文字の札を並べる。
- * 呼び名は `abilityLabels` が候補と同じ並びで渡す。
- *
- * 答えを送ったあとは、返事が届いて描き直されるまで、すべての押す先を押せなくして「通信中…」を
- * 出す（ADR-0031）。残ったままの一覧で押されると、2 通目がサーバに断られる。
- */
+/** 「選ぶ」一覧（`ChoosePicker`）の橋渡し。 */
 export function choosePickerElement(
   asking: string,
   candidates: readonly { readonly index: number; readonly candidate: WireCandidate }[],
@@ -2261,385 +1448,56 @@ export function choosePickerElement(
   mayDecline: boolean,
   mayRewind: boolean,
   mayCancel: boolean,
-  rawHandlers: ChoosePickerHandlers,
+  handlers: ChoosePickerHandlers,
   abilityLabels: readonly string[] = [],
-  /**
-   * スマートフォンのときだけ渡す（ADR-0034）。一覧の上の段に出す、最後に押した札・カードの詳細
-   * （能力なら発生源のカード）。
-   */
   phone?: PhoneListOptions,
-  /** 描き直しの前に、もう答えを送っていたか（#253）。作った時点から止めておく。 */
   sent = false,
 ): HTMLElement {
-  const lock = senderLock()
-  const { sending, once } = lock
-  const handlers: ChoosePickerHandlers = {
-    // 選びかけは何も送らない。もう送ったあとは動かさない。
-    onPick: (index) => {
-      if (!lock.isSent()) rawHandlers.onPick(index)
-    },
-    onConfirm: once(rawHandlers.onConfirm),
-    onDecline: once(rawHandlers.onDecline),
-    onRewind: once(rawHandlers.onRewind),
-    onCancel: once(rawHandlers.onCancel),
-  }
-
-  const abilityOnly = candidates.length > 0 && candidates.every(({ candidate }) => candidate.kind === '能力')
-  const cards = candidates.map(({ index, candidate }) => {
-    const isPicked = picked === index
-    const how = isPicked ? '（選択中）' : '（押せます）'
-    const node =
-      candidate.kind === '能力'
-        ? (() => {
-            const built = element('div', 'picker__ability', abilityLabels[index] ?? '発生源のない能力')
-            built.setAttribute('aria-label', `${abilityLabels[index] ?? '発生源のない能力'}${how}`)
-            // 乗せた・フォーカスした札の発生源のカードを、右の列の詳細に出す（`wireCardDetailHover`）。
-            // 何をする能力かは通信に載らないので、出せるのはカードのテキストまでである。
-            if (candidate.source !== undefined) built.dataset.cardId = candidate.source
-            return built
-          })()
-        : candidate.kind === '見えている'
-        ? (() => {
-            const found = cardOf(candidate.card)
-            const card = found?.kind === '表' ? found : undefined
-            const built = card !== undefined ? cardElement(card) : backCardElement()
-            if (card !== undefined) built.setAttribute('aria-label', `${card.controlledBy}の${card.name}${how}`)
-            return built
-          })()
-        : (() => {
-            const built = backCardElement()
-            built.setAttribute('aria-label', `${index + 1} 番目（裏向き）${how}`)
-            return built
-          })()
-
-    // 能力の札は文字だけなので、カードの面の光り方（`card--`）ではなく専用の見た目にする。
-    const isAbility = candidate.kind === '能力'
-    node.classList.add(isAbility ? 'picker__ability--押せる' : 'card--押せる')
-    node.classList.toggle(isAbility ? 'picker__ability--選択中' : 'card--選択中', isPicked)
-    node.setAttribute('role', 'button')
-    node.tabIndex = 0
-    // 押した札・カードの詳細を、一覧の上の段に出す。選び直すと描き直すので、覚えるだけにする。
-    const shownId = candidate.kind === '能力' ? candidate.source : candidate.kind === '見えている' ? candidate.card : undefined
-    const pick = (): void => {
-      if (phone !== undefined && shownId !== undefined) phone.onShow(shownId, false)
-      handlers.onPick(isPicked ? undefined : index)
-    }
-    node.addEventListener('click', pick)
-    // Tab でたどり着けても、Enter・Space が無ければキーボードでは選べない（#207）。
-    node.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter' && event.key !== ' ') return
-      event.preventDefault()
-      pick()
-    })
-
-    return node
-  })
-
-  const foot = element('div', 'picker__foot')
-  // 何枚目を選んでいるかは出さない（ADR-0055）。この一覧が出すのは `series` を持たない選択で、エンジンが
-  // N 枚続けて選ぶと知らないので、数えられるのは続けて答えた数（`WireChoice.answered`）にすぎない。
-  // コストの答えも含むので、実際の枚数とずれる。N 枚続けて選ぶ選択（`series`）は、`seriesPickerElement`
-  // が「印を付けた数 / N 枚」で出す。
-  if (mayDecline) foot.append(button('選ばない', handlers.onDecline))
-  if (mayRewind) foot.append(button('ひとつ戻る', handlers.onRewind))
-  if (mayCancel) foot.append(button('この行動をやめる', handlers.onCancel))
-  const decide = button('これに決める', () => {
-    if (picked !== undefined) handlers.onConfirm(picked)
-  })
-  decide.classList.add('button--primary')
-  decide.toggleAttribute('disabled', picked === undefined)
-  foot.append(decide)
-
-  // Esc は、選びかけを外すだけにする。行動そのものを取り消すのは「この行動をやめる」を押したときだけで、
-  // Esc 1 回で行動全体を取り消さない（ADR-0033）。
-  const root = pickerElement(
-    '選ぶ',
-    '候補から選ぶ',
-    asking,
-    cards,
-    foot,
-    sending,
-    () => {
-      if (picked !== undefined) handlers.onPick(undefined)
-    },
-    phone === undefined ? undefined : listDetailElement(phone),
+  return renderDetachedElement(
+    h(ChoosePicker, { asking, candidates, cardOf, picked, mayDecline, mayRewind, mayCancel, handlers, abilityLabels, phone, sent, makerCatalog }),
   )
-  lock.bind(root)
-  if (sent) lock.lock()
-  // 能力の札は文字だけなので、枠の幅は中身に合わせて狭める（ADR-0031）。
-  if (abilityOnly) root.classList.add('picker--ability')
-
-  return root
 }
 
-/** 「してもよい」のダイアログで押せるもの。 */
-export interface MayHandlers {
-  /** 「はい」「いいえ」。答えは、候補の 0 番と「選ばない」である（ADR-0064）。 */
-  readonly onAnswer: (yes: boolean) => void
-  readonly onRewind: () => void
-  readonly onCancel: () => void
+/** 「してもよい」のダイアログ（`MayDialog`）の橋渡し。 */
+export function mayElement(view: MayView, handlers: MayHandlers, detailCard?: CardView, sent = false): HTMLElement {
+  return renderDetachedElement(h(MayDialog, { view, handlers, detailCard, sent, makerCatalog }))
 }
 
-/**
- * 「してもよい」を聞く「はい／いいえ」のダイアログ（ADR-0064）。カードの一覧と同じ枠に、聞く文と足もとの
- * ボタンだけを置く（カードは並べない）。
- *
- * 足もとは、左から「ひとつ戻る」「この行動をやめる」（行える場面だけ）、「いいえ」、「はい」（金の主ボタン）。
- * 最初の手は「はい」に置く。答えが必ず要るので、Esc・暗くしたところを押す、は何もしない。行動そのものを
- * 取り消すのは「この行動をやめる」だけである（ADR-0033）。
- *
- * 答えを送ったあとは、返事が届いて描き直されるまで、すべてのボタンを押せなくして「通信中…」を表示する
- * （`choosePickerElement` と同じ、ADR-0031）。返事より先に描き直されたときは、呼ぶ側が `sent` で渡す。
- */
-export function mayElement(
-  view: MayView,
-  rawHandlers: MayHandlers,
-  /** スマートフォンのときだけ渡す（ADR-0034）。見出しの下に表示する、対象のカードの詳細。 */
-  detail?: HTMLElement,
-  sent = false,
-): HTMLElement {
-  const lock = senderLock()
-  const handlers: MayHandlers = {
-    onAnswer: lock.once(rawHandlers.onAnswer),
-    onRewind: lock.once(rawHandlers.onRewind),
-    onCancel: lock.once(rawHandlers.onCancel),
-  }
-
-  const foot = element('div', 'picker__foot')
-  if (view.mayRewind) foot.append(button('ひとつ戻る', handlers.onRewind))
-  if (view.mayCancel) foot.append(button('この行動をやめる', handlers.onCancel))
-  foot.append(button('いいえ', () => handlers.onAnswer(false)))
-  const yes = button('はい', () => handlers.onAnswer(true), true)
-  yes.setAttribute(INITIAL_FOCUS_ATTRIBUTE, '')
-  foot.append(yes)
-
-  const root = pickerElement('選ぶ', view.heading, view.lead, [], foot, lock.sending, undefined, detail)
-  root.classList.add('picker--may')
-  lock.bind(root)
-  if (sent) lock.lock()
-
-  return root
-}
-
-/** N 枚をまとめて選ぶ一覧で押せるもの。 */
-export interface SeriesPickerHandlers {
-  /** カードの印を付ける・外す。 */
-  readonly onToggle: (card: CardId) => void
-  /** 「これに決める」。印を付けた N 枚が揃っている時だけ押せる。 */
-  readonly onConfirm: () => void
-  readonly onRewind: () => void
-  readonly onCancel: () => void
-}
-
-/**
- * N 枚をまとめて選ぶ一覧（`WireChoice.series`、ADR-0052）。相手が自分の手札から N 枚を選んで捨てる時のように、
- * サーバは答えを 1 枚ずつ N 回受け取るが、画面は N 枚に印を付けさせ、「これに決める」を 1 回押させる。
- *
- * 足もとは「n 枚目を選んでいます」の代わりに「{印を付けた数} / {N} 枚」を出す。「これに決める」は N 枚に
- * 印が付いた時だけ押せる。押した後に続きの選択を送るのは呼ぶ側で、`sendingFromStart` は、続きを人の操作なしに
- * 送っている間、最初から押せなくして「通信中…」を出すために使う。
- */
+/** N 枚をまとめて選ぶ一覧（`SeriesPicker`）の橋渡し。 */
 export function seriesPickerElement(
   asking: string,
   candidates: readonly { readonly index: number; readonly candidate: WireCandidate }[],
   cardOf: (id: CardId) => CardView | undefined,
   marked: readonly CardId[],
-  /** いま選ぶ枚数（N）。 */
   count: number,
   mayRewind: boolean,
   mayCancel: boolean,
-  rawHandlers: SeriesPickerHandlers,
+  handlers: SeriesPickerHandlers,
   sendingFromStart: boolean,
   phone?: PhoneListOptions,
 ): HTMLElement {
-  const lock = senderLock()
-  const { sending, once } = lock
-  const handlers: SeriesPickerHandlers = {
-    onToggle: (card) => {
-      if (!lock.isSent()) rawHandlers.onToggle(card)
-    },
-    onConfirm: once(rawHandlers.onConfirm),
-    onRewind: once(rawHandlers.onRewind),
-    onCancel: once(rawHandlers.onCancel),
-  }
-
-  const cards = candidates.flatMap(({ candidate }) => {
-    if (candidate.kind !== '見えている') return []
-
-    const id = candidate.card
-    const isMarked = marked.includes(id)
-    const found = cardOf(id)
-    const face = found?.kind === '表' ? found : undefined
-    const node = face !== undefined ? cardElement(face) : backCardElement()
-    const how = isMarked ? '（印を付けています）' : '（押せます）'
-    if (face !== undefined) node.setAttribute('aria-label', `${face.controlledBy}の${face.name}${how}`)
-    node.classList.add('card--押せる')
-    node.classList.toggle('card--選択中', isMarked)
-    node.setAttribute('role', 'button')
-    node.tabIndex = 0
-    const toggle = (): void => {
-      if (phone !== undefined) phone.onShow(id, false)
-      handlers.onToggle(id)
-    }
-    node.addEventListener('click', toggle)
-    node.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter' && event.key !== ' ') return
-      event.preventDefault()
-      toggle()
-    })
-    return [node]
-  })
-
-  const foot = element('div', 'picker__foot')
-  foot.append(element('span', 'picker__count', `${marked.length} / ${count} 枚`))
-  if (mayRewind) foot.append(button('ひとつ戻る', handlers.onRewind))
-  if (mayCancel) foot.append(button('この行動をやめる', handlers.onCancel))
-  const decide = button('これに決める', handlers.onConfirm)
-  decide.classList.add('button--primary')
-  decide.toggleAttribute('disabled', marked.length !== count)
-  foot.append(decide)
-
-  // Esc は、印を全部外す。行動は取り消さない。行動を取り消すのは「この行動をやめる」だけである（ADR-0033）。
-  const root = pickerElement(
-    '選ぶ',
-    '候補から選ぶ',
-    asking,
-    cards,
-    foot,
-    sending,
-    () => {
-      for (const id of marked) handlers.onToggle(id)
-    },
-    phone === undefined ? undefined : listDetailElement(phone),
+  return renderDetachedElement(
+    h(SeriesPicker, { asking, candidates, cardOf, marked, count, mayRewind, mayCancel, handlers, sendingFromStart, phone, makerCatalog }),
   )
-  lock.bind(root)
-  if (sendingFromStart) lock.lock()
-
-  return root
 }
 
-/**
- * 選択の要求が見せる一覧（ADR-0041）。カードの一覧（ADR-0027）と同じ枠に、見せるカードを並べる。
- *
- * 選べるカードが 1 枚でもあれば、選べるカードを橙の枠で押せるようにし、見えるだけのカードは薄くして
- * 見分けられるようにする。選べるカードが 1 枚も無い一覧（相手の手札を見る確認、相手の手札を見て選ぶ選択で合うカードが無い時）は、見せるための
- * 一覧なので薄くしない。足もとは、確認の候補があれば「確認した」だけになる。
- *
- * 押すと選びかけになり（`onPick`）、もう一度「これに決める」を押して答える（ADR-0008）。
- * 答えを送ったあとは、返事が届くまで押せなくする（ADR-0031）。
- */
+/** 選択の要求が見せる一覧（`ShownPicker`）の橋渡し。 */
 export function shownPickerElement(
   title: string,
   asking: string,
   shown: readonly ShownCardView[],
-  /** 「確認した」にあたる候補の番号。確認の選択でなければ `undefined`。 */
   confirmIndex: number | undefined,
   picked: number | undefined,
   mayDecline: boolean,
   mayRewind: boolean,
   mayCancel: boolean,
-  rawHandlers: ChoosePickerHandlers,
+  handlers: ChoosePickerHandlers,
   phone?: PhoneListOptions,
-  /** 描き直しの前に、もう答えを送っていたか（#253）。作った時点から止めておく。 */
   sent = false,
 ): HTMLElement {
-  const lock = senderLock()
-  const { sending, once } = lock
-  const handlers: ChoosePickerHandlers = {
-    onPick: (index) => {
-      if (!lock.isSent()) rawHandlers.onPick(index)
-    },
-    onConfirm: once(rawHandlers.onConfirm),
-    onDecline: once(rawHandlers.onDecline),
-    onRewind: once(rawHandlers.onRewind),
-    onCancel: once(rawHandlers.onCancel),
-  }
-
-  const anySelectable = dimsUnselectable(shown)
-  const cards = shown.map(({ card, candidate }) => {
-    const node = cardElement(card)
-
-    if (candidate === undefined) {
-      // 選べるかどうかを色や濃さだけで区別させない。読み上げにも出す（#94）。選べるカードが 1 枚も
-      // 無い一覧は、見せるための一覧なので、薄くも「選べません」ともしない。
-      if (anySelectable) {
-        node.classList.add('card--見るだけ')
-        node.setAttribute('aria-label', `${card.controlledBy}の${card.name}（選べません）`)
-      }
-      // スマートフォンは右の列が無いので、押すと上の段に詳細を出す。押しても答えは送らない。
-      if (phone !== undefined) tapToShow(node, (id) => phone.onShow(id, true))
-      return node
-    }
-
-    const isPicked = picked === candidate
-    node.classList.add('card--押せる')
-    node.classList.toggle('card--選択中', isPicked)
-    node.setAttribute('aria-label', `${card.controlledBy}の${card.name}${isPicked ? '（選択中）' : '（押せます）'}`)
-    node.setAttribute('role', 'button')
-    const pick = (): void => {
-      if (phone !== undefined) phone.onShow(card.id, false)
-      handlers.onPick(isPicked ? undefined : candidate)
-    }
-    node.addEventListener('click', pick)
-    node.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter' && event.key !== ' ') return
-      event.preventDefault()
-      pick()
-    })
-    return node
-  })
-
-  const foot = element('div', 'picker__foot')
-  // 選べるカードも確認も無い一覧（条件に合うカードが無い山札）は、「選ばない」だけが答えになる。
-  const declineOnly = answersOnlyByDeclining(shown, confirmIndex)
-  if (mayDecline) {
-    const decline = button('選ばない', handlers.onDecline)
-    if (declineOnly) {
-      decline.classList.add('button--primary')
-      decline.setAttribute(INITIAL_FOCUS_ATTRIBUTE, '')
-    }
-    foot.append(decline)
-  }
-  if (mayRewind) foot.append(button('ひとつ戻る', handlers.onRewind))
-  if (mayCancel) foot.append(button('この行動をやめる', handlers.onCancel))
-  if (declineOnly) {
-    // 「これに決める」は置かない。
-  } else if (confirmIndex !== undefined) {
-    const confirmation = confirmIndex
-    const confirm = button('確認した', () => handlers.onConfirm(confirmation))
-    confirm.classList.add('button--primary')
-    confirm.setAttribute(INITIAL_FOCUS_ATTRIBUTE, '')
-    foot.append(confirm)
-  } else {
-    const decide = button('これに決める', () => {
-      if (picked !== undefined) handlers.onConfirm(picked)
-    })
-    decide.classList.add('button--primary')
-    decide.toggleAttribute('disabled', picked === undefined)
-    foot.append(decide)
-  }
-
-  // 見るだけの確認では、Esc で閉じるものが無い。選びかけがある時だけ、それを外す。
-  const root = pickerElement(
-    '選ぶ',
-    title,
-    asking,
-    cards,
-    foot,
-    sending,
-    () => {
-      if (picked !== undefined) handlers.onPick(undefined)
-    },
-    phone === undefined ? undefined : listDetailElement(phone),
+  return renderDetachedElement(
+    h(ShownPicker, { title, asking, shown, confirmIndex, picked, mayDecline, mayRewind, mayCancel, handlers, phone, sent, makerCatalog }),
   )
-  // カードを押すと選びかけの印が変わって描き直す。数十枚の山札を押すたびに先頭へ戻らないよう、
-  // スクロールした位置を戻す（`KEEP_SCROLL`）。相手の手札の確認も同じ部品である。
-  const cardList = root.querySelector<HTMLElement>('.picker__cards')
-  if (cardList !== null) cardList.dataset[KEEP_SCROLL] = '見せる一覧'
-  lock.bind(root)
-  if (sent) lock.lock()
-
-  return root
 }
 
 /** 対戦画面で押せるもの・出すものをまとめて渡す（ADR-0027）。 */

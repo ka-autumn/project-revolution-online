@@ -1,6 +1,14 @@
 // @vitest-environment happy-dom
+import { h } from 'preact'
 import { describe, expect, it } from 'vitest'
-import { grantedAbilitiesBox, grantedParagraphs, keywordElement, keywordsElement } from './granted-keyword.js'
+import type { PlanKeyword } from '@revolution/engine'
+import { renderDetachedElement, renderDetachedElements } from './detached-render.js'
+import { GrantedAbilitiesBox, GrantedParagraphs, keywordElement, keywordsElement } from './granted-keyword.js'
+import type { GrantedAbilityView } from './view-model.js'
+
+const grantedParagraphs = (granted: readonly PlanKeyword[]): HTMLParagraphElement[] =>
+  renderDetachedElements<HTMLParagraphElement>(h(GrantedParagraphs, { granted }))
+const grantedAbilitiesBox = (abilities: readonly GrantedAbilityView[]): HTMLElement => renderDetachedElement(h(GrantedAbilitiesBox, { abilities }))
 
 /** 並びの中のアイコン。 */
 const iconsOf = (row: HTMLElement | undefined): readonly Element[] => Array.from(row?.children ?? [])

@@ -1,6 +1,6 @@
 import type { PlanKeyword } from '@revolution/engine'
 
-import { renderDetachedElement, renderDetachedElements } from './detached-render.js'
+import { renderDetachedElement } from './detached-render.js'
 import { grantedKeywordText } from './view-model.js'
 import type { GrantedAbilityView } from './view-model.js'
 
@@ -75,28 +75,21 @@ export function keywordsElement(keywords: readonly PlanKeyword[], granted: reado
   return keywords.length === 0 ? undefined : renderDetachedElement(<Keywords keywords={keywords} granted={granted} />)
 }
 
-/** `GrantedParagraphs` の橋渡し。 */
-export function grantedParagraphs(granted: readonly PlanKeyword[]): HTMLParagraphElement[] {
-  return renderDetachedElements<HTMLParagraphElement>(<GrantedParagraphs granted={granted} />)
-}
-
 /**
  * 継続効果が与えた誘発型能力の枠（ADR-0071）。面の外に、注記・誘発待ちの枠と同じ置き方で表示する。
  * 能力 1 つにつき 1 行で、行頭に太い十字の「＋」、続けて能力の文、末尾に期限を「（ターンの終わりまで）」の形で添える。
  * 常在型能力が与えた分は期限を持たないので、添えない。
  */
-export function grantedAbilitiesBox(abilities: readonly GrantedAbilityView[]): HTMLElement {
-  const box = document.createElement('div')
-  box.className = 'detail__granted'
-  const title = document.createElement('p')
-  title.className = 'detail__granted-title'
-  title.textContent = '与えられた能力'
-  box.append(title)
-  for (const ability of abilities) {
-    const line = document.createElement('p')
-    line.append(renderDetachedElement<SVGElement>(<CrossMark />), document.createTextNode(ability.until === undefined ? ability.text : `${ability.text}（${ability.until}）`))
-    box.append(line)
-  }
-
-  return box
+export function GrantedAbilitiesBox({ abilities }: { readonly abilities: readonly GrantedAbilityView[] }) {
+  return (
+    <div class="detail__granted">
+      <p class="detail__granted-title">与えられた能力</p>
+      {abilities.map((ability) => (
+        <p>
+          <CrossMark />
+          {ability.until === undefined ? ability.text : `${ability.text}（${ability.until}）`}
+        </p>
+      ))}
+    </div>
+  )
 }

@@ -27,11 +27,6 @@ export function Star({ count, reverse }: { readonly count: number; readonly reve
   )
 }
 
-/** `Star` の橋渡し。持たなければ `undefined`。 */
-export function starElement(count: number, reverse: boolean): HTMLElement | undefined {
-  return count <= 0 ? undefined : renderDetachedElement(<Star count={count} reverse={reverse} />)
-}
-
 /**
  * ムーブアイコン。動ける向きだけ白く、ほかは暗くする（総合ルール 第2部 第11章）。継続効果が移動方向を置き換えて
  * 失った向き（`lost`、ADR-0071）は、薄い赤の破線で縁取った矢印で残す。
