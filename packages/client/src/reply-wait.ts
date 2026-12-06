@@ -20,7 +20,7 @@ export type DuelMove = Extract<FromClient, { readonly kind: '行動する' | '�
  * 直後に押せば、防ぎたい二重送信そのものになる。
  *
  * 描き直しをまたいで持つ。ダイアログや一覧の中だけに持つと、返事より先に別の理由
- * （`相手の繋がり`、演出の待ち行列）で描き直された時に、送る前の状態で作り直されて、また
+ * （`相手の繋がり`、演出の待ち行列）で描き直された時に、送る前の状態へ戻って、また
  * 押せるようになる。
  */
 export type ReplyWait = boolean
@@ -77,7 +77,7 @@ export function afterMessage(waiting: ReplyWait, message: ToClient): ReplyWait {
  * 繋がりの様子が変わった後の待ち。
  *
  * 切れたら（`繋がっている` 以外）解く。切れる前に送った手の返事はもう来ず、切れている間は手を
- * 出さない（`index.ts` の `draw`）。
+ * 出さない（`index.ts` の `duelOf`）。
  *
  * 繋がった時に入り直す部屋があれば（`rejoining`）、解かずに待つ。`connection.ts` は繋がると
  * `部屋に入る` を送り、サーバはいまの盤面を送り直す（ADR-0009）。その返事が届くまで、画面には

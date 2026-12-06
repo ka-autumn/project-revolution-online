@@ -137,7 +137,7 @@ describe('手を送ってから返事が届くまで', () => {
     expect(run(press(), arrive(OPPONENT_LINK), press())).toEqual([PASS_MOVE])
   })
 
-  /** 切れている間は手を出さない（`index.ts` の `draw`）。待ちは解けているが、押す先が無い。 */
+  /** 切れている間は手を出さない（`index.ts` の `duelOf`）。待ちは解けているが、押す先が無い。 */
   it('切れたら、待ちは解ける', () => {
     expect(run(press(), cut, press())).toEqual([PASS_MOVE, PASS_MOVE])
   })

@@ -5,7 +5,7 @@
  * （ロービング tabindex: 区画の中で `tabIndex=0` を持つのは 1 つだけで、残りは `-1`）。
  *
  * カードやスクエアの要素は描き直しをまたいで残る。止まる先の置き直し（`applyBoardTabStops`）は描くたびに
- * 行い、矢印キーなどの受け付け口（`listenBoardKeyboard`）は根の要素へ 1 回だけ付ける。手を置いていた先は
+ * 行い、矢印キーなどのリスナー（`listenBoardKeyboard`）は根の要素へ 1 回だけ付ける。手を置いていた先は
  * 目印（`BoardFocus`）で覚えておき、要素が置き換わった時に戻す。
  */
 
@@ -133,7 +133,7 @@ function itemsOf(root: HTMLElement, region: Region): HTMLElement[] {
  * - カード: 識別子。
  * - スクエア: 画面での位置。
  *
- * 並びの位置では覚えない。前に並ぶものの数が変わると、別の要素を指してしまう。
+ * 並びの位置では覚えない。前に並ぶものの数が変更されると、別の要素を指してしまう。
  */
 function keyOf(item: HTMLElement, index: number): string {
   const key = item.dataset[FOCUS_KEY_ATTRIBUTE]
@@ -147,7 +147,7 @@ function keyOf(item: HTMLElement, index: number): string {
 /*
  * 止まる先の `tabindex` を、置き直す。要素は描き直しをまたいで残るので、ここで書き換えたものは、次に
  * 描き直す前に元の値へ戻す。戻さないと、クリックモードをやめた後や、選び終えた後にも残る。元の値は、描いた側が
- * 付けた値（部品の `tabIndex`）である。戻す時に値が変わっていたら（描いた側が書き換えた）、そのままにする。
+ * 付けた値（部品の `tabIndex`）である。戻す時に値が変更されていたら（描いた側が書き換えた）、そのままにする。
  */
 
 interface Touch {

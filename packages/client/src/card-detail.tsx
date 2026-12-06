@@ -10,7 +10,7 @@ import { cardInfoRowsOf, primaryColorOf } from './view-model.js'
 import type { CardView, PendingAbilityView } from './view-model.js'
 
 /*
- * 対戦画面のカードの詳細（ADR-0027・ADR-0034・ADR-0078）。右の列の詳細（`render.ts` の橋渡し）と、
+ * 対戦画面のカードの詳細（ADR-0027・ADR-0034・ADR-0078）。右の列の詳細（`duel-side.tsx`）と、
  * 盤面の上に重ねる層（`duel-pickers.tsx`・`duel-dialogs.tsx`）の両方が、同じ中身をここから作成する。
  */
 

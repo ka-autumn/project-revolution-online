@@ -49,7 +49,7 @@ export function trackFinger<T>(state: Finger<T>, event: FingerEvent<T>): Finger<
 /**
  * `root` の中の自分の手札に触れた指を追って、指の下のカードに class を付け外す。
  *
- * リスナーは `root` に 1 度だけ付ける。画面は描き直すたびに中身を作り直すが、`root` は残るので、描き直したあとも
+ * リスナーは `root` に 1 度だけ付ける。`root` も、中の要素も描き直しをまたいで残るので、描き直したあとも
  * 付いたままになる。戻り値を呼ぶと外れる。`enabled` が偽の間（PC の並べ方）は何もしない。
  */
 export function wireFingerOnHand(root: HTMLElement, enabled: () => boolean): () => void {

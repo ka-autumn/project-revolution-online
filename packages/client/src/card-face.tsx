@@ -245,7 +245,7 @@ function VisibleFace({ card, big, showText, makerCatalog }: FaceProps & { readon
 }
 
 /**
- * 盤面のカードの見える面。詳細の札はこの外側に置く（`render.ts` の `cardElement`）。
+ * 盤面のカードの見える面。詳細の札はこの外側に置く（`board-card.tsx` の `BoardCard`）。
  *
  * フリーズを横倒しにする（総合ルール 第2部 第24章）のはこの要素で、外枠の `card` は回らない。
  * 裏向きなら中身は空にする（裏面の絵柄は CSS が受け持つ）。

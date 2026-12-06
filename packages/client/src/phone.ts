@@ -294,7 +294,7 @@ export function takePending(state: PhoneState): { readonly pending: PhonePending
 }
 
 /**
- * 幅が PC からスマートフォンへ戻った直後の状態。シートを開いたままだったなら、作り直されたシートの中へ手を置き直す
+ * 幅が PC からスマートフォンへ戻った直後の状態。シートを開いたままだったなら、シートの中へ手を置き直す
  * （PC の幅の間に描き直されて、手はシートから離れている）。開いていなければ、そのまま返す。
  */
 export function returnedToPhone(state: PhoneState): PhoneState {

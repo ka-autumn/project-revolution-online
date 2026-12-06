@@ -293,7 +293,7 @@ export function ChoosePicker({ asking, candidates, cardOf, picked, mayDecline, m
           key={index}
           class={`picker__ability picker__ability--押せる${isPicked ? ' picker__ability--選択中' : ''}`}
           aria-label={labelWhileLocked(`${label}${how}`, lock.sent)}
-          // 乗せた・フォーカスした札の発生源のカードを、右の列の詳細に表示する（`render.ts` の `wireCardDetailHover`）。
+          // 乗せた・フォーカスした札の発生源のカードを、右の列の詳細に表示する（`duel-screen.tsx` の `useCardDetail`）。
           // 何をする能力かは通信に含まれないので、表示できるのはカードのテキストまでである。
           data-card-id={candidate.source}
           {...pressableAttributes(pick)}

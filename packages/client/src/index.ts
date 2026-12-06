@@ -334,12 +334,12 @@ interface DuelInteraction {
   readonly onSeriesAnswered: (rest: readonly CardId[]) => void
   /**
    * エリアを選んでいる間の、カーソルとフォーカスのあるスクエアの覚え先（`area-highlight.ts`）。描き直しを
-   * またいで持つ。エリアの候補が無い描き直しでは捨てる（`draw`）。
+   * またいで持つ。エリアの候補が無い描き直しでは捨てる（`duelOf`）。
    */
   readonly areaPointer: AreaPointerStore
   /**
    * 手を送って、返事を待っている間か（#253、`reply-wait.ts`）。描き直しをまたいで持つ。待っている間は、
-   * 操作パネルのボタンを薄くし（`lockForReply`）、盤面の行き先を光らせず、ダイアログ・一覧は送ったあとの
+   * 操作パネルのボタンを薄くし（`duel-controls.tsx`）、盤面の行き先を光らせず、ダイアログ・一覧は送ったあとの
    * 止めた形で作る。
    */
   readonly awaitingReply: boolean
@@ -356,34 +356,6 @@ interface DuelInteraction {
    * 作り直して閉じてしまう。
    */
   readonly move: (message: DuelMove, redrawNow: boolean) => boolean
-}
-
-/** 操作のしかたを切り替えるところ。 */
-function modeElement(picking: Picking): HTMLElement {
-  const node = document.createElement('div')
-  node.className = 'mode'
-  // ラベルは見せず、グループの名前で読ませる（ADR-0027）。
-  node.setAttribute('role', 'group')
-  node.setAttribute('aria-label', '操作のしかた')
-
-  for (const mode of ['クリック', 'ボタン'] as const) {
-    const button = document.createElement('button')
-    button.className = picking.mode === mode ? 'mode--選択中' : ''
-    button.textContent = mode
-    button.setAttribute('aria-pressed', String(picking.mode === mode))
-    button.addEventListener('click', () => picking.onMode(mode))
-    node.append(button)
-  }
-
-  return node
-}
-
-function line(className: string, text: string): HTMLElement {
-  const node = document.createElement('p')
-  node.className = className
-  node.textContent = text
-
-  return node
 }
 
 /**
@@ -524,7 +496,7 @@ function ownShareLinkOf(share: WireShare): string {
 /**
  * デッキを組む画面の部品（`deck-editor.tsx`）に渡すもの。表示しない時は `undefined`。
  *
- * この画面は部品が描き、`draw` が組み立てるかたまりの前に置く（`screen-root.tsx`、ADR-0078）。
+ * この画面は部品が描き、画面の根（`screen-root.tsx`）が表示する（ADR-0078）。
  */
 function deckEditorPropsOf(session: Session, link: Link, building: DeckBuilding, phone: PhoneControl | undefined): DeckEditorProps | undefined {
   const stage = session.stage
@@ -1107,7 +1079,7 @@ function duelOf(
   const phoneList: PhoneListOptions | undefined =
     phone === undefined ? undefined : { shown: duel.listShown === undefined ? undefined : cardsById.get(duel.listShown), onShow: duel.onListShow }
 
-  /** 開いた単位ごとに別の層として作り直すための値（`key`）。 */
+  /** 開いた単位ごとに別の層（別の要素）にするための値（`key`）。 */
   const keyOf = (kind: string, source: object): string => `${kind}:${identityOf(source)}`
   const layerSources: object[] = []
 
@@ -1601,7 +1573,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   // いま出している演出と、後から出す分の待ち行列（#96・#104）。フェイズ・ターンの切り替わりと
   // 効果解決のカットインは、出す中身は別だが同じ待ち行列を通る（`view-model.ts` の
   // `Overlay`）。`fresh` は盤面が届くたびに新しい配列で届く（`session.ts`）ので、参照を
-  // 覚えておけば「前回と同じ盤面」を区別できる——`選んでほしい` の到着で `draw` をやり直しても、
+  // 覚えておけば「前回と同じ盤面」を区別できる——`選んでほしい` の到着で描き直しても、
   // 待ち行列を作り直さずに済む。
   //
   // すぐに置き換えない。 行える手が「優先権を放棄する」だけの場面はクライアントが自動で
@@ -2757,7 +2729,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   // スマートフォンの幅と PC の幅を行き来したら、部品の出入りが変わるので描き直す（ADR-0034）。
   const phoneQuery = window.matchMedia(PHONE_WIDTH_QUERY)
   const onPhoneWidthChange = (): void => {
-    // シートを開いたまま PC の幅を経て戻ったら、作り直したシートの中へ手を置き直す。
+    // シートを開いたまま PC の幅を経て戻ったら、シートの中へ手を置き直す。
     if (isPhoneWidth()) phoneState = returnedToPhone(phoneState)
     redraw()
   }

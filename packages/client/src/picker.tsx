@@ -43,7 +43,7 @@ export interface SenderLock {
 
 /**
  * 返事を待った回数。手を送って待っていた返事が届くたびに増える（`index.ts` の `mount`）。層が押した時に覚えた
- * 止めは、この数が変わった時に解ける。
+ * 止めは、この数が変更された時に解ける。
  */
 export const ReplyEpochContext = createContext(0)
 
@@ -55,9 +55,9 @@ export const ReplyEpochContext = createContext(0)
  * - 呼ぶ側が返事を待っている（`awaiting`、#253）。返事より先に別の理由で描き直されても、止めたままにする。
  * - この層が押された。押した時点で止め（描き直しを待たない）、返事が届いて待ちが解けるまで残す。
  *
- * 層の要素は描き直しをまたいで残る。返事が届いて待ちが解けたら（`ReplyEpochContext` が変わったら）、押した時の
+ * 層の要素は描き直しをまたいで残る。返事が届いて待ちが解けたら（`ReplyEpochContext` が変更されたら）、押した時の
  * 止めも解ける。解けないと、断られた手（`行えなかった`）の後も、同じ層が押せないまま残る。層が別の問い
- * （続けて届いた選択）に替わる時は、呼ぶ側が `key` で要素ごと作り直す。
+ * （続けて届いた選択）に替わる時は、呼ぶ側が `key` で要素ごと入れ替える。
  *
  * 二度押しは、描き直しを待たず `once` の中で止める。見た目（`disabled`・`aria-disabled`・「通信中…」）は、
  * 状態の変更による描き直しで付く。
@@ -105,7 +105,7 @@ export function Sending({ sent, className }: { readonly sent: boolean; readonly 
 /**
  * カードの一覧を包む枠（ADR-0027）。捨札・リムーブを見る一覧と、効果で選ばせる一覧の両方が使う。
  * ブラウザ標準のダイアログは使わず、画面の中に重ねる。右の列（カードの詳細）は覆わない
- * （一覧のカードに乗せて詳細を読みながら選べる、`render.ts` の `wireCardDetailHover` が拾う）。
+ * （一覧のカードに乗せて詳細を読みながら選べる、`duel-screen.tsx` の `useCardDetail` が拾う）。
  */
 export function Picker({ kind, title, lead, sending, boxRef, className, detail, list, children, foot }: {
   readonly kind: '見る' | '選ぶ'

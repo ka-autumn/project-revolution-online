@@ -1698,7 +1698,7 @@ describe('候補を盤面から押す', () => {
  *
  * 押せるスクエアが番号を答えるところまでが、ここで確かめられる範囲である。スクエアを押す・
  * キーボードの Enter・Space・スマートフォンのタップは、どれも光っているスクエア（`square--置き先`）の
- * 同じ押下に行き着く（`render.ts` の `squareElement`、`board-keyboard.ts` の `activate`）ので、
+ * 同じ押下に行き着く（`duel-board.tsx` の `SquareBlock`、`board-keyboard.ts` の `activate`）ので、
  * ここで返す番号がそのまま答えになる。
  */
 describe('エリアの候補', () => {

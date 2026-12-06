@@ -10,7 +10,7 @@ import { keyOfPosition, primaryColorOf } from './view-model.js'
 import type { CardView } from './view-model.js'
 
 /*
- * 対戦画面のカード 1 枚（枠と面、ADR-0027・ADR-0078）。盤面（`render.ts` の橋渡し）と、盤面の上に
+ * 対戦画面のカード 1 枚（枠と面、ADR-0027・ADR-0078）。盤面（`duel-board.tsx`）と、盤面の上に
  * 重ねる一覧（`duel-pickers.tsx`）の両方が使う。押せるかどうかのクラス・属性は、枠の要素に付ける。
  */
 

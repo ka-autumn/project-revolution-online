@@ -2303,7 +2303,7 @@ body {
   box-shadow: none;
 }
 
-/* 手を送って返事を待っている間の操作パネルのボタン（#253、`lockForReply`）。押しても何も送らないが、手は置ける。 */
+/* 手を送って返事を待っている間の操作パネルのボタン（#253、`duel-controls.tsx`）。押しても何も送らないが、手は置ける。 */
 .duel button[aria-disabled='true'] {
   opacity: 0.45;
   cursor: not-allowed;
@@ -2902,7 +2902,7 @@ body {
  * 横向きの面が右の余白（`--card-width` の 0.25 倍）を使うぶん、左の余白を詰めて合わせる。
  * 割り出しは、最後のカードがフリーズ（面の右端が 1.25 倍）でも収まるよう、1.3 倍を除いた幅を、
  * 送り幅の最大の合計（枚数とフリーズ枚数から出す）で割る。`--n`（枚数）と `--nf`（フリーズして
- * いる枚数）は `render.ts` の `zoneElement` が渡す。
+ * いる枚数）は `duel-board.tsx` の `Zone` が渡す。
  */
 .duel .zone--エネルギーゾーン .zone__cards,
 .duel .zone--スマッシュゾーン .zone__cards {
@@ -4109,8 +4109,8 @@ body {
 }
 
 /*
- * 決着。画面全体を暗くし、光条を背負った大きな文字と帯で出す。演出の層は描き直されるたびに
- * 作り直されるので、ここでも `animation` は使わない。
+ * 決着。画面全体を暗くし、光条を背負った大きな文字と帯で表示する。演出の層には `animation` を使わない。
+ * 動きを付ける時の方針は ADR-0078 を参照する。
  */
 .duel .overlay-layer--結果-勝利 {
   background: radial-gradient(ellipse at center, rgb(40 20 0 / 0.25), rgb(40 20 0 / 0.65));
