@@ -102,7 +102,7 @@ describe('根の部品を通して表示する（ADR-0078）', () => {
 
   it('後片付けをすると、#board から Preact の木を外す', () => {
     start()
-    expect(root.querySelector('.screen-chunk')).not.toBeNull()
+    expect(root.children.length).toBeGreaterThan(0)
 
     close!()
     close = undefined
@@ -178,36 +178,36 @@ const pressByText = (selector: string, text: string): void => {
 }
 
 describe('#board の子の並び（ADR-0078）', () => {
-  it('名前を決定する画面は、かたまりの前に置く', () => {
+  it('名前を決定する画面だけを置く', () => {
     startWith({ kind: '名前を決めてほしい' })
 
-    expect(childrenOf()).toEqual(['naming', 'screen-chunk'])
+    expect(childrenOf()).toEqual(['naming'])
   })
 
-  it('相手を待っている画面は、かたまりの前に置く', () => {
+  it('相手を待っている画面だけを置く', () => {
     startWith({ kind: '相手を待っている', room: '合言葉' })
 
-    expect(childrenOf()).toEqual(['awaiting', 'screen-chunk'])
+    expect(childrenOf()).toEqual(['awaiting'])
   })
 
-  it('対戦中に切断すると、状態の 1 行を対戦画面のかたまりの前に置く', () => {
+  it('対戦中に切断すると、状態の 1 行を対戦画面の前に置く', () => {
     const socket = startWith({ kind: '席についた', seat: '先攻', room: '合言葉', opponent: { kind: 'CPU' }, own: 'じぶん' }, { kind: '盤面', perspective: emptyBoard, actions: [] })
 
     socket.dispatchEvent(new Event('close'))
 
-    expect(childrenOf()).toEqual(['status', 'screen-chunk'])
-    expect(find('.screen-chunk .duel')).not.toBeNull()
+    expect(childrenOf()).toEqual(['status', 'duel'])
+    expect(find('.duel')).not.toBeNull()
   })
 
   it('ロビーから開いた確認のダイアログはロビーより前に置き、ロビーの要素は作成し直さない', () => {
     startWith(...lobbyMessages)
     const lobby = find('.lobby')
-    expect(childrenOf()).toEqual(['lobby', 'screen-chunk'])
+    expect(childrenOf()).toEqual(['lobby'])
 
     find('[aria-label="「見本の1」の操作"]').click()
     pressByText('.lobby__menu-item', '削除')
 
-    expect(childrenOf()).toEqual(['confirm', 'lobby', 'screen-chunk'])
+    expect(childrenOf()).toEqual(['confirm', 'lobby'])
     expect(find('.lobby')).toBe(lobby)
   })
 })

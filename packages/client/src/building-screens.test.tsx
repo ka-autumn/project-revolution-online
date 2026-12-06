@@ -424,7 +424,7 @@ describe('部品が描画の中で投げた時（ADR-0078）', () => {
   ])('%sは、白い画面にせず、断りの 1 行を表示する', async (_, component) => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
 
-    showScreen(root, { kind: 'かたまり', component, build: () => {} })
+    showScreen(root, { kind: '画面', component })
     await Promise.resolve()
 
     expect(root.textContent).toBe(BUILD_FAILED)

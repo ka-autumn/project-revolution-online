@@ -3,8 +3,10 @@
  *
  * 盤面は区画に分け、Tab は区画ごとに 1 回だけ止まる。区画の中は矢印キーで移る
  * （ロービング tabindex: 区画の中で `tabIndex=0` を持つのは 1 つだけで、残りは `-1`）。
- * カードやスクエアの要素は描き直すたびに作り直されるので、手を置いていた先は印
- * （`BoardFocus`）で覚えておき、描き直したあとに戻す。
+ *
+ * カードやスクエアの要素は描き直しをまたいで残る。止まる先の置き直し（`applyBoardTabStops`）は描くたびに
+ * 行い、矢印キーなどの受け付け口（`listenBoardKeyboard`）は根の要素へ 1 回だけ付ける。手を置いていた先は
+ * 目印（`BoardFocus`）で覚えておき、要素が置き換わった時に戻す。
  */
 
 /**
@@ -142,8 +144,41 @@ function keyOf(item: HTMLElement, index: number): string {
   return `i:${index}`
 }
 
-function makeCurrent(items: readonly HTMLElement[], current: HTMLElement): void {
-  for (const item of items) item.tabIndex = item === current ? 0 : -1
+/*
+ * 止まる先の `tabindex` を、置き直す。要素は描き直しをまたいで残るので、ここで書き換えたものは、次に
+ * 描き直す前に元の値へ戻す。戻さないと、クリックモードをやめた後や、選び終えた後にも残る。元の値は、描いた側が
+ * 付けた値（部品の `tabIndex`）である。戻す時に値が変わっていたら（描いた側が書き換えた）、そのままにする。
+ */
+
+interface Touch {
+  readonly original: string | null
+  set: string
+}
+
+const touchedBy = new WeakMap<HTMLElement, Map<HTMLElement, Touch>>()
+
+function setTabIndex(duel: HTMLElement, node: HTMLElement, value: number): void {
+  const touched = touchedBy.get(duel) ?? new Map<HTMLElement, Touch>()
+  touchedBy.set(duel, touched)
+  const set = String(value)
+  const known = touched.get(node)
+  if (known === undefined) touched.set(node, { original: node.getAttribute('tabindex'), set })
+  else known.set = set
+  node.setAttribute('tabindex', set)
+}
+
+/** 書き換えた止まる先を、元の値へ戻す。 */
+function releaseTabStops(duel: HTMLElement): void {
+  for (const [node, touch] of touchedBy.get(duel) ?? []) {
+    if (node.getAttribute('tabindex') !== touch.set) continue
+    if (touch.original === null) node.removeAttribute('tabindex')
+    else node.setAttribute('tabindex', touch.original)
+  }
+  touchedBy.delete(duel)
+}
+
+function makeCurrent(duel: HTMLElement, items: readonly HTMLElement[], current: HTMLElement): void {
+  for (const item of items) setTabIndex(duel, item, item === current ? 0 : -1)
 }
 
 /** 区画に入ったときに手を置く先。押せるものがあれば先頭のそれ、無ければ先頭。 */
@@ -185,10 +220,10 @@ function confineToAnswers(duel: HTMLElement): void {
     if (inLayer(node) || node.closest(`[data-${REGION_ATTRIBUTE}]`) !== null) continue
     if (node.closest('.choice') !== null && node.closest('.mode') === null) continue
     if (node.closest('.duel__right') !== null && node.closest('.log') === null) continue
-    node.tabIndex = -1
+    setTabIndex(duel, node, -1)
   }
   // ログの一覧は溢れるとブラウザが止まる先にするので、明示して外す。
-  for (const node of duel.querySelectorAll<HTMLElement>('.log__list')) node.tabIndex = -1
+  for (const node of duel.querySelectorAll<HTMLElement>('.log__list')) setTabIndex(duel, node, -1)
 }
 
 function activate(target: HTMLElement): void {
@@ -207,89 +242,107 @@ function activate(target: HTMLElement): void {
   if (target.classList.contains('card--押せる')) target.click()
 }
 
+/** 盤面・操作パネルで選んでいる間（効果やコストの選択。一覧のダイアログを出さないもの）か。 */
+const isAnswering = (duel: HTMLElement): boolean => duel.querySelector('.controls .choice') !== null
+
 /**
- * 盤面の要素にキーボードの操作を配線する。`duel` は対戦画面の根（`.duel`）で、組み終えたあとに呼ぶ。
- * 区画に入る要素は `data-region` で目印を付けておく（`render.ts` の `boardGridElement`）。
+ * 区画の入口を置き直す。選んでいる間は、押せるものの無い区画を止まる先から外す。手が区画の中にあれば、
+ * その要素を止まる先にする（描き直しをまたいで残った手を動かさない）。
  */
-export function wireBoardKeyboard(duel: HTMLElement): void {
+function resetRegion(duel: HTMLElement, list: readonly HTMLElement[]): void {
+  if (isAnswering(duel) && !list.some(isPressable)) {
+    for (const item of list) setTabIndex(duel, item, -1)
+    return
+  }
+  const active = document.activeElement
+  const held = active === null ? undefined : list.find((item) => item === active || item.contains(active))
+  const current = held ?? entranceOf(list)
+  if (current !== undefined) makeCurrent(duel, list, current)
+}
+
+/**
+ * 盤面の止まる先を置き直す。`duel` は対戦画面の根（`.duel`）で、描くたびに呼ぶ。クリックモードでなければ、
+ * 前に書き換えたものを戻すだけである。区画に入る要素は `data-region` で目印を付けておく（`duel-board.tsx`）。
+ */
+export function applyBoardTabStops(duel: HTMLElement, clickMode: boolean): void {
+  releaseTabStops(duel)
+  if (!clickMode) {
+    wiredBy.delete(duel)
+    return
+  }
+
   // まず、区画の中のものはすべて Tab の止まる先から外す。止まる先は、区画ごとの現在の 1 つだけにする。
-  for (const holder of duel.querySelectorAll(`[data-${REGION_ATTRIBUTE}]`)) {
-    for (const node of holder.querySelectorAll('[tabindex]')) node.setAttribute('tabindex', '-1')
-    if (holder.hasAttribute('tabindex')) holder.setAttribute('tabindex', '-1')
+  for (const holder of duel.querySelectorAll<HTMLElement>(`[data-${REGION_ATTRIBUTE}]`)) {
+    for (const node of holder.querySelectorAll<HTMLElement>('[tabindex]')) setTabIndex(duel, node, -1)
+    if (holder.hasAttribute('tabindex')) setTabIndex(duel, holder, -1)
   }
 
   // 溢れてスクロールする一覧（バンク・誘発した能力、カードの文字欄）を、ブラウザが Tab の止まる先にしない
   // ようにする。右の列の詳細は、長い文を読むのに要るので外さない（ADR-0033）。
-  for (const node of duel.querySelectorAll('.duel__center .waiting__list, .duel__center .card__lines')) {
-    node.setAttribute('tabindex', '-1')
-  }
-
-  // 盤面・操作パネルで選んでいる間（効果やコストの選択。一覧のダイアログを出さないもの）は、答えに
-  // 使うものだけを Tab の止まる先にする。ダイアログと同じ考え方だが、`inert` にはしない。マウスでは
-  // 選んでいる間も、カードに乗せて詳細を読み、ログをスクロールするため（ADR-0033）。
-  const answering = duel.querySelector('.controls .choice') !== null
-
-  // 区画の入口を置き直す。選んでいる間は、押せるものの無い区画を止まる先から外す。
-  const resetRegion = (list: readonly HTMLElement[]): void => {
-    if (answering && !list.some(isPressable)) {
-      for (const item of list) item.tabIndex = -1
-      return
-    }
-    const entrance = entranceOf(list)
-    if (entrance !== undefined) makeCurrent(list, entrance)
+  for (const node of duel.querySelectorAll<HTMLElement>('.duel__center .waiting__list, .duel__center .card__lines')) {
+    setTabIndex(duel, node, -1)
   }
 
   const items = new Map<Region, readonly HTMLElement[]>()
   for (const region of REGIONS) {
     const each = itemsOf(duel, region)
     items.set(region, each)
-    resetRegion(each)
+    resetRegion(duel, each)
   }
-  if (answering) confineToAnswers(duel)
+  // 盤面・操作パネルで選んでいる間は、答えに使うものだけを Tab の止まる先にする。ダイアログと同じ考え方だが、
+  // `inert` にはしない。マウスでは選んでいる間も、カードに乗せて詳細を読み、ログをスクロールするため（ADR-0033）。
+  if (isAnswering(duel)) confineToAnswers(duel)
 
   // 盤面の入れ物。区画の中に手を置ける先が無いときの、最後の戻し先。
   const center = duel.querySelector<HTMLElement>('.duel__center')
-  if (center === null) return
+  if (center === null) {
+    wiredBy.delete(duel)
+    return
+  }
   wiredBy.set(duel, { items, center })
+}
 
-  // スクエアにフォーカスしたら、そこにいるユニットの詳細を右の列に出す（カードの詳細の配線を借りる）。
-  for (const square of items.get('battle') ?? []) {
-    const unit = square.querySelector<HTMLElement>('.card[data-card-id]')
-    if (unit === null) continue
-    square.addEventListener('focus', () => unit.dispatchEvent(new Event('focus')))
-    square.addEventListener('blur', () => unit.dispatchEvent(new Event('blur')))
+/**
+ * 盤面の要素にキーボードの操作を受けるリスナーを付ける。根の要素へ 1 回だけ付け、止まる先や区画の中身は、受けた時に
+ * `applyBoardTabStops` が置いたものから取得する。外す関数を返す。
+ */
+export function listenBoardKeyboard(duel: HTMLElement): () => void {
+  const regionOf = (node: Node): Region | undefined => {
+    const items = wiredBy.get(duel)?.items
+    return REGIONS.find((name) => items?.get(name)?.some((item) => item === node || item.contains(node)))
   }
 
-  const regionOf = (node: Node): Region | undefined =>
-    REGIONS.find((name) => items.get(name)?.some((item) => item === node || item.contains(node)))
-
   // 区画から手が出たら、入口を押せるものの先頭へ置き直す。区画へ入るときは、いつも先頭から始まる。
-  duel.addEventListener('focusout', (event) => {
-    if (!isElement(event.target)) return
+  const onFocusOut = (event: FocusEvent): void => {
+    const wired = wiredBy.get(duel)
+    if (wired === undefined || !isElement(event.target)) return
     const region = regionOf(event.target)
     if (region === undefined) return
-    const list = items.get(region) ?? []
+    const list = wired.items.get(region) ?? []
     const to = event.relatedTarget
     if (to instanceof Node && regionOf(to) === region) return
-    resetRegion(list)
-  })
+    const answering = isAnswering(duel)
+    if (answering && !list.some(isPressable)) {
+      for (const item of list) setTabIndex(duel, item, -1)
+      return
+    }
+    const entrance = entranceOf(list)
+    if (entrance !== undefined) makeCurrent(duel, list, entrance)
+  }
 
   // 押しっぱなしのキーリピートは受けない。Enter を押しっぱなしにすると、開いたダイアログの
   // 最初の手に、そのまま届いてしまう（ADR-0033）。ボタンの押下は、ダイアログの層が自分で止める。
-  duel.addEventListener(
-    'keydown',
-    (event) => {
-      if (!event.repeat || (event.key !== 'Enter' && event.key !== ' ')) return
-      if (!isElement(event.target) || event.target instanceof HTMLButtonElement || inLayer(event.target)) return
-      event.preventDefault()
-      event.stopPropagation()
-    },
-    true,
-  )
+  const onRepeat = (event: KeyboardEvent): void => {
+    if (!event.repeat || (event.key !== 'Enter' && event.key !== ' ')) return
+    if (!isElement(event.target) || event.target instanceof HTMLButtonElement || inLayer(event.target)) return
+    event.preventDefault()
+    event.stopPropagation()
+  }
 
-  duel.addEventListener('keydown', (event) => {
+  const onKeyDown = (event: KeyboardEvent): void => {
+    const items = wiredBy.get(duel)?.items
     const target = event.target
-    if (!isElement(target) || event.altKey || event.ctrlKey || event.metaKey) return
+    if (items === undefined || !isElement(target) || event.altKey || event.ctrlKey || event.metaKey) return
     // ダイアログ・一覧の中のものは、それぞれが自分で扱う。
     if (inLayer(target)) return
 
@@ -337,7 +390,7 @@ export function wireBoardKeyboard(duel: HTMLElement): void {
         // 端では動かない。ただし、ページを動かさないよう、矢印は受けたままにする。
         event.preventDefault()
         if (next !== undefined) {
-          makeCurrent(list, next)
+          makeCurrent(duel, list, next)
           next.focus(NO_SCROLL)
         }
         return
@@ -351,7 +404,17 @@ export function wireBoardKeyboard(duel: HTMLElement): void {
       swallowNextKeyup(event.key)
       activate(target)
     }
-  })
+  }
+
+  duel.addEventListener('focusout', onFocusOut)
+  duel.addEventListener('keydown', onRepeat, true)
+  duel.addEventListener('keydown', onKeyDown)
+
+  return () => {
+    duel.removeEventListener('focusout', onFocusOut)
+    duel.removeEventListener('keydown', onRepeat, true)
+    duel.removeEventListener('keydown', onKeyDown)
+  }
 }
 
 /** 左の列のパートナーのカード。区画には入らないが、フォーカスの覚え先にはする。 */
@@ -412,7 +475,7 @@ export function restoreBoardFocus(duel: HTMLElement, focus: BoardFocus): boolean
   const found = list.find((item, at) => keyOf(item, at) === focus.key)
   if (found === undefined) return false
 
-  makeCurrent(list, found)
+  makeCurrent(duel, list, found)
   found.focus(NO_SCROLL)
   // 2 体のユニットがいたスクエアの中にいたなら、同じユニットがまだ押せる状態でいれば、そこへ戻す。
   if (focus.unit !== undefined) {
@@ -456,7 +519,7 @@ export function focusFirstPressable(duel: HTMLElement): void {
   for (const region of REGIONS) {
     const found = (wired.items.get(region) ?? []).find(isPressable)
     if (found === undefined) continue
-    makeCurrent(wired.items.get(region) ?? [], found)
+    makeCurrent(duel, wired.items.get(region) ?? [], found)
     found.focus(NO_SCROLL)
     return
   }

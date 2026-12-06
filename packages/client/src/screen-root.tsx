@@ -13,17 +13,17 @@ export const BUILD_FAILED = '画面を組み立てられませんでした。ペ
 /** 根に表示するもの。 */
 export type Screen =
   | {
+      readonly kind: '画面'
+      /** 表示する部品。要素は描き直しをまたいで残り、差分だけが当たる。 */
+      readonly component: ComponentChild
+    }
+  | {
       readonly kind: 'かたまり'
       /**
-       * かたまりの中身を組み立てる。Preact は中身に差分を当てないので、前の中身を捨てるのも
-       * 組み立てる側がする。
+       * かたまりの中身を組み立てる。Preact は中身に差分を当てないので、前の中身を捨てるのも組み立てる側がする。
+       * まだ命令的に組み立てている公開ページ（`public-share.ts`）だけが使う。最後の片付けのプルリクエストで消す（ADR-0078）。
        */
       readonly build: (chunk: HTMLElement) => void
-      /**
-       * かたまりの前に置く部品。部品の要素は描き直しをまたいで残る。部品へ移した画面を渡し、かたまりには
-       * まだ移していない画面を組み立てる。
-       */
-      readonly component?: ComponentChild
     }
   | { readonly kind: '一行'; readonly text: string }
 
@@ -31,7 +31,6 @@ export type Screen =
  * `build` が組み立てる、Preact から中身の見えない 1 つのかたまり。
  *
  * 組み立ては `render` が返るまでに終わる（layout effect は差分を当てた直後に同期で走る）。
- * 呼ぶ側は、続けて寸法を測ってよい。
  */
 function Chunk({ build }: { readonly build: (chunk: HTMLElement) => void }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -53,7 +52,7 @@ interface State {
  * 受け止めるのは、部品の描画と effect の中で投げたものだけである。Preact の外で呼ぶ処理は、
  * 呼ぶ側が受け止める（`index.ts` の `redraw`）。
  *
- * `build` が投げた時、`console.error` への出力は同期で行われるが、`BUILD_FAILED` の表示は
+ * 部品（かたまりなら `build`）が投げた時、`console.error` への出力は同期で行われるが、`BUILD_FAILED` の表示は
  * マイクロタスク 1 つ分遅れる。Preact 11 が状態の更新を `queueMicrotask` で積むためである。
  * `showScreen` が返った直後の `root` には、まだ表示されていない。
  */
@@ -77,12 +76,9 @@ export class ScreenRoot extends Component<{ readonly screen: Screen }, State> {
     if (this.state.failed) return <p class="status">{BUILD_FAILED}</p>
     if (screen.kind === '一行') return <p class="status">{screen.text}</p>
 
-    return (
-      <>
-        {screen.component}
-        <Chunk build={screen.build} />
-      </>
-    )
+    if (screen.kind === 'かたまり') return <Chunk build={screen.build} />
+
+    return <>{screen.component}</>
   }
 }
 

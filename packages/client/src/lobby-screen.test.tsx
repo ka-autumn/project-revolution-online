@@ -99,7 +99,7 @@ const viewOf = (changed: Partial<LobbyView> = {}): LobbyView => ({
 })
 
 const show = (view: LobbyView, given: LobbyHandlers = handlers()): void =>
-  showScreen(root(), { kind: 'かたまり', build: () => undefined, component: <LobbyScreen view={view} handlers={given} makerCatalog={{}} /> })
+  showScreen(root(), { kind: '画面', component: <LobbyScreen view={view} handlers={given} makerCatalog={{}} /> })
 
 const find = <T extends HTMLElement = HTMLElement>(selector: string): T => {
   const node = root().querySelector<T>(selector)
@@ -356,7 +356,7 @@ describe('ロビーの Escape', () => {
 describe('名前を決定する画面（ADR-0020・ADR-0078）', () => {
   const showNaming = (changed: Partial<NamingScreenProps> = {}): NamingScreenProps => {
     const props: NamingScreenProps = { draft: '', reason: undefined, refused: false, handlers: { onDraft: vi.fn(), onDecide: vi.fn() }, ...changed }
-    showScreen(root(), { kind: 'かたまり', build: () => undefined, component: <NamingScreen {...props} /> })
+    showScreen(root(), { kind: '画面', component: <NamingScreen {...props} /> })
     return props
   }
 
@@ -404,7 +404,7 @@ describe('名前を決定する画面（ADR-0020・ADR-0078）', () => {
 describe('相手を待っている画面', () => {
   it('「やめてロビーに戻る」を押すと、呼ぶ側へ伝える', () => {
     const onLeave = vi.fn()
-    showScreen(root(), { kind: 'かたまり', build: () => undefined, component: <AwaitingScreen onLeave={onLeave} /> })
+    showScreen(root(), { kind: '画面', component: <AwaitingScreen onLeave={onLeave} /> })
 
     find('.awaiting button').click()
 

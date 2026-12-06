@@ -1,0 +1,811 @@
+import type { Area, MakerCatalog, Player, Square } from '@revolution/engine'
+import { createContext } from 'preact'
+import type { ComponentChildren } from 'preact'
+import { useContext, useLayoutEffect, useRef } from 'preact/hooks'
+
+import { highlightedSquares } from './area-highlight.js'
+import { BoardCard, cardKeyOf } from './board-card.js'
+import { FOCUS_KEY_ATTRIBUTE, REGION_ATTRIBUTE } from './board-keyboard.js'
+import type { Region } from './board-keyboard.js'
+import { hasPressable, isPickable } from './board-picking.js'
+import type { BoardPicking, PickableSquare } from './board-picking.js'
+import { LEVEL_ICON_URL } from './card-face.js'
+import type { FaceOptions } from './card-face.js'
+import { Keywords } from './granted-keyword.js'
+import { dataAttributeNameOf } from './phone.js'
+import { zoneOf } from './view-model.js'
+import type { AbilityView, BattleView, BoardView, CardView, SideView, SquareView, ZoneView } from './view-model.js'
+import { zoneTally } from './zone-tally.js'
+import type { TallySymbol, TallyZone } from './zone-tally.js'
+import cardBackMini from './assets/card-back-mini.svg'
+
+/*
+ * 対戦画面の盤面（ADR-0027・ADR-0078）。状態を受け取って要素を返す関数だった `render.ts` を、差分を当てる部品へ
+ * 移したもの。判断はここに置かない。何を出すかはビューモデルがすでに決めていて、ここは並べるだけである（#14）。
+ *
+ * 描き直しをまたいで要素が残るので、スクロールした位置・フォーカス・押している最中の要素は、戻さなくても保たれる。
+ */
+
+/** カードの面が使う、制作者の名簿。盤面の部品すべてが同じものを読むので、文脈に置く。 */
+export const MakerCatalogContext = createContext<MakerCatalog>({})
+
+/** 中身を一覧で開ける置き場。捨札・リムーブは PC でも開ける。エネルギー・スマッシュは、スマートフォンだけが一覧で開く（ADR-0034）。 */
+export type ListZone = '捨札' | 'リムーブゾーン' | 'エネルギーゾーン' | 'スマッシュゾーン'
+
+type FaceUpCard = CardView & { readonly kind: '表' }
+
+/** 区画の目印を付ける（`board-keyboard.ts`）。 */
+const regionAttributes = (region: Region | undefined): Record<string, string> =>
+  region === undefined ? {} : { [dataAttributeNameOf(REGION_ATTRIBUTE)]: region }
+
+/** 盤面の格子の中の置き場所。 */
+const placed = (area: string | undefined): { gridArea: string } | undefined => (area === undefined ? undefined : { gridArea: area })
+
+/** 盤面のカード 1 枚。 */
+export function Card({ card, picking, options, style }: {
+  readonly card: CardView
+  readonly picking?: BoardPicking | undefined
+  readonly options?: FaceOptions | undefined
+  readonly style?: Readonly<Record<string, string>> | undefined
+}) {
+  const makerCatalog = useContext(MakerCatalogContext)
+
+  return <BoardCard card={card} makerCatalog={makerCatalog} picking={picking} options={options} style={style} />
+}
+
+/** 押すと動くボタン。 */
+function Button({ label, onPress }: { readonly label: string; readonly onPress: () => void }) {
+  return (
+    <button class="choice__button" onClick={onPress}>
+      {label}
+    </button>
+  )
+}
+
+/** 山札の裏面。 */
+function BackCard() {
+  return (
+    <div class="card card--back">
+      <div class="card__face" />
+    </div>
+  )
+}
+
+/**
+ * 中のカードから選ぶ（コストなど）ゾーン。選べるカードがあるあいだ、枠ごと目立たせ、盤面のほかを
+ * 暗くする。重ねて小さく並べるので、カードの縁の光だけだと、どこを見ればよいか分かりにくい。
+ */
+const CHOOSING_ZONES = ['エネルギーゾーン', 'スマッシュゾーン'] as const
+type ChoosingZone = (typeof CHOOSING_ZONES)[number]
+
+function isChoosingZone(zone: ZoneView['zone']): zone is ChoosingZone {
+  return (CHOOSING_ZONES as readonly string[]).includes(zone)
+}
+
+/** そのゾーンの中のカードから選ぶか。どのカードが押せるかはここで決めず、カードの側と同じ `isPickable` で引く。 */
+export function choosesFrom(zone: ZoneView, picking: BoardPicking | undefined): boolean {
+  return isChoosingZone(zone.zone) && zone.cards.some((card) => isPickable(card, picking))
+}
+
+/**
+ * 強調した枠の上端に付ける札。どこから選ぶかを文字で言い、行動をやめるボタンを枠のすぐ近くに置く
+ * （盤面を暗くしても押せる）。やめられない場面ではボタンを出さない。
+ *
+ * スマートフォンでは、やめる口は開いた一覧の下に置く（ADR-0034）ので、文字だけにする。
+ */
+function ChoosingTab({ picking, withCancel = true }: { readonly picking: BoardPicking | undefined; readonly withCancel?: boolean }) {
+  return (
+    <div class="choosing-tab">
+      <span class="choosing-tab__label">ここから選択</span>
+      {withCancel && picking?.onCancelChoice !== undefined && <Button label="この行動をやめる" onPress={picking.onCancelChoice} />}
+    </div>
+  )
+}
+
+/**
+ * エネルギー・スマッシュの印 1 つ（スマートフォン、ADR-0034）。エネルギーはその色のレベルアイコン、
+ * スマッシュはカードの裏面を小さくしたもの。フリーズの印は、白で縁取った太い赤い × を重ねる
+ * （縁取りは、赤のアイコンに重なっても埋もれないようにするため）。
+ */
+function ZoneSymbol({ symbol, frozen }: { readonly symbol: TallySymbol; readonly frozen: boolean }) {
+  const cross = { d: 'M5 5 19 19M19 5 5 19', fill: 'none', 'stroke-linecap': 'round' } as const
+
+  return (
+    <span class="zone__symbol">
+      <img alt="" src={symbol === '裏' ? cardBackMini : LEVEL_ICON_URL[symbol]} />
+      {frozen && (
+        <svg class="zone__cross" viewBox="0 0 24 24" aria-hidden="true">
+          <path {...cross} stroke="#fff" stroke-width="7" />
+          <path {...cross} stroke="#e01818" stroke-width="3.6" />
+        </svg>
+      )}
+    </span>
+  )
+}
+
+/**
+ * エネルギー・スマッシュを、カードを並べずに押すボタンにする（スマートフォン、ADR-0034）。左端に名前と枚数を
+ * 縦に積み、右に種類ごとの「印＋枚数」を置く（数え方は `zone-tally.ts`）。押すと中のカードを大きく並べた一覧を
+ * 開く。読み上げの名前には、枚数とフリーズしている枚数、種類ごとの枚数を出す。
+ */
+function ZoneSummary({ zone, name, onOpen }: { readonly zone: ZoneView; readonly name: TallyZone; readonly onOpen: () => void }) {
+  const tally = zoneTally(name, zone.cards)
+
+  return (
+    // 0 枚なら開いても見るものが無い。捨札・リムーブのつまみと同じく、押せない。
+    <button class="choice__button phone-only zone__summary" disabled={zone.count === 0} aria-label={tally.label} onClick={onOpen}>
+      <span class="zone__summary-head">
+        <span class="zone__summary-name">{zone.zone.replace(/ゾーン$/, '')}</span>
+        <strong class="">{String(zone.count)}</strong>
+      </span>
+      {tally.kinds.length > 0 && (
+        <span class={`zone__tally zone__tally--${name.replace(/ゾーン$/, '')}`}>
+          {tally.kinds.map((kind) => (
+            <span
+              key={`${kind.symbol}:${kind.frozen}`}
+              class={`zone__kind${kind.frozen ? ' zone__kind--フリーズ' : ''}${kind.count === 0 ? ' zone__kind--無し' : ''}`}
+              style={{ gridColumn: String(kind.column), gridRow: String(kind.row) }}
+            >
+              <ZoneSymbol symbol={kind.symbol} frozen={kind.frozen} />
+              <b class="">{String(kind.count)}</b>
+            </span>
+          ))}
+        </span>
+      )}
+    </button>
+  )
+}
+
+/** スマートフォンで、エネルギー・スマッシュのボタンを押したとき、そのゾーンの一覧を開く動き。 */
+type ZoneOpener = (zone: ChoosingZone) => () => void
+
+/**
+ * 置き場の見出し。見た目は「ゾーン」を外した呼び名（「リムーブ（0）」）で、読み上げはゾーンの
+ * 正式名のまま（「リムーブゾーン（0）」）にする（ADR-0027）。
+ */
+function ZoneTitle({ zone }: { readonly zone: ZoneView }) {
+  return (
+    <h3 class="zone__title" aria-label={`${zone.zone}（${zone.count}）`}>
+      {zone.zone.replace(/ゾーン$/, '')}
+      <span class="">{`（${zone.count}）`}</span>
+    </h3>
+  )
+}
+
+/** 自分のトラップゾーンが、行き先として光る時に足す、クラスと属性。 */
+interface TrapLight {
+  readonly label: string
+  readonly onPress: () => void
+}
+
+/** Enter・Space で押す。 */
+const onActivateKey = (press: () => void) => (event: KeyboardEvent) => {
+  if (event.key !== 'Enter' && event.key !== ' ') return
+  event.preventDefault()
+  press()
+}
+
+/**
+ * ゾーンを 1 つ描く。`framed` が偽のとき、ゾーン単独では強調しない（まとめて囲む枠が強調する）。
+ *
+ * 自分のトラップゾーンは、`トラップとしてプレイする` を行える間、ここが行き先として光り、押すとその手を行う
+ * （#249）。スクエアと同じく、押せることを色だけで区別させず、読み上げにも出す。光るのは、その手が届いている
+ * 間だけで、その手はトラップゾーンが空の時にしか行えない（総合ルール 第2部 第20章 3-1）。ゾーンの中に押せる
+ * カードは無いので、カードの click との重なりは考えない。
+ */
+function Zone({ zone, picking, framed = true, phoneOpener, trap, area, region }: {
+  readonly zone: ZoneView
+  readonly picking?: BoardPicking | undefined
+  readonly framed?: boolean
+  readonly phoneOpener?: ZoneOpener | undefined
+  readonly trap?: TrapLight | undefined
+  readonly area?: string
+  readonly region?: Region
+}) {
+  const choosing = framed && choosesFrom(zone, picking)
+  const className = `zone zone--${zone.zone}${choosing ? ' zone--候補あり' : ''}${trap === undefined ? '' : ' zone--置き先'}`
+  const trapAttributes =
+    trap === undefined
+      ? {}
+      : {
+          role: 'button' as const,
+          tabIndex: 0,
+          [dataAttributeNameOf(FOCUS_KEY_ATTRIBUTE)]: 'trap:自分',
+          'aria-label': `自分のトラップゾーン（押せます: ${trap.label}）`,
+          onClick: trap.onPress,
+          onKeyDown: (event: KeyboardEvent) => {
+            // 中のカードにフォーカスがある時の Enter は、そのカードのものである。
+            if (event.target !== event.currentTarget) return
+            onActivateKey(trap.onPress)(event)
+          },
+        }
+  // スマートフォンでは、エネルギー・スマッシュはカードを並べずに、一覧を開くボタンにする（ADR-0034）。
+  if (phoneOpener !== undefined && isChoosingZone(zone.zone)) {
+    return (
+      <section class={className} style={placed(area)} {...regionAttributes(region)} {...trapAttributes}>
+        <ZoneSummary zone={zone} name={zone.zone} onOpen={phoneOpener(zone.zone)} />
+        {choosing && <ChoosingTab picking={picking} withCancel={false} />}
+      </section>
+    )
+  }
+
+  // 重ねて並べるゾーンは、枚数に応じて重なり幅を詰める（`style.css` の `--fit`）ので、枚数と
+  // フリーズしている枚数を渡す。
+  const fit = isChoosingZone(zone.zone)
+    ? { '--n': String(zone.cards.length), '--nf': String(zone.cards.filter((card) => card.orientation === 'フリーズ').length) }
+    : undefined
+
+  return (
+    <section class={className} style={placed(area)} {...regionAttributes(region)} {...trapAttributes}>
+      <ZoneTitle zone={zone} />
+      <div class="zone__cards" style={fit}>
+        {zone.cards.length === 0 && <div class="zone__empty" />}
+        {zone.cards.map((card) => (
+          <Card key={cardKeyOf(card)} card={card} picking={picking} />
+        ))}
+      </div>
+      {choosing && <ChoosingTab picking={picking} />}
+    </section>
+  )
+}
+
+/** 置き場のまとまりを囲む枠。エネルギー・スマッシュ／捨札・リムーブをまとめる（ADR-0027）。 */
+function Group({ whose, kind, extraClass, attributes, children }: {
+  readonly whose: '自分' | '相手'
+  readonly kind: string
+  readonly extraClass?: string | undefined
+  readonly attributes?: Readonly<Record<string, string>> | undefined
+  readonly children: ComponentChildren
+}) {
+  return (
+    <div class={`group group--${whose} group--${kind}${extraClass === undefined ? '' : ` ${extraClass}`}`} {...attributes}>
+      {children}
+    </div>
+  )
+}
+
+/**
+ * エネルギーとスマッシュを囲む枠。選べるカードがあるゾーンが両方なら（プランのコスト）、2 つを
+ * 1 つの枠で囲んで強調する。片方だけなら（プレイ・移動・起動のコスト）、そのゾーンだけを囲む。
+ */
+function EnergyGroup({ whose, zones, picking, phoneOpener }: {
+  readonly whose: '自分' | '相手'
+  readonly zones: readonly ZoneView[]
+  readonly picking?: BoardPicking | undefined
+  readonly phoneOpener?: ZoneOpener | undefined
+}) {
+  const lit = zones.filter((zone) => choosesFrom(zone, picking))
+  const together = lit.length > 1 && lit.length === zones.length
+
+  return (
+    <Group
+      whose={whose}
+      kind="エネルギーゾーン"
+      extraClass={together ? 'group--候補あり' : undefined}
+      // ボタンの名前は枚数の言い方だけなので、どちらのものかは枠の名前で伝える（ADR-0034）。
+      attributes={phoneOpener === undefined ? undefined : { role: 'group', 'aria-label': `${whose}のエネルギー・スマッシュ` }}
+    >
+      {zones.map((zone) => (
+        <Zone key={zone.zone} zone={zone} picking={picking} framed={!together} phoneOpener={phoneOpener} />
+      ))}
+      {together && <ChoosingTab picking={picking} withCancel={phoneOpener === undefined} />}
+    </Group>
+  )
+}
+
+/**
+ * 束（捨札・リムーブ）。見せるのは一番上の 1 枚と枚数だけ（ADR-0027）。中身があれば押せ、
+ * 押すと中身の一覧が開く（`duel-pickers.tsx` の `ViewPile`）。
+ */
+function PileZone({ zone, whose, onOpen }: { readonly zone: ZoneView; readonly whose: '自分' | '相手'; readonly onOpen: () => void }) {
+  const top = zone.cards[0]
+  const openable = zone.count > 0
+
+  return (
+    <section class={`zone zone--${zone.zone}`}>
+      <ZoneTitle zone={zone} />
+      <div class="zone__cards">
+        <div
+          class={`pile${openable ? ' pile--開ける' : ''}`}
+          {...(openable
+            ? {
+                role: 'button',
+                tabIndex: 0,
+                [dataAttributeNameOf(FOCUS_KEY_ATTRIBUTE)]: `pile:${whose}:${zone.zone}`,
+                'aria-label': `${zone.zone}の一覧を開く（${zone.count} 枚）`,
+                onClick: () => onOpen(),
+                onKeyDown: onActivateKey(onOpen),
+              }
+            : {})}
+        >
+          {top !== undefined ? <Card card={top} /> : <div class="zone__empty" />}
+          {zone.count > 0 && <span class="pile__count">{String(zone.count)}</span>}
+        </div>
+      </div>
+    </section>
+  )
+}
+
+/**
+ * 山札。プランゾーンにカードがあれば、裏面のかわりにそのカードを表で見せる（ADR-0027）。
+ * 有る・無しで山札の位置は動かさない。
+ */
+function DeckZone({ deck, plan, picking, own, area, region }: {
+  readonly deck: ZoneView
+  readonly plan: CardView | undefined
+  readonly picking: BoardPicking | undefined
+  readonly own: boolean
+  readonly area: string
+  readonly region: Region
+}) {
+  // プランゾーンにカードが無い間の山札は、押してプランを始められる（#249）。カードがあれば、
+  // そのカードを押す（`Card`）。
+  const onDeck = picking?.onDeck
+  const pressable = own && plan === undefined && picking?.deck !== undefined && onDeck !== undefined
+  const picked = pressable && picking?.deck?.picked === true
+  // プランゾーンのカードは公開情報だが、念のため見えている時だけ表で見せる。見えていなければ
+  // 裏面のままにする（表に出せないものを表として描かない）。
+  const hasCard = plan !== undefined || deck.count > 0
+
+  return (
+    <section class="zone zone--山札" style={placed(area)} {...regionAttributes(region)}>
+      <h3 class="zone__title">
+        山札
+        <span class="">{`（${deck.count}）`}</span>
+      </h3>
+      <div class="zone__cards">
+        <div
+          class={`pile${pressable ? ' pile--押せる' : ''}${picked ? ' pile--選択中' : ''}`}
+          {...(pressable
+            ? {
+                [dataAttributeNameOf(FOCUS_KEY_ATTRIBUTE)]: 'deck:自分',
+                role: 'button',
+                tabIndex: 0,
+                'aria-label': `山札（${picked ? '選択中' : '押せます'}）`,
+                onClick: () => onDeck(),
+                onKeyDown: onActivateKey(onDeck),
+              }
+            : {})}
+        >
+          {plan !== undefined && plan.kind === '表' ? (
+            <>
+              <Card card={plan} picking={picking} />
+              <span class="pile__plan">プラン（1）</span>
+              {/* プランのカードのキーワード能力は、カードの下に大きく並べる。枚数は上の見出しに出ている。 */}
+              <Keywords keywords={plan.keywords} granted={plan.grantedKeywords} className="pile__keywords" />
+            </>
+          ) : hasCard ? (
+            <BackCard />
+          ) : (
+            <div class="zone__empty" />
+          )}
+        </div>
+      </div>
+    </section>
+  )
+}
+
+/**
+ * 画面の端の引き出しのつまみ（スマートフォン、ADR-0034）。その側の捨札とリムーブを、名前と枚数を書いた
+ * ボタンにする。自分は右端、相手は左端で、縦の位置はそれぞれのエネルギーの段に合わせる（`phone-board.ts`）。
+ * 0 枚なら押せない。並びは PC の盤面と同じ（相手はリムーブ・捨札、自分は捨札・リムーブ）。
+ */
+export function Drawer({ side, onOpen }: { readonly side: SideView; readonly onOpen: (zone: '捨札' | 'リムーブゾーン') => void }) {
+  const zones: readonly ('捨札' | 'リムーブゾーン')[] = side.whose === '自分' ? ['捨札', 'リムーブゾーン'] : ['リムーブゾーン', '捨札']
+
+  return (
+    <div class={`phone-only drawer drawer--${side.whose}`} data-side={side.whose} role="group" aria-label={`${side.whose}の捨札とリムーブ`}>
+      {zones.map((name) => {
+        const zone = zoneOf(side, name)
+
+        return (
+          <button
+            key={name}
+            class="choice__button drawer__knob"
+            disabled={zone.count === 0}
+            aria-label={`${side.whose}の${name}（${zone.count}）の一覧を開く`}
+            onClick={() => onOpen(name)}
+          >
+            <span class="">{name.replace(/ゾーン$/, '')}</span>
+            <strong class="">{String(zone.count)}</strong>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/** バンク・誘発した能力。どちらも両者で共有する「解決を待つ能力」（ADR-0027）。 */
+function Waiting({ title, abilities, area }: { readonly title: string; readonly abilities: readonly AbilityView[]; readonly area: string }) {
+  return (
+    <section class="waiting" style={placed(area)}>
+      <h3 class="waiting__title">
+        {title}
+        <span class="">{`（${abilities.length}）`}</span>
+      </h3>
+      {abilities.length === 0 ? (
+        <p class="waiting__none">なし</p>
+      ) : (
+        <ol class="waiting__list">
+          {abilities.map((ability) => (
+            <li class={`waiting--${ability.whose}`}>{`${ability.whose}: ${ability.source ?? '発生源なし'}`}</li>
+          ))}
+        </ol>
+      )}
+    </section>
+  )
+}
+
+/** そのスクエアが押せるなら、その 1 つ。押せなければ `undefined`。 */
+function pickableAt(picking: BoardPicking | undefined, square: Square): PickableSquare | undefined {
+  return picking?.squares?.find((each) => each.square.row === square.row && each.square.column === square.column)
+}
+
+/** エリアごと選んでいる間、カーソルを載せた（またはフォーカスした）スクエアと同じエリアの 3 つに付ける class。 */
+export const AREA_HIGHLIGHT = 'square--エリア強調'
+
+/**
+ * スクエア 1 つ。バトルが起きているスクエアには、上端にも「バトル中」の帯を出し、枠を
+ * 赤く光らせる（ADR-0027）。
+ */
+function SquareBlock({ square, picking, battle, keyboard, row, column, area, nodeRef }: {
+  readonly square: SquareView
+  readonly picking: BoardPicking | undefined
+  readonly battle: BattleView | undefined
+  readonly keyboard: boolean
+  /** 画面での位置。矢印キーで、画面で見える向きのまま隣へ移るために付ける。 */
+  readonly row: number
+  readonly column: number
+  readonly area: string
+  readonly nodeRef: (node: HTMLElement | null) => void
+}) {
+  const pickable = pickableAt(picking, square.square)
+  const inBattle = battle !== undefined && battle.square.row === square.square.row && battle.square.column === square.square.column
+  const wholeArea = pickable?.wholeArea === true
+  // 押せることを色だけで区別させない。読み上げにも出す。
+  const onSquare = picking?.onSquare
+  const pressable = pickable !== undefined && onSquare !== undefined
+  const base = `${square.area} ${square.square.row}-${square.square.column}`
+
+  let attributes: Record<string, unknown>
+  if (keyboard) {
+    // クリックモードのキーボードでは、ユニットごとではなくスクエアに手を置くので、そこにいる
+    // ユニットの名前も添える。押せないスクエアも手を置ける先なので、押せないことも言う（ADR-0033）。
+    const units = square.cards.map((card) => (card.kind === '表' ? `${card.controlledBy}の${card.name}` : '裏向きのカード'))
+    const unitsPressable = square.cards.some((card) => isPickable(card, picking))
+    const where =
+      pickable !== undefined
+        ? `（押せます: ${pickable.label}）`
+        : unitsPressable
+          ? '（押せます）'
+          : hasPressable(picking)
+            ? '（押せません）'
+            : ''
+    const inside = units.length === 0 ? '' : `：${units.join('、')}`
+    attributes = { 'aria-label': `${base}${inside}${where}`, tabIndex: 0, role: pressable ? 'button' : 'group' }
+  } else {
+    const where = pickable === undefined ? '' : `（押せます: ${pickable.label}）`
+    attributes = { 'aria-label': `${base}${where}`, ...(pressable ? { tabIndex: 0 } : {}) }
+  }
+
+  return (
+    <div
+      ref={nodeRef}
+      class={`square square--${square.area}${pickable === undefined ? '' : ' square--置き先'}${wholeArea ? ' square--エリア選択' : ''}${inBattle ? ' square--バトル中' : ''}`}
+      style={placed(area)}
+      {...regionAttributes('battle')}
+      data-screen-row={String(row)}
+      data-screen-column={String(column)}
+      {...attributes}
+      onClick={pressable ? () => onSquare(pickable.square) : undefined}
+    >
+      {inBattle && <span class="square__battle">バトル中</span>}
+      {square.cards.map((card) => (
+        <Card key={cardKeyOf(card)} card={card} picking={picking} />
+      ))}
+    </div>
+  )
+}
+
+function AreaLabel({ label, area }: { readonly label: Area; readonly area: string }) {
+  return (
+    <div class={`area-label area-label--${label}`} style={placed(area)}>
+      {label}
+    </div>
+  )
+}
+
+/**
+ * エリアを選んでいる間、カーソルを載せた（またはフォーカスした）スクエアと同じエリアの 3 つのスクエアを
+ * まとめて強調する（ADR-0031）。行単位で選んでいることが、押す前に見えるようにするため。
+ *
+ * どのエリアを強調するかは `area-highlight.ts` が決める。ここは、出入りを覚え先へ渡し、結果を class に
+ * 写すだけである。カーソルとフォーカスの位置は要素ではなくスクエアで覚えるので、描き直しをまたいでも、
+ * 描いた直後（`apply`）に同じ強調が付く。
+ */
+function useAreaHighlight(picking: BoardPicking | undefined): {
+  readonly nodeRefOf: (square: Square) => (node: HTMLElement | null) => void
+  readonly onLeaveBoard: (() => void) | undefined
+} {
+  const nodes = useRef(new Map<string, HTMLElement>())
+  const keyOf = (square: Square): string => `${square.row}-${square.column}`
+  const store = picking?.areaPointer
+  const targets = (picking?.squares ?? []).filter((each) => each.wholeArea === true)
+  const apply = (): void => {
+    if (store === undefined) return
+    const lit = highlightedSquares(store.read(), targets.map((each) => each.square), picking?.areaSheet)
+    for (const target of targets) {
+      nodes.current.get(keyOf(target.square))?.classList.toggle(
+        AREA_HIGHLIGHT,
+        lit.some((square) => square.row === target.square.row && square.column === target.square.column),
+      )
+    }
+  }
+
+  useLayoutEffect(() => {
+    if (store === undefined) return undefined
+
+    const removers = targets.flatMap((target) => {
+      const node = nodes.current.get(keyOf(target.square))
+      if (node === undefined) return []
+      const enter = (pointer: 'カーソル' | 'フォーカス') => (): void => {
+        store.send({ kind: '入った', pointer, square: target.square })
+        apply()
+      }
+      const leave = (pointer: 'カーソル' | 'フォーカス') => (): void => {
+        store.send({ kind: '出た', pointer })
+        apply()
+      }
+      const listeners = [
+        ['mouseenter', enter('カーソル')],
+        ['mouseleave', leave('カーソル')],
+        ['focusin', enter('フォーカス')],
+        ['focusout', leave('フォーカス')],
+      ] as const
+      for (const [name, run] of listeners) node.addEventListener(name, run)
+
+      return [() => listeners.forEach(([name, run]) => node.removeEventListener(name, run))]
+    })
+    // 描き直しの前にカーソル・フォーカスのあったエリアの強調を、いまの盤面にも付ける。
+    apply()
+
+    return () => removers.forEach((remove) => remove())
+  })
+
+  return {
+    nodeRefOf: (square) => (node) => {
+      if (node === null) nodes.current.delete(keyOf(square))
+      else nodes.current.set(keyOf(square), node)
+    },
+    // 盤面の外へ出たら、カーソルは離れたことにする。
+    onLeaveBoard:
+      store === undefined
+        ? undefined
+        : () => {
+            store.send({ kind: '出た', pointer: 'カーソル' })
+            apply()
+          },
+  }
+}
+
+/**
+ * 盤面の空間配置（ADR-0027）。バトルスペースの 3×3 を狭め、その両脇と上下に置き場を並べる。
+ * 相手の側は自分の側と点対称にする（向かい合って座った卓の見え方）。自分から見て：
+ *
+ * | 行 | 左の脇 | | 3×3 | 右の脇 |
+ * | 1 | ［相手：リムーブ｜捨札］ | ［相手：スマッシュ｜エネルギー］ | | |
+ * | 2 | 相手の山札 | 敵エリア | □□□ | 相手のトラップ |
+ * | 3 | バンク | 中央エリア | □□□ | 誘発した能力 |
+ * | 4 | 自分のトラップ | 味方エリア | □□□ | 自分の山札 |
+ * | 5 | ［自分：エネルギー｜スマッシュ］ | | | ［自分：捨札｜リムーブ］ |
+ */
+export function BoardGrid({ view, picking, onOpenPile, keyboard, phone }: {
+  readonly view: BoardView
+  readonly picking: BoardPicking | undefined
+  readonly onOpenPile: (player: Player, zone: ListZone) => void
+  readonly keyboard: boolean
+  readonly phone: boolean
+}) {
+  const openerOf = (side: SideView, zone: ListZone): (() => void) => () => onOpenPile(side.player, zone)
+  const planOf = (side: SideView): CardView | undefined => zoneOf(side, 'プランゾーン').cards[0]
+  // スマートフォンでは、捨札・リムーブは盤面から外して画面の端のつまみにする（`Drawer`）。
+  // エネルギー・スマッシュは、カードを並べずに一覧を開くボタンにする（`ZoneSummary`）。
+  const phoneOpener = (side: SideView): ZoneOpener | undefined => (phone ? (zone) => openerOf(side, zone) : undefined)
+  const { nodeRefOf, onLeaveBoard } = useAreaHighlight(picking)
+
+  const opponentStrip = (
+    <div key="opponent-strip" class="strip strip--相手" {...regionAttributes('opp')}>
+      {!phone && (
+        <Group whose="相手" kind="捨札">
+          <PileZone zone={zoneOf(view.opponent, 'リムーブゾーン')} whose="相手" onOpen={openerOf(view.opponent, 'リムーブゾーン')} />
+          <PileZone zone={zoneOf(view.opponent, '捨札')} whose="相手" onOpen={openerOf(view.opponent, '捨札')} />
+        </Group>
+      )}
+      <EnergyGroup
+        whose="相手"
+        zones={[zoneOf(view.opponent, 'スマッシュゾーン'), zoneOf(view.opponent, 'エネルギーゾーン')]}
+        picking={picking}
+        phoneOpener={phoneOpener(view.opponent)}
+      />
+    </div>
+  )
+  const ownStrip = (
+    <div key="own-strip" class="strip strip--自分" {...regionAttributes('own')}>
+      <EnergyGroup
+        whose="自分"
+        zones={[zoneOf(view.own, 'エネルギーゾーン'), zoneOf(view.own, 'スマッシュゾーン')]}
+        picking={picking}
+        phoneOpener={phoneOpener(view.own)}
+      />
+      {!phone && (
+        <Group whose="自分" kind="捨札">
+          <PileZone zone={zoneOf(view.own, '捨札')} whose="自分" onOpen={openerOf(view.own, '捨札')} />
+          <PileZone zone={zoneOf(view.own, 'リムーブゾーン')} whose="自分" onOpen={openerOf(view.own, 'リムーブゾーン')} />
+        </Group>
+      )}
+    </div>
+  )
+  const opponentDeck = (
+    <DeckZone key="opponent-deck" deck={zoneOf(view.opponent, '山札')} plan={planOf(view.opponent)} picking={picking} own={false} area="2 / 1" region="opp" />
+  )
+  const opponentTrap = (
+    <Zone key="opponent-trap" zone={zoneOf(view.opponent, 'トラップゾーン')} picking={picking} area="2 / 6" region="opp" />
+  )
+  const ownTrapLight: TrapLight | undefined =
+    picking?.trapZone === undefined || picking.onTrapZone === undefined
+      ? undefined
+      : { label: picking.trapZone.label, onPress: picking.onTrapZone }
+  const ownTrap = <Zone key="own-trap" zone={zoneOf(view.own, 'トラップゾーン')} picking={picking} trap={ownTrapLight} area="4 / 1" region="own" />
+  const ownDeck = <DeckZone key="own-deck" deck={zoneOf(view.own, '山札')} plan={planOf(view.own)} picking={picking} own area="4 / 6" region="own" />
+  const bank = <Waiting key="bank" title="バンク" abilities={view.bank} area="3 / 1" />
+  const triggered = <Waiting key="triggered" title="誘発した能力" abilities={view.triggered} area="3 / 6" />
+
+  const grid = view.squares.flatMap((row, r) => {
+    const first = row[0]
+    if (first === undefined) return []
+
+    return [
+      <AreaLabel key={`label-${r}`} label={first.area} area={`${r + 2} / 2`} />,
+      ...row.map((square, i) => (
+        <SquareBlock
+          key={`square-${r}-${i}`}
+          square={square}
+          picking={picking}
+          battle={view.battle}
+          keyboard={keyboard}
+          row={r}
+          column={i}
+          area={`${r + 2} / ${i + 3}`}
+          nodeRef={nodeRefOf(square.square)}
+        />
+      )),
+    ]
+  })
+
+  // 置く順は、キーボードでたどる順（自分の置き場 → バトルスペース → 相手の置き場）にする。
+  // 画面の位置は `gridArea` で決めているので、見た目は変わらない。ボタンモードでは、これまでの順の
+  // ままにする（ADR-0033）。
+  return (
+    <div class="board" onMouseLeave={onLeaveBoard}>
+      {keyboard
+        ? [ownStrip, ownTrap, ownDeck, ...grid, bank, triggered, opponentStrip, opponentDeck, opponentTrap]
+        : [opponentStrip, ownStrip, opponentDeck, opponentTrap, ownTrap, ownDeck, bank, triggered, ...grid]}
+    </div>
+  )
+}
+
+/** 進行中の手順の帯（バトル・スマッシュ判定）の材料。 */
+export function Procedure({ battle, smashJudgments }: Pick<BoardView, 'battle' | 'smashJudgments'>) {
+  const judgment = smashJudgments.at(-1)
+  if (battle === undefined && judgment === undefined) return <div class="procedure" />
+
+  // バトルとスマッシュ判定が同時に進行することもある（総合ルール 第3部 第17章 2-2）が、帯は
+  // 1 つしか無いので、バトルを優先する——バトルが起きているスクエアは `square--バトル中` で
+  // 別に示している（`SquareBlock`）ので、ここで両方言わなくても手順が見えなくなることはない。
+  if (battle !== undefined) {
+    return (
+      <div class="procedure procedure--出ている">
+        <span class="procedure__kind">バトル</span>
+        {`${battle.where}：${battle.attacker} と ${battle.attacked} がバトル中`}
+      </div>
+    )
+  }
+  if (judgment === undefined) return <div class="procedure" />
+
+  const round = judgment.round === undefined ? '' : `・${judgment.repeats} 回中 ${judgment.round} 回目`
+  const faceUp = judgment.faceUp === undefined ? '' : `・規定により表向き: ${judgment.faceUp}`
+
+  return (
+    <div class="procedure procedure--出ている">
+      <span class="procedure__kind">スマッシュ</span>
+      {`${judgment.whose}のダメージ・${judgment.step}${round}${faceUp}`}
+    </div>
+  )
+}
+
+/** 立ち絵の場所に置く、胸から上のシルエット（画像は使わない、ADR-0027）。塗りは `style.css` が決める。 */
+function Silhouette() {
+  return (
+    <svg viewBox="0 0 100 100">
+      <path d="M50 18c-11 0-19 8-19 19 0 7 3 13 8 16-2 3-5 5-10 6-11 3-17 12-19 24l-1 17h82l-1-17c-2-12-8-21-19-24-5-1-8-3-10-6 5-3 8-9 8-16 0-11-8-19-19-19z" />
+    </svg>
+  )
+}
+
+function partnerOf(side: SideView): FaceUpCard | undefined {
+  const card = zoneOf(side, 'パートナーゾーン').cards[0]
+  return card?.kind === '表' ? card : undefined
+}
+
+/**
+ * プレイヤーの枠（ADR-0027）。立ち絵の場所（胸から上のシルエット）・名前・ダメージを置く。
+ *
+ * パートナーゾーンが空ならパートナーの場所ごと詰める——パートナーバトルでない対局では
+ * このゾーンが常に空になるので、呼ぶ側で対局の形式を気にしなくてよい。
+ */
+export function PlayerPanel({ side, name, picking }: { readonly side: SideView; readonly name: string; readonly picking: BoardPicking | undefined }) {
+  const tag = `${side.whose}・${side.player}`
+  const partner = partnerOf(side)
+
+  return (
+    <section class={`panel player player--${side.whose}`} aria-label={tag}>
+      <div class="player__portrait" aria-hidden="true">
+        <Silhouette />
+      </div>
+      <div class="player__body">
+        <span class="player__whose">{tag}</span>
+        <p class="player__name">{name}</p>
+        <p class="player__damage">
+          ダメージ <strong class="">{String(side.damage)}</strong>
+        </p>
+      </div>
+      {partner !== undefined && (
+        <div class="player__partner">
+          <span class="player__partner-label">パートナー</span>
+          <Card card={partner} picking={picking} />
+        </div>
+      )}
+    </section>
+  )
+}
+
+/**
+ * 手札。画面の端から上半分だけを出す扇（ADR-0027）。乗せる・フォーカスすると全体が浮き上がる
+ * （`style.css` の `:hover`/`:focus-within`）。
+ *
+ * 相手の手札は表側が見えていない（`裏`）カードの並びとして届く（`zoneOf` がそのまま返す）ので、
+ * ここで裏向きを作り出す必要は無い。
+ */
+export function Hand({ whose, hand, picking, phone }: {
+  readonly whose: '自分' | '相手'
+  readonly hand: ZoneView
+  readonly picking: BoardPicking | undefined
+  readonly phone: boolean
+}) {
+  const step = whose === '相手' ? -3 : 4
+  const mid = (hand.cards.length - 1) / 2
+
+  return (
+    <div
+      class={`hand hand--${whose}`}
+      {...regionAttributes(whose === '自分' ? 'hand' : undefined)}
+      aria-label={`${whose}の手札`}
+      // スマートフォンでは、枚数に応じてカードの重なりを決める（`style.css`）ので、枚数を渡す。PC の DOM は変えない。
+      style={phone ? { '--n': String(hand.cards.length) } : undefined}
+    >
+      <span class="hand__label">{`${whose}の手札（${hand.count}）`}</span>
+      {hand.cards.map((card, i) => {
+        const offset = i - mid
+
+        return (
+          <Card
+            key={cardKeyOf(card)}
+            card={card}
+            picking={picking}
+            style={{ '--r': `${offset * step}deg`, '--y': `${offset * offset * 0.12}rem` }}
+          />
+        )
+      })}
+    </div>
+  )
+}

@@ -87,7 +87,7 @@ describe('組み立てられなかった時（ADR-0078）', () => {
   })
 })
 
-describe('かたまりの前に置く部品が投げた時（ADR-0078）', () => {
+describe('画面の部品が投げた時（ADR-0078）', () => {
   const failure = new Error('描画に失敗した')
   function Broken(): never {
     throw failure
@@ -97,15 +97,15 @@ describe('かたまりの前に置く部品が投げた時（ADR-0078）', () =>
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     const root = board()
 
-    showScreen(root, { kind: 'かたまり', component: <Broken />, build: () => {} })
+    showScreen(root, { kind: '画面', component: <Broken /> })
     await Promise.resolve()
 
     expect(root.textContent).toBe(BUILD_FAILED)
     expect(error).toHaveBeenCalledWith('画面を組み立てられませんでした:', failure)
 
-    showScreen(root, { kind: 'かたまり', component: <p>直った部品</p>, build: (chunk) => chunk.replaceChildren(paragraph('直ったかたまり')) })
+    showScreen(root, { kind: '画面', component: <p>直った部品</p> })
 
-    expect(root.textContent).toBe('直った部品直ったかたまり')
+    expect(root.textContent).toBe('直った部品')
   })
 })
 

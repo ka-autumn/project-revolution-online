@@ -1,5 +1,6 @@
+import { createContext } from 'preact'
 import type { ComponentChildren, RefObject } from 'preact'
-import { useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { useContext, useLayoutEffect, useRef, useState } from 'preact/hooks'
 
 import { ignoreKeyRepeat, onLayerEscape } from './dialog-focus.js'
 
@@ -41,33 +42,51 @@ export interface SenderLock {
 }
 
 /**
- * 送ったあと、返事が届いて描き直されるまで、押す先をすべて押せなくする（ADR-0031）。残ったままの層で
- * 押されると、2 通目が送られる。返事より先に描き直されたときは、呼ぶ側が送ったかどうかを `initiallySent`
- * で渡し、最初から押せない形で描く（#253）。止まっている間は、部品の状態で持つ。
+ * 返事を待った回数。手を送って待っていた返事が届くたびに増える（`index.ts` の `mount`）。層が押した時に覚えた
+ * 止めは、この数が変わった時に解ける。
+ */
+export const ReplyEpochContext = createContext(0)
+
+/**
+ * 送ったあと、返事が届くまで、押す先をすべて押せなくする（ADR-0031）。残ったままの層で押されると、
+ * 2 通目が送られる。
+ *
+ * 止まっている間は、次のどちらかである。
+ * - 呼ぶ側が返事を待っている（`awaiting`、#253）。返事より先に別の理由で描き直されても、止めたままにする。
+ * - この層が押された。押した時点で止め（描き直しを待たない）、返事が届いて待ちが解けるまで残す。
+ *
+ * 層の要素は描き直しをまたいで残る。返事が届いて待ちが解けたら（`ReplyEpochContext` が変わったら）、押した時の
+ * 止めも解ける。解けないと、断られた手（`行えなかった`）の後も、同じ層が押せないまま残る。層が別の問い
+ * （続けて届いた選択）に替わる時は、呼ぶ側が `key` で要素ごと作り直す。
  *
  * 二度押しは、描き直しを待たず `once` の中で止める。見た目（`disabled`・`aria-disabled`・「通信中…」）は、
  * 状態の変更による描き直しで付く。
  *
  * `box` は、押せなくしたボタンからフォーカスが外れる前に、フォーカスを移す先（層の箱）である。
  */
-export function useSenderLock(box: RefObject<HTMLElement | null>, initiallySent: boolean): SenderLock {
-  const [sent, setSent] = useState(initiallySent)
-  const sentNow = useRef(initiallySent)
+export function useSenderLock(box: RefObject<HTMLElement | null>, awaiting: boolean): SenderLock {
+  const epoch = useContext(ReplyEpochContext)
+  const [, redraw] = useState(0)
+  /** 押した時の `epoch`。押していなければ `undefined`。 */
+  const pressedAt = useRef<number | undefined>(undefined)
+  const latest = useRef({ awaiting, epoch })
+  latest.current = { awaiting, epoch }
+  const sentNow = (): boolean => latest.current.awaiting || pressedAt.current === latest.current.epoch
   const lock = (): void => {
-    sentNow.current = true
+    pressedAt.current = latest.current.epoch
     // 押せなくしたボタンからフォーカスが外れる。先に箱へ移して、「通信中…」を読み上げさせる。
     if (box.current?.contains(document.activeElement) === true) box.current.focus({ preventScroll: true })
-    setSent(true)
+    redraw((count) => count + 1)
   }
 
   return {
-    sent,
-    isSent: () => sentNow.current,
+    sent: sentNow(),
+    isSent: sentNow,
     lock,
     once:
       <Args extends unknown[]>(run: (...args: Args) => void) =>
       (...args: Args): void => {
-        if (sentNow.current) return
+        if (sentNow()) return
         lock()
         run(...args)
       },
@@ -106,7 +125,11 @@ export function Picker({ kind, title, lead, sending, boxRef, className, detail, 
   readonly children?: ComponentChildren
   readonly foot: ComponentChildren
 }) {
-  const [leadId] = useState(() => (lead === undefined ? undefined : nextPickerId('picker-lead')))
+  // 問いの文の `id`。文が出ている間は同じ値で、描き直しをまたいで替えない。
+  const leadIdRef = useRef<string | undefined>(undefined)
+  if (lead === undefined) leadIdRef.current = undefined
+  else leadIdRef.current ??= nextPickerId('picker-lead')
+  const leadId = leadIdRef.current
 
   return (
     <div

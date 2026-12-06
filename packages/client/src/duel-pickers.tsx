@@ -1,5 +1,5 @@
 import type { CardId, MakerCatalog, WireCandidate } from '@revolution/engine'
-import { useState } from 'preact/hooks'
+import { useRef } from 'preact/hooks'
 
 import { BoardCard, cardKeyOf, labelWhileLocked, pressableAttributes } from './board-card.js'
 import { isPickable } from './board-picking.js'
@@ -121,8 +121,9 @@ export function ChooseZoneList({ zones, whose, picking, handlers, phone, sent = 
   readonly sent?: boolean | undefined
   readonly makerCatalog: MakerCatalog
 }) {
-  // 見出しの `id` は、一覧の問いの文の `id` より先に取る。
-  const [titleIds] = useState(() => zones.map(() => nextPickerId('picker-zone')))
+  // 見出しの `id` は、一覧の問いの文の `id` より先に取る。ゾーンごとに 1 つ取り、ゾーンが増減しても、残るゾーンは同じ値のままにする。
+  const titleIdOf = useRef(new Map<string, string>())
+  for (const zone of zones) if (!titleIdOf.current.has(zone.zone)) titleIdOf.current.set(zone.zone, nextPickerId('picker-zone'))
   const onClose = (): void => {
     if (!lock.isSent()) handlers.onClose()
   }
@@ -178,9 +179,9 @@ export function ChooseZoneList({ zones, whose, picking, handlers, phone, sent = 
       // 見出しで分けた並びを、カードの並びの代わりに置く（カードの並びの箱は、各ゾーンの中にある）。
       list={
         <div class="picker__zones" {...{ [dataAttributeNameOf(KEEP_SCROLL)]: '払う一覧' }}>
-          {zones.map((zone, at) => (
-            <section key={zone.zone} class="picker__section" data-zone={zone.zone} role="group" aria-labelledby={titleIds[at]}>
-              <h3 class="picker__section-title" id={titleIds[at]}>
+          {zones.map((zone) => (
+            <section key={zone.zone} class="picker__section" data-zone={zone.zone} role="group" aria-labelledby={titleIdOf.current.get(zone.zone)}>
+              <h3 class="picker__section-title" id={titleIdOf.current.get(zone.zone)}>
                 {zoneNameOf(zone)}
               </h3>
               <div class="picker__cards">{zone.cards.map(rowOf)}</div>
