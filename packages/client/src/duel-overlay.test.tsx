@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { DuelOverlay } from './duel-overlay.js'
+import { overlayElement } from './render.js'
 import { BUILD_FAILED, ScreenRoot } from './screen-root.js'
 import type { Overlay } from './view-model.js'
 
@@ -50,6 +51,18 @@ describe('演出と決着の層', () => {
     })
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
     const { container } = render(<ScreenRoot screen={{ kind: 'かたまり', build: () => undefined, component: <DuelOverlay overlay={broken} /> }} />)
+
+    await waitFor(() => expect(container.textContent).toContain(BUILD_FAILED))
+  })
+
+  it('かたまりの組み立ての中で橋渡しが描いた層が最初の描画で例外を投げても、`ScreenRoot` が受け止める', async () => {
+    const broken = new Proxy(overlay, {
+      get: () => {
+        throw new Error('テストの例外')
+      },
+    })
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const { container } = render(<ScreenRoot screen={{ kind: 'かたまり', build: (chunk) => chunk.append(overlayElement(broken)) }} />)
 
     await waitFor(() => expect(container.textContent).toContain(BUILD_FAILED))
   })
