@@ -199,6 +199,15 @@ describe('#board の子の並び（ADR-0078）', () => {
     expect(find('.duel')).not.toBeNull()
   })
 
+  it('対戦中に盤面が届いて描き直しても、対戦画面の枠・盤面・手札・右の列の要素は同じままである', () => {
+    const socket = startWith({ kind: '席についた', seat: '先攻', room: '合言葉', opponent: { kind: 'CPU' }, own: 'じぶん' }, { kind: '盤面', perspective: emptyBoard, actions: [] })
+    const kept = ['.duel', '.duel__center', '.hand--自分', '.log', '.detail', '.phases'].map((selector) => [selector, find(selector)] as const)
+
+    socket.receive({ kind: '盤面', perspective: emptyBoard, actions: [] } as unknown as ToClient)
+
+    for (const [selector, node] of kept) expect(find(selector), selector).toBe(node)
+  })
+
   it('ロビーから開いた確認のダイアログはロビーより前に置き、ロビーの要素は作成し直さない', () => {
     startWith(...lobbyMessages)
     const lobby = find('.lobby')
