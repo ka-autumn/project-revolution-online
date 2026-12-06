@@ -60,7 +60,7 @@ test('対人戦で、演出は両方の画面に表示され、表示してい�
   await expect(a.locator('.duel')).toBeVisible()
   await expect(b.locator('.duel')).toBeVisible()
 
-  // 演出の出入りを、両方の画面で数える。演出の層は表示されている間だけ要素がある。
+  // 演出の出入りを、両方の画面で記録する。演出の層は表示されている間だけ要素がある。
   for (const page of [a, b]) {
     await page.evaluate(() => {
       const seen = { shown: 0, waitingWhileShown: 0, shownWithoutWaiting: 0 }
@@ -100,7 +100,7 @@ test('対人戦で、演出は両方の画面に表示され、表示してい�
   await expect(a.locator('.actions__list, .actions__none').first()).toBeVisible()
 })
 
-/** 始まりの演出が表示されている間に手札のカードを出し、演出で描き直されている間の、詳細を確認する土台。 */
+/** 始まりの演出が表示されている間に手札のカードを表示し、演出で描き直されている間の、詳細を確認する土台。 */
 async function startDuelDuringOpening(page: Page): Promise<{ card: ReturnType<Page['locator']>; name: string }> {
   await startCpuDuel(page)
   const card = page.locator('.hand--自分 .card').first()

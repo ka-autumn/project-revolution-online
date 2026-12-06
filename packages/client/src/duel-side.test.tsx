@@ -68,7 +68,7 @@ describe('カードの詳細', () => {
     expect(container.querySelector('.detail__none')?.textContent).toContain('マウスを乗せるか')
   })
 
-  it('乗せたカードを `notify` で伝えると、そのカードへ替わり、カードが替わると中身を作り直す', async () => {
+  it('乗せたカードを `notify` で伝えると、そのカードへ替わり、カードが替わると中身を作成し直す', async () => {
     const store = newDetailStore()
     const { container } = render(<DetailPanel store={store} defaultId={cards[0]!.id} cardsById={byId} makerCatalog={{}} />)
     const guide = container.querySelector('.detail__read-guide')

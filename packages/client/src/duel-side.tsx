@@ -13,7 +13,7 @@ import type { BoardView, CardView, PhaseView } from './view-model.js'
 
 /*
  * 対戦画面の右の列（ログとカードの詳細）、フェイズの一覧、スマートフォンの帯（ADR-0027・ADR-0034・ADR-0078）。
- * 何を出すかはビューモデルがすでに決めていて、ここは並べるだけである（#14）。
+ * 何を表示するかはビューモデルがすでに決定していて、ここは並べるだけである（#14）。
  */
 
 type FaceUpCard = CardView & { readonly kind: '表' }
@@ -65,7 +65,7 @@ export function LogPanel({ lines, sheet }: {
             // クラスを並べるかわりに数として渡す（`style.css` の `.log__item`）。
             style={{ '--log-depth': String(line.depth) }}
           >
-            {/* 誰のできごとかを色だけで区別させない。文字でも出す。区切りの行は文の中で言っている
+            {/* 誰のできごとかを色だけで区別させない。文字でも表示する。区切りの行は文の中で言っている
                 （`view-model.ts` の `separator`）ので、重ねて添えない。 */}
             {line.whose !== undefined && line.kind === 'できごと' && <span class="log__whose">{line.whose}</span>}
             <span class="log__text">{line.text}</span>
@@ -79,7 +79,7 @@ export function LogPanel({ lines, sheet }: {
 
 /** カードの詳細に表示するカードの持ち主。乗せた・フォーカスしたカードを覚える。そのカードが盤面から無くなったら忘れて、既定へ戻す（`duel-screen.tsx`）。 */
 export interface DetailStore {
-  /** 乗せたカードの識別子。乗せていなければ `undefined`（既定のカードを出す）。 */
+  /** 乗せたカードの識別子。乗せていなければ `undefined`（既定のカードを表示する）。 */
   hover: CardId | undefined
   /** 乗せた・フォーカスした要素。Esc でここへ戻す。 */
   source: HTMLElement | undefined
@@ -94,8 +94,8 @@ export function newDetailStore(): DetailStore {
 const GUIDE = 'カードにマウスを乗せるか、フォーカスすると、ここに詳細が出ます。'
 
 /**
- * カードの詳細（右の列、ADR-0027）。カードの詳細を浮かせて出す仕組みは要らない——固定の
- * 高さで 1 か所に置く。中身の出し入れは、`duel-screen.tsx` の `useCardDetail` が `store` を通して行う。
+ * カードの詳細（右の列、ADR-0027）。カードの詳細を浮かせて表示する仕組みは要らない——固定の
+ * 高さで 1 か所に置く。中身の入れ替えは、`duel-screen.tsx` の `useCardDetail` が `store` を通して行う。
  *
  * 描く前の `cardsById` に無い、表側が見えないカードは、案内に戻す。
  */
@@ -117,7 +117,7 @@ export function DetailPanel({ store, defaultId, cardsById, makerCatalog }: {
 
   const shown = cardsById.get(store.hover ?? defaultId ?? '')
   const card = shown?.kind === '表' ? shown : undefined
-  // 本文と注記の欄は、読むために手を置ける・名前を付けた領域にする。カードが替わったあと、空の欄には付けない。
+  // 本文と注記の領域は、読むために手を置ける・名前を付けた領域にする。カードが替わったあと、空の領域には付けない。
   useLayoutEffect(() => {
     for (const [selector, label] of [['.card__lines', 'カードの本文'], ['.detail__annotations', '注記・誘発待ち・与えられた能力']] as const) {
       const region = node.current?.querySelector<HTMLElement>(selector)
@@ -164,9 +164,9 @@ export function DetailPanel({ store, defaultId, cardsById, makerCatalog }: {
 export interface PeekProps {
   readonly card: FaceUpCard
   readonly place: PeekPlace
-  /** 行き先を絞る手の種類。案内の文を決める。 */
+  /** 行き先を絞る手の種類。案内の文を決定する。 */
   readonly aim: AimKind
-  /** 「詳細」を押した。いつものシートに詳細だけを出す。 */
+  /** 「詳細」を押した。いつものシートに詳細だけを表示する。 */
   readonly onDetail: () => void
   /** 「選択をやめる」を押した。「カードの選択をやめる」と同じ処理。 */
   readonly onCancel: () => void
@@ -176,8 +176,8 @@ export interface PeekProps {
  * 行き先を選んでいる間の、盤面を隠さない低い帯（スマートフォン、ADR-0034）。画面の下に付け、操作の帯のかわりに
  * なる。左にカードの絵、右に上から、名前と特徴・「詳細」、数値の札、テキスト、案内の文と「選択をやめる」。
  *
- * 数値や案内の文は `phone-peek.ts` が決める。ここは並べるだけ。大きさ（上は自分の手札の段の上端まで、カードの絵は
- * 右の中身の高さ）は、描いたあとに測って置く（`phone-board.ts`）。出たことが読み上げに伝わるよう、名前を付けた
+ * 数値や案内の文は `phone-peek.ts` が決定する。ここは並べるだけ。大きさ（上は自分の手札の行の上端まで、カードの絵は
+ * 右の中身の高さ）は、描いたあとに測って置く（`phone-board.ts`）。表示されたことが読み上げに伝わるよう、名前を付けた
  * 領域にして、更新を丁寧に読ませる（`aria-live`）。手は帯の中へ移さない（選びかけの手の置き場所を崩さない）。
  */
 export function Peek({ card, place, aim, onDetail, onCancel, makerCatalog }: PeekProps & { readonly makerCatalog: MakerCatalog }) {

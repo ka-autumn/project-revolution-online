@@ -37,7 +37,7 @@ describe('手を送ったあとの止め（ADR-0078）', () => {
     expect(container.querySelector('.state')?.textContent).toBe('送った')
   })
 
-  it('返事が届いて待ちが解けたら（返事の回数が変わったら）、要素を作り直さなくても、また押せる', () => {
+  it('返事が届いて待ちが解けたら（返事の回数が変更されたら）、要素を作成し直さなくても、また押せる', () => {
     const onSend = vi.fn()
     const { getByRole, container, rerender } = render(tree(0, false, onSend))
     const button = getByRole('button')

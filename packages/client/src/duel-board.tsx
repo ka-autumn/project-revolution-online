@@ -21,12 +21,12 @@ import cardBackMini from './assets/card-back-mini.svg'
 
 /*
  * 対戦画面の盤面（ADR-0027・ADR-0078）。状態を受け取って要素を返す関数だった `render.ts` を、差分を当てる部品へ
- * 移したもの。判断はここに置かない。何を出すかはビューモデルがすでに決めていて、ここは並べるだけである（#14）。
+ * 移したもの。判断はここに置かない。何を表示するかはビューモデルがすでに決定していて、ここは並べるだけである（#14）。
  *
  * 描き直しをまたいで要素が残るので、スクロールした位置・フォーカス・押している最中の要素は、戻さなくても保たれる。
  */
 
-/** カードの面が使う、制作者の名簿。盤面の部品すべてが同じものを読むので、文脈に置く。 */
+/** カードの面が使う、制作者の名簿。盤面の部品すべてが同じものを参照するので、文脈に置く。 */
 export const MakerCatalogContext = createContext<MakerCatalog>({})
 
 /** 中身を一覧で開ける置き場。捨札・リムーブは PC でも開ける。エネルギー・スマッシュは、スマートフォンだけが一覧で開く（ADR-0034）。 */
@@ -34,7 +34,7 @@ export type ListZone = '捨札' | 'リムーブゾーン' | 'エネルギーゾ�
 
 type FaceUpCard = CardView & { readonly kind: '表' }
 
-/** 区画の目印を付ける（`board-keyboard.ts`）。 */
+/** 区画の属性を付ける（`board-keyboard.ts`）。 */
 const regionAttributes = (region: Region | undefined): Record<string, string> =>
   region === undefined ? {} : { [dataAttributeNameOf(REGION_ATTRIBUTE)]: region }
 
@@ -82,7 +82,7 @@ function isChoosingZone(zone: ZoneView['zone']): zone is ChoosingZone {
   return (CHOOSING_ZONES as readonly string[]).includes(zone)
 }
 
-/** そのゾーンの中のカードから選ぶか。どのカードが押せるかはここで決めず、カードの側と同じ `isPickable` で引く。 */
+/** そのゾーンの中のカードから選ぶか。どのカードが押せるかはここで決定せず、カードの側と同じ `isPickable` で取得する。 */
 export function choosesFrom(zone: ZoneView, picking: BoardPicking | undefined): boolean {
   return isChoosingZone(zone.zone) && zone.cards.some((card) => isPickable(card, picking))
 }
@@ -91,7 +91,7 @@ export function choosesFrom(zone: ZoneView, picking: BoardPicking | undefined): 
  * 強調した枠の上端に付ける札。どこから選ぶかを文字で言い、行動をやめるボタンを枠のすぐ近くに置く
  * （盤面を暗くしても押せる）。やめられない場面ではボタンを出さない。
  *
- * スマートフォンでは、やめる口は開いた一覧の下に置く（ADR-0034）ので、文字だけにする。
+ * スマートフォンでは、やめるボタンは開いた一覧の下に置く（ADR-0034）ので、文字だけにする。
  */
 function ChoosingTab({ picking, withCancel = true }: { readonly picking: BoardPicking | undefined; readonly withCancel?: boolean }) {
   return (
@@ -103,8 +103,8 @@ function ChoosingTab({ picking, withCancel = true }: { readonly picking: BoardPi
 }
 
 /**
- * エネルギー・スマッシュの印 1 つ（スマートフォン、ADR-0034）。エネルギーはその色のレベルアイコン、
- * スマッシュはカードの裏面を小さくしたもの。フリーズの印は、白で縁取った太い赤い × を重ねる
+ * エネルギー・スマッシュのマーク 1 つ（スマートフォン、ADR-0034）。エネルギーはその色のレベルアイコン、
+ * スマッシュはカードの裏面を小さくしたもの。フリーズのマークは、白で縁取った太い赤い × を重ねる
  * （縁取りは、赤のアイコンに重なっても埋もれないようにするため）。
  */
 function ZoneSymbol({ symbol, frozen }: { readonly symbol: TallySymbol; readonly frozen: boolean }) {
@@ -125,8 +125,8 @@ function ZoneSymbol({ symbol, frozen }: { readonly symbol: TallySymbol; readonly
 
 /**
  * エネルギー・スマッシュを、カードを並べずに押すボタンにする（スマートフォン、ADR-0034）。左端に名前と枚数を
- * 縦に積み、右に種類ごとの「印＋枚数」を置く（数え方は `zone-tally.ts`）。押すと中のカードを大きく並べた一覧を
- * 開く。読み上げの名前には、枚数とフリーズしている枚数、種類ごとの枚数を出す。
+ * 縦に積み、右に種類ごとの「マーク＋枚数」を置く（算出方法は `zone-tally.ts`）。押すと中のカードを大きく並べた一覧を
+ * 開く。読み上げの名前には、枚数とフリーズしている枚数、種類ごとの枚数を表示する。
  */
 function ZoneSummary({ zone, name, onOpen }: { readonly zone: ZoneView; readonly name: TallyZone; readonly onOpen: () => void }) {
   const tally = zoneTally(name, zone.cards)
@@ -172,7 +172,7 @@ function ZoneTitle({ zone }: { readonly zone: ZoneView }) {
   )
 }
 
-/** 自分のトラップゾーンが、行き先として光る時に足す、クラスと属性。 */
+/** 自分のトラップゾーンが、行き先として光る時に追加する、クラスと属性。 */
 interface TrapLight {
   readonly label: string
   readonly onPress: () => void
@@ -189,7 +189,7 @@ const onActivateKey = (press: () => void) => (event: KeyboardEvent) => {
  * ゾーンを 1 つ描く。`framed` が偽のとき、ゾーン単独では強調しない（まとめて囲む枠が強調する）。
  *
  * 自分のトラップゾーンは、`トラップとしてプレイする` を行える間、ここが行き先として光り、押すとその手を行う
- * （#249）。スクエアと同じく、押せることを色だけで区別させず、読み上げにも出す。光るのは、その手が届いている
+ * （#249）。スクエアと同じく、押せることを色だけで区別させず、読み上げにも表示する。光るのは、その手が届いている
  * 間だけで、その手はトラップゾーンが空の時にしか行えない（総合ルール 第2部 第20章 3-1）。ゾーンの中に押せる
  * カードは無いので、カードの click との重なりは考えない。
  */
@@ -371,7 +371,7 @@ function DeckZone({ deck, plan, picking, own, area, region }: {
             <>
               <Card card={plan} picking={picking} />
               <span class="pile__plan">プラン（1）</span>
-              {/* プランのカードのキーワード能力は、カードの下に大きく並べる。枚数は上の見出しに出ている。 */}
+              {/* プランのカードのキーワード能力は、カードの下に大きく並べる。枚数は上の見出しに表示されている。 */}
               <Keywords keywords={plan.keywords} granted={plan.grantedKeywords} className="pile__keywords" />
             </>
           ) : hasCard ? (
@@ -386,7 +386,7 @@ function DeckZone({ deck, plan, picking, own, area, region }: {
 }
 
 /**
- * 画面の端の引き出しのつまみ（スマートフォン、ADR-0034）。その側の捨札とリムーブを、名前と枚数を書いた
+ * 画面の端の引き出し式のつまみ（スマートフォン、ADR-0034）。その側の捨札とリムーブを、名前と枚数を書いた
  * ボタンにする。自分は右端、相手は左端で、縦の位置はそれぞれのエネルギーの段に合わせる（`phone-board.ts`）。
  * 0 枚なら押せない。並びは PC の盤面と同じ（相手はリムーブ・捨札、自分は捨札・リムーブ）。
  */
@@ -441,11 +441,11 @@ function pickableAt(picking: BoardPicking | undefined, square: Square): Pickable
   return picking?.squares?.find((each) => each.square.row === square.row && each.square.column === square.column)
 }
 
-/** エリアごと選んでいる間、カーソルを載せた（またはフォーカスした）スクエアと同じエリアの 3 つに付ける class。 */
+/** エリアごと選んでいる間、カーソルを乗せた（またはフォーカスした）スクエアと同じエリアの 3 つに付ける class。 */
 export const AREA_HIGHLIGHT = 'square--エリア強調'
 
 /**
- * スクエア 1 つ。バトルが起きているスクエアには、上端にも「バトル中」の帯を出し、枠を
+ * スクエア 1 つ。バトルが起きているスクエアには、上端にも「バトル中」の帯を表示し、枠を
  * 赤く光らせる（ADR-0027）。
  */
 function SquareBlock({ square, picking, battle, keyboard, row, column, area, nodeRef }: {
@@ -462,7 +462,7 @@ function SquareBlock({ square, picking, battle, keyboard, row, column, area, nod
   const pickable = pickableAt(picking, square.square)
   const inBattle = battle !== undefined && battle.square.row === square.square.row && battle.square.column === square.square.column
   const wholeArea = pickable?.wholeArea === true
-  // 押せることを色だけで区別させない。読み上げにも出す。
+  // 押せることを色だけで区別させない。読み上げにも表示する。
   const onSquare = picking?.onSquare
   const pressable = pickable !== undefined && onSquare !== undefined
   const base = `${square.area} ${square.square.row}-${square.square.column}`
@@ -516,10 +516,10 @@ function AreaLabel({ label, area }: { readonly label: Area; readonly area: strin
 }
 
 /**
- * エリアを選んでいる間、カーソルを載せた（またはフォーカスした）スクエアと同じエリアの 3 つのスクエアを
+ * エリアを選んでいる間、カーソルを乗せた（またはフォーカスした）スクエアと同じエリアの 3 つのスクエアを
  * まとめて強調する（ADR-0031）。行単位で選んでいることが、押す前に見えるようにするため。
  *
- * どのエリアを強調するかは `area-highlight.ts` が決める。ここは、出入りを覚え先へ渡し、結果を class に
+ * どのエリアを強調するかは `area-highlight.ts` が決定する。ここは、出入りを覚え先へ渡し、結果を class に
  * 写すだけである。カーソルとフォーカスの位置は要素ではなくスクエアで覚えるので、描き直しをまたいでも、
  * 描いた直後（`apply`）に同じ強調が付く。
  */
@@ -577,7 +577,7 @@ function useAreaHighlight(picking: BoardPicking | undefined): {
       if (node === null) nodes.current.delete(keyOf(square))
       else nodes.current.set(keyOf(square), node)
     },
-    // 盤面の外へ出たら、カーソルは離れたことにする。
+    // 盤面の外へ移ったら、カーソルは離れたことにする。
     onLeaveBoard:
       store === undefined
         ? undefined
@@ -683,7 +683,7 @@ export function BoardGrid({ view, picking, onOpenPile, keyboard, phone }: {
   })
 
   // 置く順は、キーボードでたどる順（自分の置き場 → バトルスペース → 相手の置き場）にする。
-  // 画面の位置は `gridArea` で決めているので、見た目は変わらない。ボタンモードでは、これまでの順の
+  // 画面の位置は `gridArea` で決定しているので、見た目は変更されない。ボタンモードでは、これまでの順の
   // ままにする（ADR-0033）。
   return (
     <div class="board" onMouseLeave={onLeaveBoard}>
@@ -723,7 +723,7 @@ export function Procedure({ battle, smashJudgments }: Pick<BoardView, 'battle' |
   )
 }
 
-/** 立ち絵の場所に置く、胸から上のシルエット（画像は使わない、ADR-0027）。塗りは `style.css` が決める。 */
+/** 立ち絵の場所に置く、胸から上のシルエット（画像は使わない、ADR-0027）。塗りは `style.css` が決定する。 */
 function Silhouette() {
   return (
     <svg viewBox="0 0 100 100">
@@ -770,11 +770,11 @@ export function PlayerPanel({ side, name, picking }: { readonly side: SideView; 
 }
 
 /**
- * 手札。画面の端から上半分だけを出す扇（ADR-0027）。乗せる・フォーカスすると全体が浮き上がる
+ * 手札。画面の端から上半分だけを表示する扇（ADR-0027）。乗せる・フォーカスすると全体が浮き上がる
  * （`style.css` の `:hover`/`:focus-within`）。
  *
  * 相手の手札は表側が見えていない（`裏`）カードの並びとして届く（`zoneOf` がそのまま返す）ので、
- * ここで裏向きを作り出す必要は無い。
+ * ここで裏向きを作成する必要は無い。
  */
 export function Hand({ whose, hand, picking, phone }: {
   readonly whose: '自分' | '相手'
@@ -790,7 +790,7 @@ export function Hand({ whose, hand, picking, phone }: {
       class={`hand hand--${whose}`}
       {...regionAttributes(whose === '自分' ? 'hand' : undefined)}
       aria-label={`${whose}の手札`}
-      // スマートフォンでは、枚数に応じてカードの重なりを決める（`style.css`）ので、枚数を渡す。PC の DOM は変えない。
+      // スマートフォンでは、枚数に応じてカードの重なりを決定する（`style.css`）ので、枚数を渡す。PC の DOM は変更しない。
       style={phone ? { '--n': String(hand.cards.length) } : undefined}
     >
       <span class="hand__label">{`${whose}の手札（${hand.count}）`}</span>

@@ -4,16 +4,16 @@ import type { ComponentChildren } from 'preact'
 import type { ActionView, ChoiceView, PickView } from './input-model.js'
 
 /*
- * 対戦画面の操作パネル（行える手・選ぶところ・演出を待つ表示・ロビーに戻る口、ADR-0027・ADR-0078）。
- * 何を出すかは `index.ts` が届いた状況から決めていて、ここは並べるだけである（#14）。
+ * 対戦画面の操作パネル（行える手・選ぶところ・演出を待つ表示・ロビーに戻るボタン、ADR-0027・ADR-0078）。
+ * 何を表示するかは `index.ts` が届いた状況から決定していて、ここは並べるだけである（#14）。
  */
 
 /**
  * 手を送ったあと、返事が届くまでのパネルの様子（#253）。
  *
- * ボタンを薄くし、見出しのすぐ下に「通信中…」を出す。案内文（「山札を選択してください」など）は外す。
+ * ボタンを薄くし、見出しのすぐ下に「通信中…」を表示する。案内文（「山札を選択してください」など）は外す。
  * 待っている間は盤面の何も押せないので、残すと押せるもののように読める。押せなくするのではなく、押しても
- * 空振りにする（`aria-disabled`）。押す口は呼ぶ側（`index.ts` の `move`）で止めている。`disabled` にすると、
+ * 空振りにする（`aria-disabled`）。押すメソッドは呼ぶ側（`index.ts` の `move`）で止めている。`disabled` にすると、
  * キーボードで押した人の手がボタンから外れて `body` へ落ち、返事が届いたあとに置き直す先（同じ見出しの
  * ボタン、`board-keyboard.ts` の `restoreBoardFocus`）を失う。操作のしかたの切り替え（`.mode`）は何も
  * 送らないので、そのままにする。
@@ -21,7 +21,7 @@ import type { ActionView, ChoiceView, PickView } from './input-model.js'
 interface PanelState {
   /** 手を送って返事を待っている。 */
   readonly locked: boolean
-  /** 優先権が回ってきた理由の 1 行。見出し（返事を待つ間は「通信中…」）のすぐ下に出す。 */
+  /** 優先権が回ってきた理由の 1 行。見出し（返事を待つ間は「通信中…」）のすぐ下に表示する。 */
   readonly reason?: string | undefined
   /** 見出しの右端に添える、操作のしかたの切り替え。 */
   readonly mode?: ComponentChildren
@@ -55,7 +55,7 @@ function PanelButton({ label, primary = false, onPress, state }: {
 
 /**
  * 見出しの行（#128）。`aside` を渡すと、見出しと同じ行の右端に置く。操作するところは器ひとつにまとめてあり
- * （`duel-screen.tsx` の `controls`）、その高さは決め打ちなので、行を増やさずに済ませたい。
+ * （`duel-screen.tsx` の `controls`）、その高さは固定なので、行を増やさずに済ませたい。
  * 操作のしかたの切り替え（#94）は行える手に添えるものなので、ここに入る。
  */
 function TitleRow({ className, text, mode }: { readonly className: string; readonly text: string; readonly mode: ComponentChildren }) {
@@ -84,7 +84,7 @@ function Under({ state }: { readonly state: PanelState }) {
 /**
  * 行える手を並べる。
  *
- * 並べるのは届いたものだけである。押せない手は画面に出ない（ADR-0010）。
+ * 並べるのは届いたものだけである。押せない手は画面に表示されない（ADR-0010）。
  */
 export function ActionsPanel({ views, onAction, ...state }: PanelState & {
   readonly views: readonly ActionView[]
@@ -107,7 +107,7 @@ export function ActionsPanel({ views, onAction, ...state }: PanelState & {
   )
 }
 
-/** クリックで操作する時に、行える手のところへ出すもの（#94）。 */
+/** クリックで操作する時に、行える手のところへ表示するもの（#94）。 */
 export interface PickHandlers {
   readonly onAction: (action: LegalAction) => void
   /** 選びかけをやめる。 */
@@ -117,8 +117,8 @@ export interface PickHandlers {
 /**
  * クリックで操作する時の、行える手のところ（#94）。
  *
- * パネルに出す手のボタンは、カードを選んでいない間の優先権の放棄だけである。カードを選んだ後の手は、
- * 行き先（盤面）とダイアログ（`AskDialog`）で出す。
+ * パネルに表示する手のボタンは、カードを選んでいない間の優先権の放棄だけである。カードを選んだ後の手は、
+ * 行き先（盤面）とダイアログ（`AskDialog`）で表示する。
  */
 export function PickPanel({ view, handlers, ...state }: PanelState & { readonly view: PickView; readonly handlers: PickHandlers }) {
   return (
@@ -155,7 +155,7 @@ export interface ChoiceHandlers {
  * 選ぶ候補を並べる。答えるのは番号である（ADR-0008）。
  *
  * クリックで操作している間、盤面から押せる候補はここに出ない（#150、`input-model.ts` の
- * `choiceView`）。どれを出すかはすでに決まっているので、ここでは残ったものを並べるだけで
+ * `choiceView`）。どれを表示するかはすでに決定されているので、ここでは残ったものを並べるだけで
  * ある（#14）。
  */
 export function ChoicePanel({ view, handlers, ...state }: PanelState & { readonly view: ChoiceView; readonly handlers: ChoiceHandlers }) {
@@ -181,9 +181,9 @@ export function ChoicePanel({ view, handlers, ...state }: PanelState & { readonl
 }
 
 /**
- * 演出が出ている間、行える手のかわりに出すもの（#115）。
+ * 演出が表示されている間、行える手のかわりに表示するもの（#115）。
  *
- * 待ち行列は実際の盤面より遅れているので、出ている演出のフェイズと、行える手が指すフェイズが
+ * 待ち行列は実際の盤面より遅れているので、表示されている演出のフェイズと、行える手が指すフェイズが
  * 食い違う。手を出さないことで、画面が実際と違うことを言っている状態を作らない。
  */
 export function WaitingForOverlayPanel({ mode }: { readonly mode: ComponentChildren }) {
@@ -195,7 +195,7 @@ export function WaitingForOverlayPanel({ mode }: { readonly mode: ComponentChild
   )
 }
 
-/** ロビーに戻る口。 */
+/** ロビーに戻るボタン。 */
 export function LeaveButton({ label, onLeave, afterPress }: {
   readonly label: string
   readonly onLeave: () => void

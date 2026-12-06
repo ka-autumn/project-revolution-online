@@ -6,7 +6,7 @@
  *
  * カードやスクエアの要素は描き直しをまたいで残る。止まる先の置き直し（`applyBoardTabStops`）は描くたびに
  * 行い、矢印キーなどのリスナー（`listenBoardKeyboard`）は根の要素へ 1 回だけ付ける。手を置いていた先は
- * 目印（`BoardFocus`）で覚えておき、要素が置き換わった時に戻す。
+ * 位置（`BoardFocus`）で覚えておき、要素が置き換わった時に戻す。
  */
 
 /**
@@ -262,7 +262,7 @@ function resetRegion(duel: HTMLElement, list: readonly HTMLElement[]): void {
 
 /**
  * 盤面の止まる先を置き直す。`duel` は対戦画面の根（`.duel`）で、描くたびに呼ぶ。クリックモードでなければ、
- * 前に書き換えたものを戻すだけである。区画に入る要素は `data-region` で目印を付けておく（`duel-board.tsx`）。
+ * 前に書き換えたものを戻すだけである。区画に入る要素は `data-region` 属性を付けておく（`duel-board.tsx`）。
  */
 export function applyBoardTabStops(duel: HTMLElement, clickMode: boolean): void {
   releaseTabStops(duel)
@@ -277,8 +277,8 @@ export function applyBoardTabStops(duel: HTMLElement, clickMode: boolean): void 
     if (holder.hasAttribute('tabindex')) setTabIndex(duel, holder, -1)
   }
 
-  // 溢れてスクロールする一覧（バンク・誘発した能力、カードの文字欄）を、ブラウザが Tab の止まる先にしない
-  // ようにする。右の列の詳細は、長い文を読むのに要るので外さない（ADR-0033）。
+  // 溢れてスクロールする一覧（バンク・誘発した能力、カードの文字の領域）を、ブラウザが Tab の止まる先にしない
+  // ようにする。右の列の詳細は、長い文を読み取るのに要るので外さない（ADR-0033）。
   for (const node of duel.querySelectorAll<HTMLElement>('.duel__center .waiting__list, .duel__center .card__lines')) {
     setTabIndex(duel, node, -1)
   }

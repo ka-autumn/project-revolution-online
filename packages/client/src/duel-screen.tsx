@@ -18,16 +18,16 @@ import type { BoardView, CardView, SideView } from './view-model.js'
  * 対戦画面の枠（ADR-0027・ADR-0078）。3 列に分け、画面の高さにぴったり収める。盤面・操作パネル・右の列・
  * スマートフォンの帯とシート・盤面の上に重ねる層を、ここで並べる。
  *
- * 要素は描き直しをまたいで残る。作り直さないので、スクロールした位置・フォーカス・押している最中の要素は、
- * 戻さなくても保たれる。作り直しに頼っていた初期化（カードの詳細を既定に戻す、キーボードの止まる先を
+ * 要素は描き直しをまたいで残る。作成し直さないので、スクロールした位置・フォーカス・押している最中の要素は、
+ * 戻さなくても保たれる。作成し直しに頼っていた初期化（カードの詳細を既定に戻す、キーボードの止まる先を
  * 置き直す）は、描くたびに走る効果（`useLayoutEffect`）に移してある。
  */
 
 /**
- * カードを選んでいる間の「押せるもの」の目印。押されたものがこれらの中にあれば、選びかけを外さない。
+ * カードを選んでいる間の「押せるもの」を見分けるクラス・属性。押されたものがこれらの中にあれば、選びかけを外さない。
  *
- * 中身は ADR-0031 の「押せるもの」の一覧と 1 対 1 で対応する。どれが押せるかはここで決めず、
- * 描いた側の目印に頼る——押せるかどうかを 2 か所で決めない（ADR-0010、`input-model.ts` の
+ * 中身は ADR-0031 の「押せるもの」の一覧と 1 対 1 で対応する。どれが押せるかはここで決定せず、
+ * 描いた側のクラス・属性に頼る——押せるかどうかを 2 か所で決定しない（ADR-0010、`input-model.ts` の
  * `choicePicking` と同じ考え方）。
  */
 const KEEPS_PICKING = [
@@ -50,7 +50,7 @@ function keepsPicking(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest(KEEPS_PICKING) !== null
 }
 
-/** 対戦画面で押せるもの・出すものをまとめて渡す（ADR-0027）。 */
+/** 対戦画面で押せるもの・表示するものをまとめて渡す（ADR-0027）。 */
 export interface DuelScreenProps {
   readonly view: BoardView
   readonly ownName: string
@@ -58,20 +58,20 @@ export interface DuelScreenProps {
   readonly makerCatalog: MakerCatalog
   /** 操作するところの中身（見出し・フェイズの下）。部屋を出るボタンまで含める。スマートフォンの開くボタンは含めない。 */
   readonly controls: ComponentChildren
-  /** スマートフォンの操作の帯に出す、行える手の数。 */
+  /** スマートフォンの操作の帯に表示する、行える手の数。 */
   readonly actionCount: number
   readonly picking?: BoardPicking | undefined
   /**
    * 操作のしかたがクリックか（演出・繋がっていない間も含む）。キーボードの配線（盤面の区画・矢印キー・
-   * DOM の順）はクリックモードにだけ掛ける。ボタンモードは変えない（ADR-0033）。
+   * DOM の順）はクリックモードにだけ掛ける。ボタンモードは変更しない（ADR-0033）。
    */
   readonly clickMode: boolean
   readonly onOpenPile: (player: Player, zone: ListZone) => void
   /**
-   * スマートフォンの並べ方の状態と窓口（ADR-0034）。PC の幅では渡さない。渡すときは `clickMode` も真にする。
+   * スマートフォンの並べ方の状態と、それを進める操作（`send`・`settle`、ADR-0034）。PC の幅では渡さない。渡すときは `clickMode` も真にする。
    */
   readonly phone?: PhoneControl | undefined
-  /** 開いているシート。確認・選ぶシートや一覧、決着が出ている間は開かない。 */
+  /** 開いているシート。確認・選ぶシートや一覧、決着が表示されている間は開かない。 */
   readonly sheet?: DuelSheet | undefined
   /** 行き先を選んでいる間の低い詳細の帯（スマートフォン）の材料。 */
   readonly peek?: PeekProps | undefined
@@ -80,27 +80,27 @@ export interface DuelScreenProps {
   readonly viewingPile?: ComponentChild
   readonly choosePicker?: ComponentChild
   readonly dialog?: ComponentChild
-  /** 見る一覧・選ぶ一覧・確認の問いの、開いた単位を見分ける元。出ている層だけを、DOM の並びと同じ順に並べる。 */
+  /** 見る一覧・選ぶ一覧・確認の問いの、開いた単位を見分ける元。表示されている層だけを、DOM の並びと同じ順に並べる。 */
   readonly layerSources: readonly object[]
-  /** 表側が見えているカードすべて（`view-model.ts` の `visibleCardViewsIn`）。詳細の引き先に使う。 */
+  /** 表側が見えているカードすべて（`view-model.ts` の `visibleCardViewsIn`）。詳細の取得元に使う。 */
   readonly cardsById: ReadonlyMap<CardId, CardView>
   /**
-   * カードの詳細の既定に出すカード。盤面で選んでいるカード（`picking.picked`）のかわりに使う。
-   * 能力を選ぶ一覧で選びかけの札があるとき、その発生源のカードを出す（ADR-0031）。
+   * カードの詳細の既定に表示するカード。盤面で選んでいるカード（`picking.picked`）のかわりに使う。
+   * 能力を選ぶ一覧で選びかけの札があるとき、その発生源のカードを表示する（ADR-0031）。
    */
   readonly detailDefault?: CardId | undefined
 }
 
 /**
- * 乗せた・フォーカスしたカードをカードの詳細に出す配線（ADR-0027）。選んでいる間は、選んでいる
+ * 乗せた・フォーカスしたカードをカードの詳細に表示する配線（ADR-0027）。選んでいる間は、選んでいる
  * カードが既定になる。別のカードに乗せる（フォーカスする）とそれに切り替わり、外れた後も保持し、
  * 詳細へ移動して長文を読めるようにする。
  *
  * 識別子（`data-card-id`）を頼りに、画面全体から拾う。面を組み立てる部品ごとに配線すると、盤面・手札・
- * 一覧のどこに出てきても同じ動きにするための配線を何か所にも書くことになる。
+ * 一覧のどこに表示されても同じ動きにするための配線を何か所にも実装することになる。
  *
  * カードは描き直しをまたいで残るので、乗せた・フォーカスした動きは、根の要素 1 つで受ける。
- * `mouseover` は、カードの外から中へ入った時だけ数える（かつての `mouseenter`）。
+ * `mouseover` は、カードの外から中へ入った時だけ対象にする（かつての `mouseenter`）。
  */
 function useCardDetail(
   root: { readonly current: HTMLElement | null },
@@ -149,12 +149,12 @@ function useCardDetail(
     const onFocus = (event: FocusEvent): void => {
       const target = event.target
       if (!(target instanceof HTMLElement)) return
-      // かつての `focus` は伝わらない。カード自身に手が置かれた時だけ数える。
+      // かつての `focus` は伝わらない。カード自身に手が置かれた時だけ対象にする。
       if (target.matches('[data-card-id]')) {
         const card = cardOf(target)
         if (card !== undefined) reveal(card)
       } else if (clickMode && target.matches('.square')) {
-        // スクエアに手を置いたら、そこにいるユニットの詳細を出す（`board-keyboard.ts`、ADR-0033）。
+        // スクエアに手を置いたら、そこにいるユニットの詳細を表示する（`board-keyboard.ts`、ADR-0033）。
         const unit = target.querySelector<HTMLElement>('.card[data-card-id]')
         if (unit !== null) reveal(unit)
       }
@@ -166,7 +166,7 @@ function useCardDetail(
       event.preventDefault()
       event.stopPropagation()
       reveal(card)
-      // 詳細の中身は、次の描き直しで出る。出たあとで、最初の読める欄へ手を移す。
+      // 詳細の中身は、次の描き直しで表示される。表示されたあとで、最初の読める領域へ手を移す。
       queueMicrotask(() => {
         const detail = node.querySelector<HTMLElement>('.detail')
         const first = detail?.querySelector<HTMLElement>('.card__lines[tabindex], .detail__annotations[tabindex]') ?? detail
@@ -185,7 +185,7 @@ function useCardDetail(
   }, [enabled, clickMode, root, store])
 }
 
-/** 詳細に出しているカードの枠（盤面・手札・一覧のどこにあっても）にマークを付ける。 */
+/** 詳細に表示しているカードの枠（盤面・手札・一覧のどこにあっても）にマークを付ける。 */
 function markShown(root: HTMLElement, id: CardId | undefined): void {
   for (const marked of root.querySelectorAll('.card--詳細中')) marked.classList.remove('card--詳細中')
   if (id === undefined) return
@@ -195,12 +195,12 @@ function markShown(root: HTMLElement, id: CardId | undefined): void {
 }
 
 /**
- * スマートフォンで、カードを 1 回タップすると、詳細と、そのカードで行える手のシートを出す。押せるカードは、
+ * スマートフォンで、カードを 1 回タップすると、詳細と、そのカードで行える手のシートを表示する。押せるカードは、
  * 選びかけに入ってシートが開く（`index.ts`）。ここで付けるのは、押せないカードの詳細だけを見るシートである。
  * 光っているスクエアの中のユニットには付けない。置き先のスクエアなら、押すとそのスクエアに置く手になる。
- * エリアのスクエアなら、押すとそのスクエアのシートが開き、ユニットの詳細はそのシートが出す。
+ * エリアのスクエアなら、押すとそのスクエアのシートが開き、ユニットの詳細はそのシートが表示する。
  *
- * 押された時に、押せるかどうかを引き直す。カードは描き直しをまたいで残り、押せるかどうかは変化するため。
+ * 押された時に、押せるかどうかを取得し直す。カードは描き直しをまたいで残り、押せるかどうかは変化するため。
  */
 function usePhoneCardTap(root: { readonly current: HTMLElement | null }, phone: PhoneControl | undefined): void {
   const latest = useRef(phone)
@@ -313,9 +313,9 @@ export function DuelScreen(props: DuelScreenProps) {
     <BoardGrid key="board" view={view} picking={props.picking} onOpenPile={props.onOpenPile} keyboard={props.clickMode} phone={phoneMode} />
   )
   // クリックモードでは、自分の手札を盤面より先に置く。キーボードでたどる順を、手札 → 盤面にするため
-  // （行は `style.css` で決めているので、画面の位置は動かない、ADR-0033）。
+  // （行は `style.css` で決定しているので、画面の位置は動かない、ADR-0033）。
   const center = (
-    // 区画の中に手を置ける先が無いときの、手の戻し先（`board-keyboard.ts`）。Tab の止まる先には加えない。
+    // 区画の中に手を置ける先が無いときの、手の戻し先（`board-keyboard.ts`）。Tab の止まる先には追加しない。
     <section key="center" class="duel__center" aria-label="盤面" tabIndex={props.clickMode ? -1 : undefined}>
       {props.clickMode ? [ownHand, procedure, board, opponentHand] : [opponentHand, procedure, board, ownHand]}
     </section>
@@ -330,8 +330,8 @@ export function DuelScreen(props: DuelScreenProps) {
     <Drawer key="drawer-opponent" side={view.opponent} onOpen={openPile(view.opponent)} />,
   ]
 
-  // スマートフォンでは、ログとカードの詳細は押したときだけ出すシートにする。ログは開いている間だけ作る。
-  // カードの詳細の置き場（右の列）は無く、押したカードの詳細は別のシートに出す（`index.ts`）。
+  // スマートフォンでは、ログとカードの詳細は押したときだけ表示するシートにする。ログは開いている間だけ作成する。
+  // カードの詳細の置き場（右の列）は無く、押したカードの詳細は別のシートに表示する（`index.ts`）。
   const right =
     phone === undefined ? (
       <aside key="right" class="duel__right">

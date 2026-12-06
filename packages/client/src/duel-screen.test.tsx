@@ -17,7 +17,7 @@ import { boardView, visibleCardViewsIn, zoneOf } from './view-model.js'
 import type { CardView } from './view-model.js'
 
 /*
- * 対戦画面の枠の部品（ADR-0027・ADR-0078）。盤面・手札・プレイヤーの欄・スマートフォンの帯とシートが view に応じた
+ * 対戦画面の枠の部品（ADR-0027・ADR-0078）。盤面・手札・プレイヤーのパネル・スマートフォンの帯とシートが view に応じた
  * 内容を表示すること、押すと渡した関数が呼ばれること、描き直しをまたいで要素と手の置き場所が残ること。
  */
 
@@ -62,7 +62,7 @@ function propsOf(source: WirePerspective, values: Partial<DuelScreenProps> = {})
 const screen = (source: WirePerspective, values: Partial<DuelScreenProps> = {}) => <DuelScreen {...propsOf(source, values)} />
 
 describe('盤面の表示', () => {
-  it('手札・盤上のユニット・プレイヤーの欄・左の列を、view に応じて表示する', () => {
+  it('手札・盤上のユニット・プレイヤーのパネル・左の列を、view に応じて表示する', () => {
     const { container } = render(screen(board(3)))
 
     expect(container.querySelector('.hand--自分')?.textContent).toContain('自分の手札（2）')
@@ -77,7 +77,7 @@ describe('盤面の表示', () => {
     expect(container.querySelector('.controls__turn')?.textContent).toBe(boardView(board()).turnNumber)
   })
 
-  it('スマートフォンでは、右の列を置かず、ログと操作の帯の開く口を表示する', () => {
+  it('スマートフォンでは、右の列を置かず、ログと操作の帯を開くボタンを表示する', () => {
     const { container } = render(screen(board(), { clickMode: true, phone: phoneControl() }))
 
     expect(container.querySelector('.duel__right')).toBeNull()

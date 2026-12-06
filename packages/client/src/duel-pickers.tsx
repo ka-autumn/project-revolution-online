@@ -119,7 +119,7 @@ export function ChooseZoneList({ zones, whose, picking, handlers, phone, sent = 
   readonly sent?: boolean | undefined
   readonly makerCatalog: MakerCatalog
 }) {
-  // 見出しの `id` は、一覧の問いの文の `id` より先に取る。ゾーンごとに 1 つ取り、ゾーンが増減しても、残るゾーンは同じ値のままにする。
+  // 見出しの `id` は、一覧の問いの文の `id` より先に取る。ゾーンごとに 1 つ取得し、ゾーンが増減しても、残るゾーンは同じ値のままにする。
   const titleIdOf = useRef(new Map<string, string>())
   for (const zone of zones) if (!titleIdOf.current.has(zone.zone)) titleIdOf.current.set(zone.zone, nextPickerId('picker-zone'))
   const onClose = (): void => {

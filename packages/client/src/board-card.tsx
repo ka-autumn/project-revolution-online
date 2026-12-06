@@ -104,7 +104,7 @@ export function BoardCard({ card, makerCatalog, picking, options, extraClasses, 
   const how = picked ? '（選択中）' : pickable ? '（押せます）' : hasPressable(picking) ? '（押せません）' : ''
   const spoken = label ?? `${card.controlledBy}の${card.name}${how}`
   const onClick = pickable && picking !== undefined ? () => picking.onCard(card.id) : undefined
-  // 絵だけの飾りは、識別子・名前・止まる先を持たない。詳細の引き先にも、押す先にもならない。
+  // 絵だけの飾りは、識別子・名前・止まる先を持たない。詳細の取得元にも、押す先にもならない。
   const decorativeAttributes =
     decorative === true ? { 'aria-hidden': 'true' as const } : { 'data-card-id': card.id, tabIndex: 0, 'aria-label': labelWhileLocked(spoken, locked) }
 
@@ -112,7 +112,7 @@ export function BoardCard({ card, makerCatalog, picking, options, extraClasses, 
     <div
       class={classesOf(`card card--${card.orientation} card--${card.controlledBy}${modified}${state} ${color}`, extraClasses)}
       // 乗せた・フォーカスしたカードをカードの詳細に表示するための手がかり（`duel-screen.tsx` の `useCardDetail`）。
-      // キーボードでも詳細を表示できるようにするため、止まる先にする。マウスを乗せるだけの形にすると、操作できない人がいる。
+      // キーボードでも詳細を表示できるようにするため、止まる先にする。マウスを乗せるだけの実装にすると、操作できない人がいる。
       {...decorativeAttributes}
       style={style}
       onClick={onClick}

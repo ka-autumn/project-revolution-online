@@ -123,7 +123,7 @@ export function Picker({ kind, title, lead, sending, boxRef, className, detail, 
   readonly children?: ComponentChildren
   readonly foot: ComponentChildren
 }) {
-  // 問いの文の `id`。文が出ている間は同じ値で、描き直しをまたいで替えない。
+  // 問いの文の `id`。文が表示されている間は同じ値で、描き直しをまたいで替えない。
   const leadIdRef = useRef<string | undefined>(undefined)
   if (lead === undefined) leadIdRef.current = undefined
   else leadIdRef.current ??= nextPickerId('picker-lead')
