@@ -92,7 +92,7 @@ describe('公開ページを根の部品を通して表示する（ADR-0078）',
     expect(replaced).not.toHaveBeenCalled()
   })
 
-  it('「コピーする」を押すと、本体を組み立て直して進み具合を表示する', async () => {
+  it('「コピーする」を押すと、本体の要素を残したまま進み具合を表示する', async () => {
     const reply = pendingReply()
     const mounted = open()
     reply(Response.json(share))
@@ -102,6 +102,18 @@ describe('公開ページを根の部品を通して表示する（ADR-0078）',
 
     expect(root.querySelector('.public-share__copy button')!.textContent).toBe('繋いでいます…')
     expect(root.querySelectorAll('.public-share')).toHaveLength(1)
+  })
+
+  it('カードの一覧を欠いた共有が届いても、読み込み中のまま止まらず、断りの 1 行を表示する', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const reply = pendingReply()
+
+    const mounted = open()
+    const { cards: _omitted, ...withoutCards } = share
+    reply(Response.json(withoutCards))
+    await mounted
+
+    await vi.waitFor(() => expect(root.textContent).toBe(BUILD_FAILED))
   })
 
   it('部品の描画で投げても白い画面にせず、断りの 1 行を表示する', async () => {
@@ -138,11 +150,6 @@ describe('公開ページの部品（ADR-0078）', () => {
     const value = { ...share, cards, description: '説明の文', ...shared }
     return {
       share: value,
-      sections: [
-        { type: 'ユニット', cards: [value.cards[0]!] },
-        { type: 'ストラテジー', cards: [value.cards[1]!] },
-        { type: undefined, cards: [value.cards[2]!] },
-      ],
       makers: {},
       signInUrl: 'http://localhost:1/sign-in',
       onLogin: () => undefined,
@@ -224,6 +231,18 @@ describe('公開ページの部品（ADR-0078）', () => {
     expect(container.querySelector('.public-share__copy button')).toBeNull()
     expect(container.querySelector('.public-share__copy p')!.textContent).toBe(text)
     expect(container.querySelector('.public-share__copy-link') !== null).toBe(copyState.kind === '名前が要る')
+  })
+
+  it('販売元の表を props で受け取り、その他の表記の「ブロック」に販売元の名前を表示する', () => {
+    const detail = { ...unitFace('見本のユニット'), makerSymbols: ['M9'] } as never
+    const card: PublicShareCard = { count: 1, name: '見本のユニット', type: 'ユニット', level: 1, colors: ['赤'], detail }
+    const makers = { M9: { name: '架空の販売元', reading: 'かくうのはんばいもと' } }
+
+    const { container } = render(<PublicShareView {...viewProps({ makers }, { cards: [card] })} />)
+
+    const labels = [...container.querySelectorAll('.card__panel-label')].map((node) => node.textContent)
+    const values = [...container.querySelectorAll('.card__panel-value')].map((node) => node.textContent)
+    expect(values[labels.indexOf('ブロック')]).toBe('架空の販売元')
   })
 
   it('進み具合が替わって描き直しても、本体の要素は同じものが残る', () => {

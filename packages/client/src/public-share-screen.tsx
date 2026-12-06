@@ -3,7 +3,8 @@ import type { MakerCatalog, PublicShare, PublicShareCard } from '@revolution/eng
 import { Flavor } from './card-notes.js'
 import { CardTextParagraphs } from './card-text.js'
 import { printedDetailsOf } from './deck-builder.js'
-import type { CopyState, PublicCardSection } from './recipe.js'
+import { publicCardSections } from './recipe.js'
+import type { CopyState } from './recipe.js'
 
 /**
  * 公開ページ（`/share/<鍵>`）の部品（ADR-0022・ADR-0078）。
@@ -103,7 +104,6 @@ function PublicShareCopy({ copyState, onCopy }: { readonly copyState: CopyState;
 
 export interface PublicShareViewProps {
   readonly share: PublicShare
-  readonly sections: readonly PublicCardSection[]
   /** 販売元の表。カードの表記の「ブロック」の名前を取得する。 */
   readonly makers: MakerCatalog
   /** 未ログインの人に見せる、ログインへの誘い。 */
@@ -121,7 +121,7 @@ export interface PublicShareViewProps {
  * 出る——出してよい量を決めるのは対戦サーバ（`server` の `recipe.ts` の `publicShareOf`）で、
  * ここは届いた形をそのまま描くだけである。
  */
-export function PublicShareView({ share, sections, makers, signInUrl, onLogin, copyState, onCopy }: PublicShareViewProps) {
+export function PublicShareView({ share, makers, signInUrl, onLogin, copyState, onCopy }: PublicShareViewProps) {
   const rules = share.restriction === undefined ? share.format : `${share.format}・${share.restriction.name}`
 
   return (
@@ -144,7 +144,7 @@ export function PublicShareView({ share, sections, makers, signInUrl, onLogin, c
       ) : null}
       {/* 未ログインには出ない（`share.share` が無い）。「コピーする」はログインした人にだけ出す。 */}
       {share.share !== undefined ? <PublicShareCopy copyState={copyState} onCopy={onCopy} /> : null}
-      {sections.map((section) => (
+      {publicCardSections(share.cards).map((section) => (
         <>
           <h3 class="decks__title">{section.type ?? '取り下げられたカード'}</h3>
           <div class="decks__list">

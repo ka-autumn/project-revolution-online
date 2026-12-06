@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { cleanup } from '@testing-library/preact'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { useLayoutEffect } from 'preact/hooks'
 import { BUILD_FAILED, showScreen } from './screen-root.js'
 
 afterEach(() => {
@@ -35,6 +36,27 @@ describe('画面の部品が投げた時（ADR-0078）', () => {
     showScreen(root, { kind: '画面', component: <p>直った部品</p> })
 
     expect(root.textContent).toBe('直った部品')
+  })
+})
+
+describe('部品の layout effect が投げた時（ADR-0078）', () => {
+  const failure = new Error('描いた後の処理に失敗した')
+  function BrokenEffect() {
+    useLayoutEffect(() => {
+      throw failure
+    }, [])
+    return <p>途中まで</p>
+  }
+
+  it('断りの 1 行を表示し、投げたものを console.error に出力する', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const root = board()
+
+    showScreen(root, { kind: '画面', component: <BrokenEffect /> })
+    await Promise.resolve()
+
+    expect(root.textContent).toBe(BUILD_FAILED)
+    expect(error).toHaveBeenCalledWith('画面を組み立てられませんでした:', failure)
   })
 })
 

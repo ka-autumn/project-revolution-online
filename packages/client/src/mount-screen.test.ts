@@ -12,7 +12,7 @@ import { BUILD_FAILED } from './screen-root.js'
  * 届いたことにするメッセージを流せる偽の WebSocket を置く。
  */
 
-// 組み立ての途中で投げる場面を作成するために差し替える。ふだんは本物を呼ぶ。
+// 描く前の処理（`redraw` の中、Preact の外）で投げる場面を作成するために差し替える。ふだんは本物を呼ぶ。
 vi.mock('./dialog-focus.js', async (load) => {
   const original = await load<typeof import('./dialog-focus.js')>()
   return { ...original, focusBefore: vi.fn(original.focusBefore) }

@@ -1,7 +1,7 @@
 import { SHARE_PATH_PREFIX } from '@revolution/engine'
 import type { PublicShare, ShareKey } from '@revolution/engine'
 import { connect } from './connection.js'
-import { copyOutcomeOf, publicCardSections, rememberPendingShare } from './recipe.js'
+import { copyOutcomeOf, rememberPendingShare } from './recipe.js'
 import type { CopyState } from './recipe.js'
 import { PublicShareLoading, PublicShareNotFound, PublicShareView } from './public-share-screen.js'
 import { showScreen } from './screen-root.js'
@@ -77,7 +77,6 @@ export async function mountPublicShare(root: HTMLElement, options: PublicShareMo
       component: (
         <PublicShareView
           share={share}
-          sections={publicCardSections(share.cards)}
           makers={share.makers ?? {}}
           signInUrl={options.signInUrl}
           onLogin={onLogin}

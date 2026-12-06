@@ -407,7 +407,26 @@ describe('確認と共有のダイアログの部品', () => {
   })
 })
 
-describe('共有のダイアログの解説（ADR-0078）', () => {
+describe('共有のダイアログの名前と解説（ADR-0078）', () => {
+  it('名前を日本語入力で変換している間に描き直されても、打っている文字が残り、確定した文字が残る', () => {
+    start()
+    press('デッキ一覧')
+    press('🔗 共有')
+    const field = find<HTMLInputElement>('.share__name')
+    composeText(field, 'なまえ')
+
+    redraw()
+
+    expect(find('.share__name')).toBe(field)
+    expect(field.value).toBe('なまえ')
+    expect(document.activeElement).toBe(field)
+
+    commitComposition(field, '名前')
+    redraw()
+
+    expect(field.value).toBe('名前')
+  })
+
   it('解説を日本語入力で変換している間に描き直されても、打っている文字が残り、確定した文字が残る', () => {
     start()
     press('デッキ一覧')

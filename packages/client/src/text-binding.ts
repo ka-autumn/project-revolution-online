@@ -63,7 +63,7 @@ export function useTextBinding<E extends TextElement>({
     onCompositionEnd: (event) => {
       composing.current = false
       onEveryInput?.()
-      // 確定で文字が変わっても、状態が古いまま書き戻して確定した文字を消さないよう、どちらの欄でも反映する。
+      // 確定で文字が変化しても、状態が古いまま書き戻して確定した文字を消さないよう、どちらの欄でも反映する。
       onValue((event.currentTarget as E).value)
     },
   }
