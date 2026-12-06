@@ -93,8 +93,6 @@ import {
   shareRowsOf,
 } from './recipe.js'
 import {
-  KEEP_FOCUS,
-  KEEP_SCROLL,
   actionsElement,
   choiceElement,
   chooseZoneListElement,
@@ -111,7 +109,6 @@ import {
   areaSheetElement,
   askElement,
   pickElement,
-  sheetDetailElement,
   viewPileElement,
   waitingForOverlayElement,
 } from './render.js'
@@ -122,6 +119,7 @@ import type {
   PeekProps,
   PhoneListOptions,
 } from './render.js'
+import { KEEP_FOCUS, KEEP_SCROLL } from './keep-attributes.js'
 import { applyMessage, connecting, roomOf, sessionAfterLinkChange } from './session.js'
 import type { Session } from './session.js'
 import {
@@ -482,7 +480,7 @@ interface DeckBuilding {
 }
 
 /**
- * 描き直す前に手を置いていた要素の印（`render.ts` の `KEEP_FOCUS`）と、打っていた位置。
+ * 描き直す前にフォーカスがあった要素の属性（`keep-attributes.ts` の `KEEP_FOCUS`）と、打っていた位置。
  *
  * フォーカスがあったのは入力欄とは限らない。対戦画面は押して選ぶ札やボタンも描き直しで作成し直すので、
  * 同じ属性でフォーカスを戻す。入力欄でなければ、位置は持たない（`null`）。
@@ -536,7 +534,7 @@ interface ScrollPosition {
 }
 
 /**
- * 印（`render.ts` の `KEEP_SCROLL`）の付いた一覧の、スクロールした位置。描き直した後に戻す。
+ * `keep-attributes.ts` の `KEEP_SCROLL` の属性が付いた一覧の、スクロールした位置。描き直した後に戻す。
  *
  * 命令的に組み立てる画面は一覧を丸ごと作成し直すので、位置は要素と一緒に消える。属性の値で、作成し直した
  * 後の要素と結び付ける。縦（`scrollTop`）だけでなく横（`scrollLeft`）も戻す——狭い幅で横にスクロール
@@ -1193,7 +1191,7 @@ function draw(
             const meta = choiceView(board, choice, answering)
             const handlers: ChoosePickerHandlers = {
               onPick: duel.onPickerPick,
-              // 一覧が押した時点で自分を止める（`senderLock`）ので、描き直さずに送る。
+              // 一覧が押した時点で自分を止める（`picker.tsx` の `useSenderLock`）ので、描き直さずに送る。
               onConfirm: (index) => {
                 if (duel.move({ kind: '選ぶ', answer: index }, false)) duel.onPickerAnswered()
               },
@@ -1221,7 +1219,7 @@ function draw(
                   onRewind: handlers.onRewind,
                   onCancel: handlers.onCancel,
                 },
-                phone === undefined ? undefined : sheetDetailElement(target),
+                phone === undefined ? undefined : target,
                 awaiting,
               )
             }
@@ -1346,7 +1344,7 @@ function draw(
         ? askElement(
             { heading: viewedCard.name, lead: 'カードの詳細', options: [] },
             { onChoose: () => undefined, onCancel: () => phone.send({ kind: '対戦のカードを閉じる' }) },
-            sheetDetailElement(viewedCard),
+            viewedCard,
           )
         : undefined
     // 効果がエリアを選ばせている間に光っているスクエアを押した、「このエリアを選ぶ」のシート。見出し（エリアの
@@ -1356,9 +1354,7 @@ function draw(
         ? undefined
         : areaSheetElement(
             areaSheet.heading,
-            (boardData.squares.flat().find((each) => indexOfSquare(each.square) === indexOfSquare(areaSheet.square))?.cards ?? []).flatMap(
-              (card) => sheetDetailElement(card) ?? [],
-            ),
+            boardData.squares.flat().find((each) => indexOfSquare(each.square) === indexOfSquare(areaSheet.square))?.cards ?? [],
             areaSheet.sent || awaiting,
             {
               onChoose: () => {
@@ -1377,7 +1373,7 @@ function draw(
       phone !== undefined
         ? (areaSheetNode ??
           (view?.sheet !== undefined && peek === undefined
-            ? askElement(view.sheet, askHandlers, sheetDetailElement(sheetCard), awaiting)
+            ? askElement(view.sheet, askHandlers, sheetCard, awaiting)
             : viewedSheet))
         : view?.ask !== undefined
           ? askElement(view.ask, askHandlers, undefined, awaiting)
@@ -1420,7 +1416,7 @@ function draw(
                 ? undefined
                 : {
                     ...choosing,
-                    // 一覧が押した時点で自分を止める（`senderLock`）ので、描き直さずに送る。
+                    // 一覧が押した時点で自分を止める（`picker.tsx` の `useSenderLock`）ので、描き直さずに送る。
                     onCard: (card) => {
                       if (answer(answeringNow.answerOf(card), false)) duel.onPayAnswered()
                     },

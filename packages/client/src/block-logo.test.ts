@@ -1,7 +1,9 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest'
 import { defineUnit, faceOf } from '@revolution/engine'
-import { configureCardMetadata, sheetDetailElement } from './render.js'
+import { h } from 'preact'
+import { SheetDetail } from './card-detail.js'
+import { renderDetachedElement } from './detached-render.js'
 import { faceFieldsOf, type CardView } from './view-model.js'
 
 vi.mock('./card-art.js', () => ({
@@ -24,10 +26,10 @@ it('カード詳細を描き直すと、表示済みのロゴは読み込み完�
     ...faceFieldsOf(face), kind: '表', id: 'sample', controlledBy: '自分', ownedBy: undefined,
     orientation: 'リリース', damage: 0, modified: undefined, grantedKeywords: [], pending: [], makerSymbols: ['AA'],
   }
-  configureCardMetadata({ AA: { name: '見本書房', reading: 'みほんしょぼう', logo: '/maker-logos/AA' } })
+  const makerCatalog = { AA: { name: '見本書房', reading: 'みほんしょぼう', logo: '/maker-logos/AA' } }
 
   function redrawLogo(): HTMLElement {
-    return sheetDetailElement(card)!.querySelector<HTMLElement>('.block-logo')!
+    return renderDetachedElement(h(SheetDetail, { card, makerCatalog })).querySelector<HTMLElement>('.block-logo')!
   }
 
   const first = redrawLogo()

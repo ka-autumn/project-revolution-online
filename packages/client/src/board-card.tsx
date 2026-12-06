@@ -1,0 +1,121 @@
+import type { MakerCatalog } from '@revolution/engine'
+
+import { FOCUS_KEY_ATTRIBUTE } from './board-keyboard.js'
+import { hasPressable, isPickable } from './board-picking.js'
+import type { BoardPicking } from './board-picking.js'
+import { CardFace } from './card-face.js'
+import type { FaceOptions } from './card-face.js'
+import { dataAttributeNameOf } from './phone.js'
+import { keyOfPosition, primaryColorOf } from './view-model.js'
+import type { CardView } from './view-model.js'
+
+/*
+ * 対戦画面のカード 1 枚（枠と面、ADR-0027・ADR-0078）。盤面（`render.ts` の橋渡し）と、盤面の上に
+ * 重ねる一覧（`duel-pickers.tsx`）の両方が使う。押せるかどうかのクラス・属性は、枠の要素に付ける。
+ */
+
+/** 押すと何かが起きる要素にする属性。指でも、Enter・Space でも押せる。 */
+export function pressableAttributes(onPress: () => void) {
+  return {
+    role: 'button' as const,
+    tabIndex: 0,
+    onClick: () => onPress(),
+    onKeyDown: (event: KeyboardEvent) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return
+      event.preventDefault()
+      onPress()
+    },
+  }
+}
+
+/** 一覧の行を見分ける値。表向きは識別子、裏向きは置き場所。Preact の `key` にする。 */
+export function cardKeyOf(card: CardView): string {
+  return card.kind === '表' ? card.id : keyOfPosition(card.at)
+}
+
+export interface BoardCardProps {
+  readonly card: CardView
+  readonly makerCatalog: MakerCatalog
+  readonly picking?: BoardPicking | undefined
+  readonly options?: FaceOptions | undefined
+  /** 枠の要素の末尾に追加するクラス。 */
+  readonly extraClasses?: readonly (string | false | undefined)[] | undefined
+  /** 読み上げの名前。渡さなければ、盤面での名前にする。 */
+  readonly label?: string | undefined
+  /** 一覧で押せるカードにする（`pressableAttributes`）。 */
+  readonly onPress?: (() => void) | undefined
+  /** 返事を待っていて押せない。読み上げの名前から「（押せます）」を外す。 */
+  readonly locked?: boolean | undefined
+}
+
+/** 読み上げの名前を、返事を待つ間のものにする。選びかけの「（選択中）」は残す。 */
+export function labelWhileLocked(label: string | undefined, locked: boolean | undefined): string | undefined {
+  return locked === true ? label?.replace('（押せます）', '') : label
+}
+
+const classesOf = (base: string, extra: BoardCardProps['extraClasses']): string =>
+  [base, ...(extra ?? []).filter((each): each is string => typeof each === 'string')].join(' ')
+
+export function BoardCard({ card, makerCatalog, picking, options, extraClasses, label, onPress, locked }: BoardCardProps) {
+  const pickable = isPickable(card, picking)
+  const press = onPress === undefined ? undefined : pressableAttributes(onPress)
+  const disabled = locked === true && press !== undefined ? 'true' : undefined
+
+  if (card.kind === '裏') {
+    // 裏向きのカードも候補になる（プランのコストのスマッシュ、#127）。識別子は届いていないので、
+    // 押せるかどうかは置き場所で判定する。
+    const onHidden = pickable ? picking?.onHidden : undefined
+    const spoken = label ?? `裏向きのカード（${card.orientation}）${pickable ? '（押せます）' : ''}`
+    const base = `card card--back card--${card.orientation}${pickable ? ' card--押せる' : ''}`
+
+    return (
+      <div
+        class={classesOf(base, extraClasses)}
+        aria-label={labelWhileLocked(spoken, locked)}
+        // 押せる裏向きのカードは、キーボードでも押せる（ADR-0033）。
+        {...(onHidden === undefined
+          ? {}
+          : {
+              role: 'button' as const,
+              tabIndex: 0,
+              [dataAttributeNameOf(FOCUS_KEY_ATTRIBUTE)]: `h:${keyOfPosition(card.at)}`,
+              onClick: () => onHidden(card.at),
+            })}
+        {...press}
+        aria-disabled={disabled}
+      >
+        <CardFace card={card} makerCatalog={makerCatalog} />
+      </div>
+    )
+  }
+
+  // 継続効果でデータが変化していることは、文字（`BP1000→2000`）で分かる。色は添えるだけで、
+  // それだけに頼らない（#91）。
+  const modified = card.modified === undefined ? '' : ' card--変更あり'
+  // 押せるかどうかも色だけで区別させない。押せるカードは読み上げの名前にもそう含める（#94）。
+  const picked = picking?.picked === card.id
+  const state = `${pickable ? ' card--押せる' : ''}${picked ? ' card--選択中' : ''}`
+  const color = `card--色-${primaryColorOf(card.colors)}`
+  const how = picked ? '（選択中）' : pickable ? '（押せます）' : hasPressable(picking) ? '（押せません）' : ''
+  const spoken = label ?? `${card.controlledBy}の${card.name}${how}`
+  const onClick = pickable && picking !== undefined ? () => picking.onCard(card.id) : undefined
+
+  return (
+    <div
+      class={classesOf(`card card--${card.orientation} card--${card.controlledBy}${modified}${state} ${color}`, extraClasses)}
+      // 乗せた・フォーカスしたカードをカードの詳細に表示するための手がかり（`render.ts` の `wireCardDetailHover`）。
+      data-card-id={card.id}
+      // キーボードでも詳細を表示できるようにする。マウスを乗せるだけの形にすると、操作できない人がいる。
+      tabIndex={0}
+      aria-label={labelWhileLocked(spoken, locked)}
+      onClick={onClick}
+      {...press}
+      aria-disabled={disabled}
+    >
+      <CardFace card={card} makerCatalog={makerCatalog} {...options} />
+      {/* 色だけで区別させない。色を見分けられない人にも分かるように、文字でも表示する。面の外側に置くので、
+          フリーズで面が寝ても札は寝ない（ADR-0027）。 */}
+      <span class="card__whose">{card.controlledBy}</span>
+    </div>
+  )
+}
