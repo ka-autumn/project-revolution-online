@@ -43,8 +43,7 @@ test('一覧を途中までスクロールしている時に、ほかの人が�
 test('ボタンを押している最中に、ほかの人の操作で描き直されても、離すと押した操作が効く', async ({ browser }) => {
   const a = await join(browser, SCENARIO_SERVER)
   const b = await join(browser, SCENARIO_SERVER)
-  // デッキ構築は要素が描き直しをまたいで残るので、押している最中に描き直しても押下は失われない。それを確認する。
-  // 描き直しを押下の後まで待つ処理（`pointerHeld`）が無くても通るので、その処理を守るテストではない。
+  // 要素は描き直しをまたいで残るので、押している最中に描き直しても押下は失われない（押下の後まで描き直しを待つ処理は無い）。
   await openDeckEditor(a)
   const row = a.locator('.decklist .cardrow').first()
   const count = row.locator('.counter__count')
@@ -392,3 +391,35 @@ test('「…」のメニューの余白をマウスで押した後でも Escape 
   await expect(menu).toHaveCount(0)
   await expect(more).toBeFocused()
 })
+
+/**
+ * デッキ構築で名前を打ち込んでいる途中に、別のボタンを押す。名前の入力欄を離れた時の描き直しで、押したボタンが
+ * 入れ替わらず、押した操作が効く。
+ */
+for (const how of ['マウス', 'タッチ'] as const) {
+  for (const target of ['保存する', '← デッキ一覧に戻る'] as const) {
+    test(`デッキの名前を打ち込んでいる途中に、「${target}」を${how}で押すと、その操作が効く`, async ({ browser }) => {
+      const page = await join(browser, SCENARIO_SERVER, how === 'タッチ' ? { touch: true } : {})
+      await openDeckEditor(page)
+      await waitForMessage(page, '"kind":"デッキを確かめた"')
+      await page.getByRole('button', { name: 'デッキの名前を変える' }).click()
+      const name = uniqueName('保存する名前')
+      const input = page.getByRole('textbox', { name: 'デッキの名前' })
+      await input.fill(name)
+      const button = page.getByRole('button', { name: target })
+      await expect(button).toBeEnabled()
+
+      if (how === 'タッチ') await button.tap()
+      else {
+        await button.hover()
+        await page.mouse.down()
+        await page.mouse.up()
+      }
+
+      await expect(input).toHaveCount(0)
+      // 保存は打ち込んだ名前で通信まで進み、戻るは、保存していない変更を捨てるかの問いになる。
+      if (target === '保存する') await waitForMessage(page, name)
+      else await expect(page.locator('.confirm__box')).toBeVisible()
+    })
+  }
+}

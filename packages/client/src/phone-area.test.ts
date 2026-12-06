@@ -111,7 +111,7 @@ describe('エリアのシート', () => {
 describe('エリアのシートの覚え', () => {
   const square = { row: 2, column: 1 } as const
   const opened =(): PhoneState => reducePhone(initialPhone(), { kind: 'エリアのシートを開く', square, choice: AREAS })
-  /** 描く側に渡る値。`index.ts` の `draw` が、覚えから `areaSheetOf` を引くのと同じ。 */
+  /** 描く側に渡る値。`index.ts` の `duelOf` が、覚えから `areaSheetOf` を取得するのと同じ。 */
   const viewOf = (state: PhoneState, ...rest: [asked?: WireChoice | undefined]) =>
     areaSheetOf(state.areaSheet, board(), rest.length === 0 ? AREAS : rest[0], true, state.areaSheetSent)
 

@@ -2,9 +2,13 @@
  * 対戦画面のダイアログ（行える手の選択・カードの一覧・能力の一覧）と盤面の手の置き場所を、
  * 描き直しのあいだ受け渡す（Issue #251、ADR-0033）。
  *
- * 画面は描き直すたびに全部作り直される。手を置く先は、描き直す前に印を取り（`focusBefore`）、
- * 描き直したあとに戻す（`settleFocus`）。ダイアログは、開いたときの 1 回だけ中へ手を移し、
- * 開いている間は一番上の層以外を `inert` にして外へ出させず、閉じたら元の押せるものへ戻す。
+ * 要素は描き直しをまたいで残るので、手は、残った要素にあればそのままにする。手が外れた時（置き換わった
+ * 要素にあった、取り除かれた）だけ、描き直す前に取った記録（`focusBefore`）から、描き直したあとに戻す
+ * （`settleFocus`）。この戻す処理を残すのは、要素が実際に取り除かれる場面があるため（盤面から離れたカード、
+ * `key` で別の層に入れ替わる層、画面の幅の切り替え）。その時、ブラウザは手を `body` へ落とすので、そのままにすると
+ * キーボードの人が画面の先頭から手探りし直すことになる。残った要素にある手は動かさない。ダイアログは、
+ * 開いたときの 1 回だけ中へ手を移し、開いている間は一番上の層以外を
+ * `inert` にして外へ出させず、閉じたら元の押せるものへ戻す。
  *
  * 手の置き直しは、直前の操作がキーボードのときだけ行う。マウスで操作している人に、描き直しのたびに
  * 手を置き直すと、フォーカスに連動して差し替わる右の列の詳細が、乗せていないカードに替わる。
@@ -42,18 +46,24 @@ if (typeof window !== 'undefined') {
 const identities = new WeakMap<object, string>()
 let issued = 0
 
+/** 開いた単位の見分け。同じ参照には同じ値を返す。部品の `key` にも使う。 */
+export function identityOf(source: object): string {
+  let id = identities.get(source)
+  if (id === undefined) {
+    id = String(++issued)
+    identities.set(source, id)
+  }
+
+  return id
+}
+
 /**
  * 層に、開いた単位の印を付ける。`source` は、そのダイアログが開いている間は同じ参照で、別の
  * ダイアログに替わると別の参照になるもの（開いている「見る」一覧の状態、届いた選択、選びかけ）。
  * 見出しやボタンの文字では見分けない。続けて届いた選択の一覧は、文字が同じになりうる。
  */
 export function markDialog(layer: HTMLElement, source: object): HTMLElement {
-  let id = identities.get(source)
-  if (id === undefined) {
-    id = String(++issued)
-    identities.set(source, id)
-  }
-  layer.dataset[DIALOG_ID] = id
+  layer.dataset[DIALOG_ID] = identityOf(source)
 
   return layer
 }
@@ -208,15 +218,27 @@ export function focusBefore(root: HTMLElement): FocusBefore {
   return { board, layers: layers.map(idOf), top: { id: idOf(top), key } }
 }
 
+/** ここで `inert` にした要素。スマートフォンのシートの外を止めるもの（`phone-focus.ts`）と混ぜない。 */
+const blocked = new WeakMap<HTMLElement, Set<HTMLElement>>()
+
+/** ここで止めた要素を、止めていない状態へ戻す。要素は残るので、層が閉じたら戻さないと止まったままになる。 */
+function unblockOutside(duel: HTMLElement): void {
+  for (const node of blocked.get(duel) ?? []) node.inert = false
+  blocked.delete(duel)
+}
+
 /** ダイアログを開いている間、一番上の層と右の列以外を操作できなくする。下に残る層も含む。 */
 function blockOutside(duel: HTMLElement, top: HTMLElement): void {
+  unblockOutside(duel)
+  const now = new Set<HTMLElement>()
   for (const child of duel.children) {
-    if (!(child instanceof HTMLElement)) continue
-    child.inert = child !== top && !child.matches(STAYS)
+    if (child instanceof HTMLElement && child !== top && !child.matches(STAYS)) now.add(child)
   }
   // 右の列の中のログは、手を置く先に加えない。
   const log = duel.querySelector<HTMLElement>('.log')
-  if (log !== null) log.inert = true
+  if (log !== null) now.add(log)
+  for (const node of now) node.inert = true
+  blocked.set(duel, now)
 }
 
 /** 描き直したあとに呼ぶ。手を置き直し、ダイアログが開いていれば外を操作できなくする。 */
@@ -230,6 +252,7 @@ export function settleFocus(root: HTMLElement, before: FocusBefore): void {
   }
 
   const layers = layersOf(duel)
+  if (layers.length === 0) unblockOutside(duel)
   const top = layers.at(-1)
   const ids = layers.map(idOf)
   const previous = before.top
@@ -238,8 +261,9 @@ export function settleFocus(root: HTMLElement, before: FocusBefore): void {
     blockOutside(duel, top)
     const id = idOf(top)
     if (previous?.id === id) {
-      // 同じダイアログの描き直し。手を同じ要素へ戻す。先頭へは戻さない。
-      focusInLayer(top, previous.key)
+      // 同じダイアログの描き直し。手が層の中に残っていれば、そのまま。外れていたら、同じ要素へ戻す。先頭へは戻さない。
+      const active = document.activeElement
+      if (!(active instanceof HTMLElement && top.contains(active) && active !== top)) focusInLayer(top, previous.key)
     } else if (before.layers.includes(id)) {
       // 上の層が閉じて、下の層が出てきた。「キャンセル」なら、上の層を開く前の手の位置へ戻す。
       const opener = previous === undefined ? undefined : openers.get(previous.id)
@@ -275,5 +299,8 @@ export function settleFocus(root: HTMLElement, before: FocusBefore): void {
     return
   }
 
-  if (before.board !== undefined) restoreBoardFocusNearby(duel, before.board)
+  // 手が盤面の中に残っていれば、そのまま。置き換わった要素から外れた時（手が `body` に落ちた時）だけ戻す。
+  const active = document.activeElement
+  const stays = active instanceof HTMLElement && active !== document.body && duel.contains(active)
+  if (before.board !== undefined && !stays) restoreBoardFocusNearby(duel, before.board)
 }

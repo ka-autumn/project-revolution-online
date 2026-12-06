@@ -71,7 +71,7 @@ export interface BoardPicking {
   readonly onHidden?: (at: WireCardPosition) => void
   /**
    * 押せるもの以外のところが押された。カードを選んでいる間だけ渡され、選びかけを外す（#249）。
-   * 何を押せるかはここで決定しない（`render.ts` の `keepsPicking` が DOM のクラスや属性で見分ける）。
+   * 何を押せるかはここで決定しない（`duel-screen.tsx` の `keepsPicking` が DOM のクラスや属性で見分ける）。
    */
   readonly onBlank?: () => void
 }

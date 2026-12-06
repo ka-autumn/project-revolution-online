@@ -75,7 +75,7 @@ describe('覚え先（描き直しをまたぐ）', () => {
     const store = areaPointerStore()
     store.send(cursorIn(at(1, 1)))
 
-    // 描き直しは、覚え先をそのまま次の描く関数へ渡す。要素は作り直されるが、位置は残る。
+    // 描き直しは、覚え先をそのまま次の描く関数へ渡す。描き直しで要素が入れ替わっても、位置は残る。
     expect(highlightedSquares(store.read(), AREA_SQUARES)).toEqual(row(1))
     expect(highlightedSquares(store.read(), AREA_SQUARES)).toEqual(row(1))
 

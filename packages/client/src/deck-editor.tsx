@@ -36,7 +36,7 @@ export interface DeckEditorHandlers extends Pick<LobbyHandlers, 'onFormat' | 'on
   readonly onEditName: (name: string) => void
   /** Enter で決定する。 */
   readonly onEditNameCommit: (name: string) => void
-  /** 入力欄を離れて決定する。離れたきっかけのボタンの操作が済むまで、描き直しを待つ（呼ぶ側）。 */
+  /** 入力欄を離れて決定する。離れたきっかけがほかのボタンの押下でも、そのボタンは描き直しをまたいで残るので、すぐに描き直してよい（呼ぶ側）。 */
   readonly onEditNameLeave: (name: string) => void
   /** Esc でやめる。打ち込みかけは捨てる。 */
   readonly onEditNameCancel: () => void

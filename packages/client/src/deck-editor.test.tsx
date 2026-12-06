@@ -97,7 +97,7 @@ function mountEditor() {
   document.body.append(root)
 
   return (view: DeckEditorView): void =>
-    showScreen(root, { kind: 'かたまり', component: <DeckEditor view={view} handlers={handlers} makerCatalog={{}} expansionCodes={{}} />, build: () => {} })
+    showScreen(root, { kind: '画面', component: <DeckEditor view={view} handlers={handlers} makerCatalog={{}} expansionCodes={{}} /> })
 }
 
 const itemOf = (name: string): HTMLElement => root.querySelector<HTMLElement>(`.pool__item .card[aria-label^="${name}（"]`)!.parentElement!

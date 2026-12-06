@@ -1,5 +1,5 @@
 import type { CardId, MakerCatalog, WireCandidate } from '@revolution/engine'
-import { useState } from 'preact/hooks'
+import { useRef } from 'preact/hooks'
 
 import { BoardCard, cardKeyOf, labelWhileLocked, pressableAttributes } from './board-card.js'
 import { isPickable } from './board-picking.js'
@@ -8,8 +8,6 @@ import { ListDetail, SheetDetail } from './card-detail.js'
 import { ChoiceButton } from './choice-button.js'
 import { INITIAL_FOCUS_ATTRIBUTE } from './dialog-focus.js'
 import type { MayView } from './input-model.js'
-import { KEEP_SCROLL } from './keep-attributes.js'
-import { dataAttributeNameOf } from './phone.js'
 import { nextPickerId, Picker, useLayerKeys, useSenderLock } from './picker.js'
 import { answersOnlyByDeclining, dimsUnselectable } from './view-model.js'
 import type { CardView, ShownCardView, ZoneView } from './view-model.js'
@@ -121,8 +119,9 @@ export function ChooseZoneList({ zones, whose, picking, handlers, phone, sent = 
   readonly sent?: boolean | undefined
   readonly makerCatalog: MakerCatalog
 }) {
-  // 見出しの `id` は、一覧の問いの文の `id` より先に取る。
-  const [titleIds] = useState(() => zones.map(() => nextPickerId('picker-zone')))
+  // 見出しの `id` は、一覧の問いの文の `id` より先に取る。ゾーンごとに 1 つ取得し、ゾーンが増減しても、残るゾーンは同じ値のままにする。
+  const titleIdOf = useRef(new Map<string, string>())
+  for (const zone of zones) if (!titleIdOf.current.has(zone.zone)) titleIdOf.current.set(zone.zone, nextPickerId('picker-zone'))
   const onClose = (): void => {
     if (!lock.isSent()) handlers.onClose()
   }
@@ -177,10 +176,10 @@ export function ChooseZoneList({ zones, whose, picking, handlers, phone, sent = 
       detail={<ListDetail card={phone.shown} makerCatalog={makerCatalog} />}
       // 見出しで分けた並びを、カードの並びの代わりに置く（カードの並びの箱は、各ゾーンの中にある）。
       list={
-        <div class="picker__zones" {...{ [dataAttributeNameOf(KEEP_SCROLL)]: '払う一覧' }}>
-          {zones.map((zone, at) => (
-            <section key={zone.zone} class="picker__section" data-zone={zone.zone} role="group" aria-labelledby={titleIds[at]}>
-              <h3 class="picker__section-title" id={titleIds[at]}>
+        <div class="picker__zones">
+          {zones.map((zone) => (
+            <section key={zone.zone} class="picker__section" data-zone={zone.zone} role="group" aria-labelledby={titleIdOf.current.get(zone.zone)}>
+              <h3 class="picker__section-title" id={titleIdOf.current.get(zone.zone)}>
                 {zoneNameOf(zone)}
               </h3>
               <div class="picker__cards">{zone.cards.map(rowOf)}</div>
@@ -294,7 +293,7 @@ export function ChoosePicker({ asking, candidates, cardOf, picked, mayDecline, m
           key={index}
           class={`picker__ability picker__ability--押せる${isPicked ? ' picker__ability--選択中' : ''}`}
           aria-label={labelWhileLocked(`${label}${how}`, lock.sent)}
-          // 乗せた・フォーカスした札の発生源のカードを、右の列の詳細に表示する（`render.ts` の `wireCardDetailHover`）。
+          // 乗せた・フォーカスした札の発生源のカードを、右の列の詳細に表示する（`duel-screen.tsx` の `useCardDetail`）。
           // 何をする能力かは通信に含まれないので、表示できるのはカードのテキストまでである。
           data-card-id={candidate.source}
           {...pressableAttributes(pick)}
@@ -607,9 +606,6 @@ export function ShownPicker({ title, asking, shown, confirmIndex, picked, mayDec
       lead={asking}
       sending={lock.sent}
       detail={phone !== undefined && <ListDetail card={phone.shown} makerCatalog={makerCatalog} />}
-      // カードを押すと選びかけのマークが変化して描き直す。数十枚の山札を押すたびに先頭へ戻らないよう、
-      // スクロールした位置を戻す（`KEEP_SCROLL`）。相手の手札の確認も同じ部品である。
-      listAttributes={{ [dataAttributeNameOf(KEEP_SCROLL)]: '見せる一覧' }}
       foot={
         <>
           {mayDecline && (

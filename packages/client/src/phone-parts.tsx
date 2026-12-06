@@ -116,8 +116,7 @@ export function usePhoneTabpanelRef<T extends HTMLElement>(phone: PhoneControl |
 }
 
 /**
- * 下からせり上がるシートにする属性。ダイアログとして名前を付ける。部品はこれを要素に広げて渡し、まだ
- * 命令的に組み立てている対戦画面は `markPhoneSheet` で同じものを付ける。
+ * 下からせり上がるシートにする属性。ダイアログとして名前を付ける。部品はこれを要素に広げて渡す。
  */
 export function phoneSheetAttributes(label: string) {
   return {
@@ -134,17 +133,6 @@ export function phoneSheetEscape(onClose: () => void, canEscape: () => boolean =
   return (event: KeyboardEvent): void => {
     if (event.key === 'Escape' && canEscape()) onClose()
   }
-}
-
-/**
- * 命令的に組み立てた要素（対戦画面のログ・行える手）を、下からせり上がるシートにする。対戦画面を部品へ
- * 移すプルリクエストで消す（ADR-0078）。
- */
-export function markPhoneSheet(sheet: HTMLElement, label: string, onClose: () => void, canEscape?: () => boolean): HTMLElement {
-  for (const [name, value] of Object.entries(phoneSheetAttributes(label))) sheet.setAttribute(name, String(value))
-  sheet.addEventListener('keydown', phoneSheetEscape(onClose, canEscape))
-
-  return sheet
 }
 
 /** シートの外を暗くした背面。押すと閉じる。 */

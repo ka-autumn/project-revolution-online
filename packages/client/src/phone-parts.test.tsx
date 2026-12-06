@@ -1,18 +1,19 @@
 // @vitest-environment happy-dom
+import { cleanup, fireEvent, render } from '@testing-library/preact'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { markPhoneSheet } from './phone-parts.js'
+import { phoneSheetAttributes, phoneSheetEscape } from './phone-parts.js'
 
-afterEach(() => document.body.replaceChildren())
+afterEach(cleanup)
 
-/* 対戦画面の「行える手」と「ログ」のシートは、命令的に組み立てた要素にこの関数で同じ性質を付ける。 */
-describe('対戦画面のシート（ADR-0034）', () => {
+/* 対戦画面の「行える手」と「ログ」のシートは、部品の要素へ同じ属性を広げて渡す。 */
+describe('シート（ADR-0034）', () => {
   const sheetOf = (canEscape?: () => boolean) => {
     const onClose = vi.fn()
-    const sheet = markPhoneSheet(document.createElement('div'), 'ログ', onClose, canEscape)
-    document.body.append(sheet)
+    const { container } = render(<section {...phoneSheetAttributes('ログ')} onKeyDown={phoneSheetEscape(onClose, canEscape)} />)
+    const sheet = container.firstElementChild as HTMLElement
 
-    return { sheet, onClose, escape: () => sheet.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) }
+    return { sheet, onClose, escape: () => fireEvent.keyDown(sheet, { key: 'Escape' }) }
   }
 
   it('名前の付いたダイアログになり、フォーカスを受け取れる', () => {

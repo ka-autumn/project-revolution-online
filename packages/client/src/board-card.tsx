@@ -10,7 +10,7 @@ import { keyOfPosition, primaryColorOf } from './view-model.js'
 import type { CardView } from './view-model.js'
 
 /*
- * 対戦画面のカード 1 枚（枠と面、ADR-0027・ADR-0078）。盤面（`render.ts` の橋渡し）と、盤面の上に
+ * 対戦画面のカード 1 枚（枠と面、ADR-0027・ADR-0078）。盤面（`duel-board.tsx`）と、盤面の上に
  * 重ねる一覧（`duel-pickers.tsx`）の両方が使う。押せるかどうかのクラス・属性は、枠の要素に付ける。
  */
 
@@ -46,6 +46,10 @@ export interface BoardCardProps {
   readonly onPress?: (() => void) | undefined
   /** 返事を待っていて押せない。読み上げの名前から「（押せます）」を外す。 */
   readonly locked?: boolean | undefined
+  /** 枠の要素に付けるカスタムプロパティ（手札の扇の傾きなど）。 */
+  readonly style?: Readonly<Record<string, string>> | undefined
+  /** 絵だけの飾りにする。識別子・読み上げの名前・フォーカスの止まる先を持たない（スマートフォンの帯の絵）。 */
+  readonly decorative?: boolean | undefined
 }
 
 /** 読み上げの名前を、返事を待つ間のものにする。選びかけの「（選択中）」は残す。 */
@@ -56,7 +60,7 @@ export function labelWhileLocked(label: string | undefined, locked: boolean | un
 const classesOf = (base: string, extra: BoardCardProps['extraClasses']): string =>
   [base, ...(extra ?? []).filter((each): each is string => typeof each === 'string')].join(' ')
 
-export function BoardCard({ card, makerCatalog, picking, options, extraClasses, label, onPress, locked }: BoardCardProps) {
+export function BoardCard({ card, makerCatalog, picking, options, extraClasses, label, onPress, locked, style, decorative }: BoardCardProps) {
   const pickable = isPickable(card, picking)
   const press = onPress === undefined ? undefined : pressableAttributes(onPress)
   const disabled = locked === true && press !== undefined ? 'true' : undefined
@@ -71,6 +75,7 @@ export function BoardCard({ card, makerCatalog, picking, options, extraClasses, 
     return (
       <div
         class={classesOf(base, extraClasses)}
+        style={style}
         aria-label={labelWhileLocked(spoken, locked)}
         // 押せる裏向きのカードは、キーボードでも押せる（ADR-0033）。
         {...(onHidden === undefined
@@ -99,15 +104,17 @@ export function BoardCard({ card, makerCatalog, picking, options, extraClasses, 
   const how = picked ? '（選択中）' : pickable ? '（押せます）' : hasPressable(picking) ? '（押せません）' : ''
   const spoken = label ?? `${card.controlledBy}の${card.name}${how}`
   const onClick = pickable && picking !== undefined ? () => picking.onCard(card.id) : undefined
+  // 絵だけの飾りは、識別子・名前・止まる先を持たない。詳細の取得元にも、押す先にもならない。
+  const decorativeAttributes =
+    decorative === true ? { 'aria-hidden': 'true' as const } : { 'data-card-id': card.id, tabIndex: 0, 'aria-label': labelWhileLocked(spoken, locked) }
 
   return (
     <div
       class={classesOf(`card card--${card.orientation} card--${card.controlledBy}${modified}${state} ${color}`, extraClasses)}
-      // 乗せた・フォーカスしたカードをカードの詳細に表示するための手がかり（`render.ts` の `wireCardDetailHover`）。
-      data-card-id={card.id}
-      // キーボードでも詳細を表示できるようにする。マウスを乗せるだけの形にすると、操作できない人がいる。
-      tabIndex={0}
-      aria-label={labelWhileLocked(spoken, locked)}
+      // 乗せた・フォーカスしたカードをカードの詳細に表示するための手がかり（`duel-screen.tsx` の `useCardDetail`）。
+      // キーボードでも詳細を表示できるようにするため、止まる先にする。マウスを乗せるだけの実装にすると、操作できない人がいる。
+      {...decorativeAttributes}
+      style={style}
       onClick={onClick}
       {...press}
       aria-disabled={disabled}

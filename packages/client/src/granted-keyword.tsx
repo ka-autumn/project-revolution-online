@@ -37,11 +37,16 @@ function Keyword({ keyword, granted }: { readonly keyword: PlanKeyword; readonly
 }
 
 /** キーワード能力のアイコンの並び。`granted` は、そのうち与えられたもの。持たなければ何も描かない。 */
-export function Keywords({ keywords, granted = [] }: { readonly keywords: readonly PlanKeyword[]; readonly granted?: readonly PlanKeyword[] | undefined }) {
+export function Keywords({ keywords, granted = [], className }: {
+  readonly keywords: readonly PlanKeyword[]
+  readonly granted?: readonly PlanKeyword[] | undefined
+  /** 追加するクラス（山札の下に大きく並べる時など）。 */
+  readonly className?: string | undefined
+}) {
   if (keywords.length === 0) return null
 
   return (
-    <span class="keywords">
+    <span class={className === undefined ? 'keywords' : `keywords ${className}`}>
       {keywords.map((keyword) => <Keyword keyword={keyword} granted={granted.includes(keyword)} />)}
     </span>
   )
