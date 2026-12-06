@@ -3912,7 +3912,7 @@ function apply() {
   if (want) renderDetail(document.querySelector(`.square .card[data-name="${want}"], .card[data-name="${want}"]`))
 }
 // エリアを選んでいる間、カーソルを載せた・フォーカスしたスクエアと同じエリアの 3 つをまとめて強調する
-// （実装は `area-highlight.ts` の決め方と `render.ts` の `areaHighlightOf`）。後から動いたほうのエリアだけを強調し、
+// （実装は `area-highlight.ts` の決め方）。後から動いたほうのエリアだけを強調し、
 // 後から動いたほうが離れたら、もう一方がまだ押せるエリアのスクエアにあればそちらに戻る。
 const areaPointer = { cursor: null, focus: null, latest: null }
 function clearAreaPointer() {

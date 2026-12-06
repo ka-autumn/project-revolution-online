@@ -1,12 +1,11 @@
 import type { PlanKeyword } from '@revolution/engine'
 
-import { renderDetachedElement } from './detached-render.js'
 import { grantedKeywordText } from './view-model.js'
 import type { GrantedAbilityView } from './view-model.js'
 
 /**
  * 与えられたキーワード能力の表示（ADR-0073）。アイコンと、カードの詳細に追加する行を組み立てる。
- * 盤面の描画（`render.ts`）から切り出してあるのは、読み上げの文を、DOM を組み立てて確認するため。
+ * 盤面の描画から切り出してあるのは、読み上げの文を、DOM を描いて確認するため。
  */
 
 /** 太い十字（10 × 10 の中の、腕の太さ 2.8 の十字）。 */
@@ -28,7 +27,7 @@ function CrossMark() {
  * キーワード能力のアイコン 1 つ。与えられた能力は、書かれたものと見分けるため、右下に「＋」の宝石を付ける
  * （スタイルは `style.css`）。読み上げでは「（与えられた能力）」を添える。
  */
-function Keyword({ keyword, granted }: { readonly keyword: PlanKeyword; readonly granted: boolean }) {
+export function Keyword({ keyword, granted }: { readonly keyword: PlanKeyword; readonly granted: boolean }) {
   return (
     <span class={`keyword keyword--${keyword}${granted ? ' keyword--与えられた' : ''}`} role="img" aria-label={granted ? `${keyword}（与えられた能力）` : keyword}>
       <span class="">{keyword}</span>
@@ -68,16 +67,6 @@ export function GrantedParagraphs({ granted }: { readonly granted: readonly Plan
       ))}
     </>
   )
-}
-
-/** `Keyword` の橋渡し（ADR-0078）。 */
-export function keywordElement(keyword: PlanKeyword, granted = false): HTMLElement {
-  return renderDetachedElement(<Keyword keyword={keyword} granted={granted} />)
-}
-
-/** `Keywords` の橋渡し。持たなければ `undefined`。 */
-export function keywordsElement(keywords: readonly PlanKeyword[], granted: readonly PlanKeyword[] = []): HTMLElement | undefined {
-  return keywords.length === 0 ? undefined : renderDetachedElement(<Keywords keywords={keywords} granted={granted} />)
 }
 
 /**

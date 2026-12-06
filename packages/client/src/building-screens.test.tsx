@@ -318,11 +318,8 @@ describe('レシピの一覧とレシピの部品', () => {
 })
 
 describe('確認と共有のダイアログの部品', () => {
-  /** `#board` の中身を、かたまりの境目を外して上から並べる。 */
-  const boardOrder = (): string[] =>
-    [...root.children]
-      .flatMap((node) => (node.classList.contains('screen-chunk') ? [...node.children] : [node]))
-      .map((node) => node.classList[0]!)
+  /** `#board` の中身を、上から並べる。 */
+  const boardOrder = (): string[] => [...root.children].map((node) => node.classList[0]!)
 
   it('ロビーの上に開いたダイアログは、#board の中でロビーより前に来る', () => {
     start()

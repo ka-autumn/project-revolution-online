@@ -1,10 +1,9 @@
-import { configureCardMetadata } from './render.js'
 import { SHARE_PATH_PREFIX } from '@revolution/engine'
 import type { PublicShare, ShareKey } from '@revolution/engine'
 import { connect } from './connection.js'
 import { copyOutcomeOf, publicCardSections, rememberPendingShare } from './recipe.js'
 import type { CopyState } from './recipe.js'
-import { publicShareElement, publicShareLoadingElement, publicShareNotFoundElement } from './render.js'
+import { PublicShareLoading, PublicShareNotFound, PublicShareView } from './public-share-screen.js'
 import { showScreen } from './screen-root.js'
 
 export interface PublicShareMountOptions {
@@ -59,16 +58,12 @@ export async function loadPublicShare(serverOrigin: string, key: ShareKey): Prom
  * 人全員にこれを引き受けさせないため、繋ぐのはコピーする意思がある人だけにする。
  */
 export async function mountPublicShare(root: HTMLElement, options: PublicShareMountOptions): Promise<void> {
-  // ふだんの画面と同じく根の部品を通して表示する（ADR-0078）。要素は組み立ての中で作成する。
-  // 外で作成すると、投げても根の部品が受け止められない。
-  const show = (build: () => HTMLElement): void =>
-    showScreen(root, { kind: 'かたまり', build: (chunk) => chunk.replaceChildren(build()) })
-
-  show(publicShareLoadingElement)
+  // ふだんの画面と同じく根の部品を通して表示する（ADR-0078）。
+  showScreen(root, { kind: '画面', component: <PublicShareLoading /> })
 
   const loaded = await loadPublicShare(options.serverOrigin, options.key)
   if (loaded.kind === '開けなかった') {
-    show(publicShareNotFoundElement)
+    showScreen(root, { kind: '画面', component: <PublicShareNotFound /> })
     return
   }
 
@@ -76,16 +71,26 @@ export async function mountPublicShare(root: HTMLElement, options: PublicShareMo
   let copyState: CopyState = { kind: '未着手' }
 
   function render(): void {
-    show(() => {
-      configureCardMetadata(share.makers ?? {})
-      const onLogin = (): void => rememberPendingShare(sessionStorage, options.key)
-      return publicShareElement(share, publicCardSections(share.cards), options.signInUrl, onLogin, copyState, startCopy)
+    const onLogin = (): void => rememberPendingShare(sessionStorage, options.key)
+    showScreen(root, {
+      kind: '画面',
+      component: (
+        <PublicShareView
+          share={share}
+          sections={publicCardSections(share.cards)}
+          makers={share.makers ?? {}}
+          signInUrl={options.signInUrl}
+          onLogin={onLogin}
+          copyState={copyState}
+          onCopy={startCopy}
+        />
+      ),
     })
   }
 
   /**
    * 押された時に初めて繋ぐ（ADR-0022、#197）。`shareId` は `share.share`——未ログインでは
-   * `undefined` で、その場合はボタン自体を出さない（`render.ts` の `publicShareElement`）ので
+   * `undefined` で、その場合はボタン自体を出さない（`public-share-screen.tsx` の `PublicShareCopy`）ので
    * ここが呼ばれることはない。
    */
   function startCopy(): void {

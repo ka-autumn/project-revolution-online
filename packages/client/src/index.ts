@@ -1,4 +1,3 @@
-import { configureCardMetadata } from './render.js'
 import { areaPointerStore } from './area-highlight.js'
 import type { AreaPointerStore } from './area-highlight.js'
 import { MAX_ATTEMPTS, connect, connectingLink } from './connection.js'
@@ -160,7 +159,7 @@ import { StatusLine } from './status-line.js'
  * 行える手はサーバが盤面と一緒に送る。ロビーでのデッキの判定は、その範囲の外である（ADR-0029）。
  *
  * 4 つに分けている。届いたものを畳む純粋な関数（`session.ts`）、それを画面に出す値にする
- * 純粋な関数（`view-model.ts`）、DOM にするところ（画面の部品と `render.ts`）、そしてソケットを張って
+ * 純粋な関数（`view-model.ts`）、DOM にするところ（画面の部品）、そしてソケットを張って
  * この 3 つを繋ぐところ（ここ）である。テストがあるのは前の 2 つまでで、DOM を触る層は
  * 薄く保っている。
  */
@@ -813,7 +812,6 @@ function duelOf(
   phone: PhoneControl | undefined,
 ): ComponentChild {
   const makerCatalog = session.makers ?? {}
-  configureCardMetadata(makerCatalog)
 
   // 繋がっていない間は打てない。送っても捨てられる（`connection.ts`）ので、押せる状態で表示しない。
   // 盤面は表示したままにする。見えているものは切れる前にサーバから届いたもので、読む分には

@@ -8,12 +8,12 @@ import { autoLabelsOf, cardDetailOf, deckRows, levelBreakdownOf, poolRows, starT
 import type { DeckDraft } from './deck-builder.js'
 import { DeckEditor } from './deck-editor.js'
 import type { DeckEditorHandlers, DeckEditorView } from './deck-editor.js'
-import { renderDetachedElement } from './detached-render.js'
 import { settlePhoneFocus } from './phone-focus.js'
 import { initialPhone } from './phone.js'
 import type { PhoneControl } from './phone.js'
 import { emptyFilter, filterChoicesOf, filterPool } from './pool-filter.js'
 import { removeScreen, showScreen } from './screen-root.js'
+import { renderDetachedElement } from './test-support.js'
 
 // デッキ構築の部品（ADR-0028・ADR-0078）。要素が描き直しをまたいで残ることを確認する。
 
@@ -252,7 +252,7 @@ describe('デッキ構築の部品', () => {
     draw(viewOf())
     expect(watching.size).toBe(1)
 
-    showScreen(root, { kind: 'かたまり', build: () => {} })
+    showScreen(root, { kind: '一行', text: '次の画面' })
 
     expect(watching.size).toBe(0)
   })

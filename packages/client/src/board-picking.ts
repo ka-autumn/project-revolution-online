@@ -5,7 +5,7 @@ import { keyOfPosition } from './view-model.js'
 import type { CardView } from './view-model.js'
 
 /*
- * 盤面をクリックして操作するための手がかり（#94）。盤面（`render.ts`）と、盤面の上に重ねる層の
+ * 盤面をクリックして操作するための手がかり（#94）。盤面（`duel-board.tsx`）と、盤面の上に重ねる層の
  * 部品（`board-card.tsx`・`duel-pickers.tsx`）の両方が使う。
  */
 

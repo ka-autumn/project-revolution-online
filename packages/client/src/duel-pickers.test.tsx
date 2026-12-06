@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChooseZoneList, ChoosePicker, MayDialog, SeriesPicker, ShownPicker, ViewPile } from './duel-pickers.js'
 import type { ChoosePickerHandlers, SeriesPickerHandlers } from './duel-pickers.js'
 import { faceUpCards } from './layer-test-support.js'
-import { renderDetachedElement } from './detached-render.js'
+import { renderDetachedElement } from './test-support.js'
 import type { ZoneView } from './view-model.js'
 
 const handlersOf = (): ChoosePickerHandlers => ({ onPick: vi.fn(), onConfirm: vi.fn(), onDecline: vi.fn(), onRewind: vi.fn(), onCancel: vi.fn() })
