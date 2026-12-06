@@ -100,12 +100,28 @@ test('対人戦で、演出は両方の画面に表示され、表示してい�
   await expect(a.locator('.actions__list, .actions__none').first()).toBeVisible()
 })
 
+/**
+ * ページの時計を止める。始まりの演出はタイマーで消えるので、止めておけば、こちらが進めるまで
+ * 演出が表示されたままになる。実際の経過時間に頼らずに、演出の間と、演出が消える描き直しを確認できる。
+ */
+async function freezeClock(page: Page): Promise<void> {
+  await page.clock.install()
+  await page.clock.pauseAt(new Date(Date.now() + 1000))
+}
+
+/** 演出のタイマーを進めて、演出の切り替わりによる描き直しを起こす。最初の演出は最長 2 秒で消える。 */
+async function advanceOpening(page: Page): Promise<void> {
+  await page.clock.runFor(2500)
+}
+
 /** 始まりの演出が表示されている間に手札のカードを表示し、演出で描き直されている間の、詳細を確認する土台。 */
 async function startDuelDuringOpening(page: Page): Promise<{ card: ReturnType<Page['locator']>; name: string }> {
+  await freezeClock(page)
   await startCpuDuel(page)
   const card = page.locator('.hand--自分 .card').first()
   await expect(card).toBeVisible()
-  expect(await page.locator('.overlay-layer').count()).toBeGreaterThan(0)
+  // 時計を止めてあるので、演出は進めるまで消えない。
+  await expect(page.locator('.overlay-layer')).not.toHaveCount(0)
   const name = (await card.locator('.card__name').first().innerText()).trim()
   // 描き直しが起きた件数を、DOM の変更の件数として取得する。
   await page.evaluate(() => {
@@ -136,7 +152,7 @@ test('キーボードで手札のカードに手を置いた後、演出で描�
     }).observe(document.querySelector('.detail')!, { childList: true, characterData: true, subtree: true })
   })
 
-  await page.waitForTimeout(2500)
+  await advanceOpening(page)
 
   expect(await redrawCount(page)).toBeGreaterThan(before)
   await expect(page.locator('.detail')).toContainText(name)
@@ -154,7 +170,7 @@ test('マウスを手札のカードに乗せて外へ出した後、演出で�
   await expect(page.locator('.detail')).toContainText(name)
   const before = await redrawCount(page)
 
-  await page.waitForTimeout(2500)
+  await advanceOpening(page)
 
   expect(await redrawCount(page)).toBeGreaterThan(before)
   await expect(page.locator('.detail')).toContainText(name)
@@ -164,11 +180,12 @@ test('マウスを手札のカードに乗せて外へ出した後、演出で�
 test('操作ログを途中までスクロールしている時に、演出で描き直されても、位置が戻らない', async ({ browser }) => {
   // 画面を低くして、ログをはみ出させる。
   const page = await join(browser, SCENARIO_SERVER, { viewport: { width: 1280, height: 520 } })
+  await freezeClock(page)
   await startCpuDuel(page)
   const list = page.locator('.log__list')
   await expect(list).toBeVisible()
-  // 始まりの演出が表示されている間は、手を触れなくても描き直しが続く。その間にスクロールして測る。
-  expect(await page.locator('.overlay-layer').count()).toBeGreaterThan(0)
+  // 時計を止めてあるので、始まりの演出は進めるまで消えない。その間にスクロールして測り、あとで演出を進めて描き直す。
+  await expect(page.locator('.overlay-layer')).not.toHaveCount(0)
   expect(await list.evaluate((node) => node.scrollHeight - node.clientHeight)).toBeGreaterThan(40)
   await list.evaluate((node) => {
     node.scrollTop = 40
@@ -182,7 +199,7 @@ test('操作ログを途中までスクロールしている時に、演出で�
     }).observe(document.body, { childList: true, subtree: true, attributes: true })
   })
 
-  await page.waitForTimeout(2500)
+  await advanceOpening(page)
 
   expect(await redrawCount(page)).toBeGreaterThan(0)
   // 演出の間にログの行が増えると、ブラウザが見えている行を保つために位置を送るので、同じ値ではなく、戻っていないことを確認する。
