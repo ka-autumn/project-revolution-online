@@ -56,7 +56,7 @@ export interface DuelScreenProps {
   readonly ownName: string
   readonly opponentName: string
   readonly makerCatalog: MakerCatalog
-  /** 操作するところの中身（見出し・フェイズの下）。部屋を出る口まで含める。スマートフォンの開く口は含めない。 */
+  /** 操作するところの中身（見出し・フェイズの下）。部屋を出るボタンまで含める。スマートフォンの開くボタンは含めない。 */
   readonly controls: ComponentChildren
   /** スマートフォンの操作の帯に出す、行える手の数。 */
   readonly actionCount: number
@@ -113,8 +113,7 @@ function useCardDetail(
   const latest = useRef({ cardsById, defaultId })
   latest.current = { cardsById, defaultId }
 
-  // 描くたびに、詳細を既定のカードへ戻し（`store` の乗せたカードは、親が新しく描くたびに捨ててある）、
-  // 詳細に出しているカードの枠へ印を付け直す。
+  // 描くたびに、詳細に表示しているカード（乗せたカード、無ければ既定のカード）の枠へマークを付け直す。
   useLayoutEffect(() => {
     const node = root.current
     if (node === null || !enabled) return
@@ -186,7 +185,7 @@ function useCardDetail(
   }, [enabled, clickMode, root, store])
 }
 
-/** 詳細に出しているカードの枠（盤面・手札・一覧のどこにあっても）に印を付ける。 */
+/** 詳細に出しているカードの枠（盤面・手札・一覧のどこにあっても）にマークを付ける。 */
 function markShown(root: HTMLElement, id: CardId | undefined): void {
   for (const marked of root.querySelectorAll('.card--詳細中')) marked.classList.remove('card--詳細中')
   if (id === undefined) return
@@ -201,7 +200,7 @@ function markShown(root: HTMLElement, id: CardId | undefined): void {
  * 光っているスクエアの中のユニットには付けない。置き先のスクエアなら、押すとそのスクエアに置く手になる。
  * エリアのスクエアなら、押すとそのスクエアのシートが開き、ユニットの詳細はそのシートが出す。
  *
- * 押された時に、押せるかどうかを引き直す。カードは描き直しをまたいで残り、押せるかどうかは変わるため。
+ * 押された時に、押せるかどうかを引き直す。カードは描き直しをまたいで残り、押せるかどうかは変化するため。
  */
 function usePhoneCardTap(root: { readonly current: HTMLElement | null }, phone: PhoneControl | undefined): void {
   const latest = useRef(phone)
@@ -241,7 +240,7 @@ function usePhoneCardTap(root: { readonly current: HTMLElement | null }, phone: 
   }, [enabled, root])
 }
 
-/** 見る・選ぶの層と確認の問いの、開いた単位を見分ける印を DOM に付ける（`dialog-focus.ts` の `markDialog`）。 */
+/** 見る・選ぶの層と確認の問いの、開いた単位を見分ける属性を DOM に付ける（`dialog-focus.ts` の `markDialog`）。 */
 function useLayerMarks(root: { readonly current: HTMLElement | null }, sources: readonly object[]): void {
   useLayoutEffect(() => {
     const layers = [...(root.current?.querySelectorAll<HTMLElement>(':scope > .picker, :scope > .dialog') ?? [])]
@@ -262,9 +261,12 @@ export function DuelScreen(props: DuelScreenProps) {
   const { view, phone, sheet } = props
   const root = useRef<HTMLElement>(null)
   const [store] = useState(newDetailStore)
-  // 親が新しく描くたびに、詳細は既定のカードへ戻す。乗せたカードを忘れる。
-  store.hover = undefined
-  store.source = undefined
+  // 乗せた・フォーカスしたカードが盤面に残っている間は、描き直しをまたいで詳細にそのカードを表示し続ける。
+  // 盤面から無くなったら忘れて、既定のカードへ戻す。
+  if (store.hover !== undefined && !props.cardsById.has(store.hover)) {
+    store.hover = undefined
+    store.source = undefined
+  }
 
   const defaultId = props.detailDefault ?? props.picking?.picked
   const closeSheet = (): void => phone?.send({ kind: '対戦のシートを閉じる' })
@@ -272,7 +274,7 @@ export function DuelScreen(props: DuelScreenProps) {
   useCardDetail(root, store, phone === undefined, props.clickMode, props.cardsById, defaultId)
   usePhoneCardTap(root, phone)
   useLayerMarks(root, props.layerSources)
-  // 盤面のキーボードの止まる先は、描くたびに置き直す。矢印キーなどの受け口は、1 回だけ付ける。
+  // 盤面のキーボードの止まる先は、描くたびに置き直す。矢印キーなどのリスナーは、1 回だけ付ける。
   useLayoutEffect(() => {
     if (root.current !== null) applyBoardTabStops(root.current, props.clickMode)
   })
@@ -292,12 +294,12 @@ export function DuelScreen(props: DuelScreenProps) {
         <Phases phases={view.phases} />
         <div class="controls__actions">
           {props.controls}
-          {/* 操作の帯には、優先権の 1 行・一番よく押す手のボタンと、一覧を開く口だけを出す。 */}
+          {/* 操作の帯には、優先権の 1 行・一番よく押す手のボタンと、一覧を開くボタンだけを表示する。 */}
           {phone !== undefined && sheet !== '行える手' && (
             <PhoneOpen label={`行える手（${props.actionCount}）`} className="phone-actions-open" sheet="行える手" phone={phone} />
           )}
         </div>
-        {/* 操作パネルがそのままシートになる（見た目は `style.css`）。閉じる口は一番下に置く。 */}
+        {/* 操作パネルがそのままシートになる（見た目は `style.css`）。閉じるボタンは一番下に置く。 */}
         {phone !== undefined && sheet === '行える手' && <PhoneClose label="閉じる" onClose={closeSheet} />}
       </section>
       <PlayerPanel side={view.own} name={props.ownName} picking={props.picking} />

@@ -77,13 +77,18 @@ export async function releasePlayers(): Promise<void> {
 
 export interface PlayerOptions {
   readonly viewport?: { readonly width: number; readonly height: number }
+  /** 触って操作する端末として開く（`tap` を使えるようにする）。 */
+  readonly touch?: boolean
   /** 画面を開く前に行う準備。 */
   readonly prepare?: (page: Page) => Promise<void>
 }
 
 /** 別のコンテキストで、ログイン済みの人として画面を開き、ロビーに着く。 */
 export async function join(browser: Browser, server: GameServer, options: PlayerOptions = {}): Promise<Page> {
-  const context = await browser.newContext(options.viewport === undefined ? {} : { viewport: options.viewport })
+  const context = await browser.newContext({
+    ...(options.viewport === undefined ? {} : { viewport: options.viewport }),
+    ...(options.touch === true ? { hasTouch: true } : {}),
+  })
   opened.push(context)
   // Cookie はポートを区別しないので、`localhost` に置けば対戦サーバとの握手に付く。
   await context.addCookies([{ name: SESSION_COOKIE, value: takeSession(server), domain: 'localhost', path: '/' }])

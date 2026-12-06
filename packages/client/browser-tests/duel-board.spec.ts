@@ -99,3 +99,93 @@ test('対人戦で、演出は両方の画面に表示され、表示してい�
   await expect(a.locator('.overlay-layer')).toHaveCount(0, { timeout: 15_000 })
   await expect(a.locator('.actions__list, .actions__none').first()).toBeVisible()
 })
+
+/** 始まりの演出が表示されている間に手札のカードを出し、演出で描き直されている間の、詳細を確認する土台。 */
+async function startDuelDuringOpening(page: Page): Promise<{ card: ReturnType<Page['locator']>; name: string }> {
+  await startCpuDuel(page)
+  const card = page.locator('.hand--自分 .card').first()
+  await expect(card).toBeVisible()
+  expect(await page.locator('.overlay-layer').count()).toBeGreaterThan(0)
+  const name = (await card.locator('.card__name').first().innerText()).trim()
+  // 描き直しが起きた件数を、DOM の変更の件数として取得する。
+  await page.evaluate(() => {
+    const seen = { redraws: 0 }
+    Object.assign(window, { redrawSeen: seen })
+    new MutationObserver(() => {
+      seen.redraws += 1
+    }).observe(document.body, { childList: true, subtree: true })
+  })
+
+  return { card, name }
+}
+
+const redrawCount = (page: Page): Promise<number> => page.evaluate(() => (window as unknown as { redrawSeen: { redraws: number } }).redrawSeen.redraws)
+
+test('キーボードで手札のカードに手を置いた後、演出で描き直されても、詳細はそのカードのまま', async ({ browser }) => {
+  const page = await join(browser, SCENARIO_SERVER, { viewport: { width: 1280, height: 800 } })
+  const { card, name } = await startDuelDuringOpening(page)
+  await card.focus()
+  await expect(page.locator('.detail')).toContainText(name)
+  const before = await redrawCount(page)
+  // 詳細は読み上げの領域（aria-live）なので、描き直しのたびに中身が変化すると読み上げが起きる。中身の変化の件数を取得する。
+  await page.evaluate(() => {
+    const seen = { mutations: 0 }
+    Object.assign(window, { detailSeen: seen })
+    new MutationObserver((records) => {
+      seen.mutations += records.length
+    }).observe(document.querySelector('.detail')!, { childList: true, characterData: true, subtree: true })
+  })
+
+  await page.waitForTimeout(2500)
+
+  expect(await redrawCount(page)).toBeGreaterThan(before)
+  await expect(page.locator('.detail')).toContainText(name)
+  await expect(page.locator('.detail .detail__none')).toHaveCount(0)
+  expect(await page.evaluate(() => (window as unknown as { detailSeen: { mutations: number } }).detailSeen.mutations)).toBe(0)
+})
+
+test('マウスを手札のカードに乗せて外へ出した後、演出で描き直されても、詳細はそのカードのまま', async ({ browser }) => {
+  const page = await join(browser, SCENARIO_SERVER, { viewport: { width: 1280, height: 800 } })
+  const { card, name } = await startDuelDuringOpening(page)
+  await card.hover()
+  await expect(page.locator('.detail')).toContainText(name)
+  // カーソルが外れても詳細は保持される。外れたあとに描き直されても、既定へ戻らない。
+  await page.mouse.move(2, 2)
+  await expect(page.locator('.detail')).toContainText(name)
+  const before = await redrawCount(page)
+
+  await page.waitForTimeout(2500)
+
+  expect(await redrawCount(page)).toBeGreaterThan(before)
+  await expect(page.locator('.detail')).toContainText(name)
+  await expect(page.locator('.detail .detail__none')).toHaveCount(0)
+})
+
+test('操作ログを途中までスクロールしている時に、演出で描き直されても、位置が戻らない', async ({ browser }) => {
+  // 画面を低くして、ログをはみ出させる。
+  const page = await join(browser, SCENARIO_SERVER, { viewport: { width: 1280, height: 520 } })
+  await startCpuDuel(page)
+  const list = page.locator('.log__list')
+  await expect(list).toBeVisible()
+  // 始まりの演出が表示されている間は、手を触れなくても描き直しが続く。その間にスクロールして測る。
+  expect(await page.locator('.overlay-layer').count()).toBeGreaterThan(0)
+  expect(await list.evaluate((node) => node.scrollHeight - node.clientHeight)).toBeGreaterThan(40)
+  await list.evaluate((node) => {
+    node.scrollTop = 40
+  })
+  const lines = await page.locator('.log__item').count()
+  await page.evaluate(() => {
+    const seen = { redraws: 0 }
+    Object.assign(window, { redrawSeen: seen })
+    // 手を触れていない間の描き直しを、DOM の変更の件数として取得する。
+    new MutationObserver(() => {
+      seen.redraws += 1
+    }).observe(document.body, { childList: true, subtree: true, attributes: true })
+  })
+
+  await page.waitForTimeout(2500)
+
+  expect(await redrawCount(page)).toBeGreaterThan(0)
+  expect(await page.locator('.log__item').count()).toBe(lines)
+  expect(await list.evaluate((node) => node.scrollTop)).toBe(40)
+})

@@ -77,13 +77,13 @@ export function LogPanel({ lines, sheet }: {
   )
 }
 
-/** カードの詳細に出すカードの持ち主。乗せた・フォーカスしたカードを覚え、親が新しく描くたびに既定へ戻す。 */
+/** カードの詳細に表示するカードの持ち主。乗せた・フォーカスしたカードを覚える。そのカードが盤面から無くなったら忘れて、既定へ戻す（`duel-screen.tsx`）。 */
 export interface DetailStore {
   /** 乗せたカードの識別子。乗せていなければ `undefined`（既定のカードを出す）。 */
   hover: CardId | undefined
   /** 乗せた・フォーカスした要素。Esc でここへ戻す。 */
   source: HTMLElement | undefined
-  /** 詳細の部品が、乗せたカードの変化を受け取る口。 */
+  /** 詳細の部品が、乗せたカードの変化を受け取る関数。 */
   notify: (() => void) | undefined
 }
 
