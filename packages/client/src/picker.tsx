@@ -107,7 +107,7 @@ export function Sending({ sent, className }: { readonly sent: boolean; readonly 
  * ブラウザ標準のダイアログは使わず、画面の中に重ねる。右の列（カードの詳細）は覆わない
  * （一覧のカードに乗せて詳細を読みながら選べる、`render.ts` の `wireCardDetailHover` が拾う）。
  */
-export function Picker({ kind, title, lead, sending, boxRef, className, detail, list, listAttributes, children, foot }: {
+export function Picker({ kind, title, lead, sending, boxRef, className, detail, list, children, foot }: {
   readonly kind: '見る' | '選ぶ'
   readonly title: string
   readonly lead?: string | undefined
@@ -120,8 +120,6 @@ export function Picker({ kind, title, lead, sending, boxRef, className, detail, 
   readonly detail?: ComponentChildren
   /** カードの並びの箱の代わりに置くもの。 */
   readonly list?: ComponentChildren
-  /** カードの並びの箱に付ける属性。 */
-  readonly listAttributes?: Readonly<Record<string, string>>
   readonly children?: ComponentChildren
   readonly foot: ComponentChildren
 }) {
@@ -155,7 +153,7 @@ export function Picker({ kind, title, lead, sending, boxRef, className, detail, 
         </div>
         {detail}
         {list ?? (
-          <div class="picker__cards" {...listAttributes}>
+          <div class="picker__cards">
             {children}
           </div>
         )}

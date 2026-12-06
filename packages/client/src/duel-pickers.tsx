@@ -8,8 +8,6 @@ import { ListDetail, SheetDetail } from './card-detail.js'
 import { ChoiceButton } from './choice-button.js'
 import { INITIAL_FOCUS_ATTRIBUTE } from './dialog-focus.js'
 import type { MayView } from './input-model.js'
-import { KEEP_SCROLL } from './keep-attributes.js'
-import { dataAttributeNameOf } from './phone.js'
 import { nextPickerId, Picker, useLayerKeys, useSenderLock } from './picker.js'
 import { answersOnlyByDeclining, dimsUnselectable } from './view-model.js'
 import type { CardView, ShownCardView, ZoneView } from './view-model.js'
@@ -178,7 +176,7 @@ export function ChooseZoneList({ zones, whose, picking, handlers, phone, sent = 
       detail={<ListDetail card={phone.shown} makerCatalog={makerCatalog} />}
       // 見出しで分けた並びを、カードの並びの代わりに置く（カードの並びの箱は、各ゾーンの中にある）。
       list={
-        <div class="picker__zones" {...{ [dataAttributeNameOf(KEEP_SCROLL)]: '払う一覧' }}>
+        <div class="picker__zones">
           {zones.map((zone) => (
             <section key={zone.zone} class="picker__section" data-zone={zone.zone} role="group" aria-labelledby={titleIdOf.current.get(zone.zone)}>
               <h3 class="picker__section-title" id={titleIdOf.current.get(zone.zone)}>
@@ -608,9 +606,6 @@ export function ShownPicker({ title, asking, shown, confirmIndex, picked, mayDec
       lead={asking}
       sending={lock.sent}
       detail={phone !== undefined && <ListDetail card={phone.shown} makerCatalog={makerCatalog} />}
-      // カードを押すと選びかけのマークが変化して描き直す。数十枚の山札を押すたびに先頭へ戻らないよう、
-      // スクロールした位置を戻す（`KEEP_SCROLL`）。相手の手札の確認も同じ部品である。
-      listAttributes={{ [dataAttributeNameOf(KEEP_SCROLL)]: '見せる一覧' }}
       foot={
         <>
           {mayDecline && (

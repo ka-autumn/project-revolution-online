@@ -103,7 +103,6 @@ import { DuelScreen } from './duel-screen.js'
 import type { ListZone } from './duel-board.js'
 import type { PeekProps } from './duel-side.js'
 import { ReplyEpochContext } from './picker.js'
-import { KEEP_FOCUS, KEEP_SCROLL } from './keep-attributes.js'
 import { applyMessage, connecting, roomOf, sessionAfterLinkChange } from './session.js'
 import type { Session } from './session.js'
 import {
@@ -469,89 +468,8 @@ interface DeckBuilding {
 }
 
 /**
- * 描き直す前にフォーカスがあった要素の属性（`keep-attributes.ts` の `KEEP_FOCUS`）と、打っていた位置。
- *
- * フォーカスがあったのは入力欄とは限らない。対戦画面は押して選ぶ札やボタンも描き直しで作成し直すので、
- * 同じ属性でフォーカスを戻す。入力欄でなければ、位置は持たない（`null`）。
- * 手が印の付いた要素に無ければ `undefined`。名前は、入力欄だけだった頃のまま残している。
- */
-interface Typing {
-  readonly key: string
-  readonly start: number | null
-  readonly end: number | null
-}
-
-/** 手のある要素の印。入力欄なら、打っていた位置も。 */
-function typingIn(root: HTMLElement): Typing | undefined {
-  const active = document.activeElement
-  if (!(active instanceof HTMLElement) || !root.contains(active)) return undefined
-
-  const key = active.dataset[KEEP_FOCUS]
-  if (key === undefined) return undefined
-  // 押して選ぶ行・「…」・ページ送りのように打ち込む欄でないものは、手を戻すだけにする。
-  if (!(active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement)) return { key, start: null, end: null }
-
-  // 数を打つ欄は、打っている位置を読めない（読むと投げるブラウザがある）。
-  try {
-    return { key, start: active.selectionStart, end: active.selectionEnd }
-  } catch {
-    return { key, start: null, end: null }
-  }
-}
-
-/** 作成し直した要素に、フォーカスを戻す。入力欄なら、打っていた位置も戻す。 */
-function restoreTyping(root: HTMLElement, typing: Typing | undefined): void {
-  if (typing === undefined) return
-
-  const node = [...root.querySelectorAll<HTMLElement>('[data-keep-focus]')].find((each) => each.dataset[KEEP_FOCUS] === typing.key)
-  if (node === undefined) return
-
-  node.focus()
-  try {
-    if (typing.start !== null && typing.end !== null && (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement)) {
-      node.setSelectionRange(typing.start, typing.end)
-    }
-  } catch {
-    // 位置を置けない欄（数を打つ欄）は、手を戻すだけにする。
-  }
-}
-
-/** 縦・横、それぞれのスクロールした位置。 */
-interface ScrollPosition {
-  readonly top: number
-  readonly left: number
-}
-
-/**
- * `keep-attributes.ts` の `KEEP_SCROLL` の属性が付いた一覧の、スクロールした位置。描き直した後に戻す。
- *
- * 命令的に組み立てる画面は一覧を丸ごと作成し直すので、位置は要素と一緒に消える。属性の値で、作成し直した
- * 後の要素と結び付ける。縦（`scrollTop`）だけでなく横（`scrollLeft`）も戻す——狭い幅で横にスクロール
- * した状態で描き直しが起きるたびに、左端へ戻ってしまうためである（#207）。
- */
-function scrollPositions(root: HTMLElement): ReadonlyMap<string, ScrollPosition> {
-  const positions = new Map<string, ScrollPosition>()
-  for (const node of root.querySelectorAll<HTMLElement>('[data-keep-scroll]')) {
-    const key = node.dataset[KEEP_SCROLL]
-    if (key !== undefined) positions.set(key, { top: node.scrollTop, left: node.scrollLeft })
-  }
-
-  return positions
-}
-
-function restoreScroll(root: HTMLElement, positions: ReadonlyMap<string, ScrollPosition>): void {
-  for (const node of root.querySelectorAll<HTMLElement>('[data-keep-scroll]')) {
-    const at = positions.get(node.dataset[KEEP_SCROLL] ?? '')
-    if (at === undefined) continue
-
-    node.scrollTop = at.top
-    node.scrollLeft = at.left
-  }
-}
-
-/**
  * 払う一覧を開いた直後に、押した方のゾーンの見出しが見える位置へ送る（ADR-0034）。片方のゾーンしか無ければ
- * 動かない。描いたあと（`restoreScroll` で位置を戻したあと）に呼ぶ。
+ * 動かない。描いたあとに呼ぶ。
  */
 function revealPayZone(root: HTMLElement, zone: ListZone): void {
   const sections = [...root.querySelectorAll<HTMLElement>('.picker__section')]
@@ -561,7 +479,7 @@ function revealPayZone(root: HTMLElement, zone: ListZone): void {
 /**
  * 選び直した CPU のデッキのサムネイルが見えるところまで、列を横に送る（ADR-0029）。見えていれば動かさない。
  *
- * 描き直したあと（`restoreScroll` で位置を戻したあと）に呼ぶ。先に送ると、戻した位置で上書きされる。
+ * 描き直したあとに呼ぶ。
  * ページ全体や縦の位置は動かさないので、`scrollIntoView` ではなく、列の `scrollLeft` だけを動かす。
  */
 function revealPickedCpuDeck(root: HTMLElement): void {
@@ -1611,24 +1529,15 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   let phoneState: PhoneState = initialPhone()
   // 右の列のお知らせ（ADR-0045）。ロビーを出した時に 1 度だけ置き場から取りに行き、取れたら描き直す。
   // 置き場の URL はビルド時に渡す（`VITE_NOTICES_URL`、`env.d.ts`）。無ければ取りに行かない。
-  // 取れた時の描き直しは、押している最中なら手を離すまで待つ（`onEditNameLeave` と同じ扱い）。
   const noticesFeed = createNoticesFeed({
     url: import.meta.env.VITE_NOTICES_URL,
-    onChange: () => {
-      if (pointerHeld) redrawOnRelease = true
-      else redraw()
-    },
+    onChange: () => redraw(),
   })
   // 打ち込みかけている表示名（ADR-0020）。尋ねられるたびに、いま付いている名前から始める。
   let nameDraft = ''
   // 名前を断る返事が届いて、まだ描き直していない間は真。描き直しが入力欄へフォーカスを戻す印になる。
   let nameRefusalArrived = false
-  // 押している最中（pointerdown から pointerup まで）か。押しているうちに描き直すと、押した要素が
-  // click の前に作り直され、押したことが消える。
-  let pointerHeld = false
-  // 押している最中に描き直しを頼まれた。手を離したら描き直す。
-  let redrawOnRelease = false
-  // 変換中（IME で文字を組み立てている間）か。描き直すと入力欄が作り直され、組み立て中の文字が消える。
+  // 変換中（IME で文字を組み立てている間）か。入力欄の値を描き直しで書き換えると、組み立て中の文字が消える。
   let composing = false
   // 変換中に描き直しを頼まれた。確定したら 1 回だけ描き直す。
   let redrawAfterComposition = false
@@ -1894,17 +1803,6 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
    *
    * 使えないカードが入っている間は送らない。サーバは断るだけで、何が足りないかは分からない。
    */
-  /**
-   * 押している最中なら、手を離すまで描き直しを待つ。人の操作によらずに描き直す所（確認の送信と、
-   * 届いた返事）で使う。押しているうちに描き直すと、押したボタンが click の前に作成し直され、押下が
-   * 消える。デッキ構築で＋・−を続けて押すと、2 回目の押下が、1 回目から `CHECK_DELAY_MS` 後の
-   * 送信とその返事に重なりやすい（#402）。
-   */
-  const redrawAfterRelease = (): void => {
-    if (pointerHeld) redrawOnRelease = true
-    else redraw()
-  }
-
   const scheduleCheck = (): void => {
     if (checkTimer !== undefined) clearTimeout(checkTimer)
     checkTimer = undefined
@@ -1925,7 +1823,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
         restriction: builder.rules.restriction,
       })
       updateBuilder({ ...builder, checking: builder.checking + 1 })
-      redrawAfterRelease()
+      redraw()
     }, CHECK_DELAY_MS)
   }
 
@@ -2056,13 +1954,9 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       onEditNameLeave: (name) => {
         if (!commitEditingName(name)) return
 
-        // 欄を離れたのは、ほかのボタンを押したからかもしれない。ここで描き直すとそのボタンが click
-        // の前に作り直され、押したことが消える。押したボタンの操作はいま決めた名前を読み、自分で
-        // 描き直すので、こちらはその後に回す。マウスでは押している最中（mousedown）に離れるので
-        // 手を離すまで待つ。タッチでは pointerup の後に離れ、click は同じ流れで続けて届くので、
-        // 1 拍おけば足りる。
-        if (pointerHeld) redrawOnRelease = true
-        else setTimeout(redraw, 0)
+        // 欄を離れたのは、ほかのボタンを押したからかもしれない。押したボタンの要素は描き直しをまたいで
+        // 残るので、ここで描き直しても押下は消えない。
+        redraw()
       },
       onEditNameCancel: () => {
         updateBuilder({ ...builder, editingName: undefined })
@@ -2541,7 +2435,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
    * 投げたものは根の部品には届かないので、ここで受け止める。
    */
   const redraw = (): void => {
-    // 変換中は描き直さない（すべての入力欄が対象）。作り直した欄は、変換中の文字を持たない。
+    // 変換中は描き直さない（すべての入力欄が対象）。描き直しは入力欄の値を状態の値へ書き戻し、変換中の文字を消す。
     // ほかの人の操作による切り替わり（切断の表示など）も、例外なく待つ。確定したら 1 回描き直す
     // （`onCompositionEnd`）。変換が終わらないまま手が欄を離れた時（`compositionend` が来なかった時）に
     // 画面が止まらないよう、手が入力欄に無ければ、変換中とは見なさない。
@@ -2797,10 +2691,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       // 人の操作なしに送る手も、返事を待つ（#253）。描く前に待ちに入る。描いた画面には放棄のボタンが
       // 出ており、そのまま押せると、自動で送った放棄に 2 通目が続く。
       if (autoMoves.length > 0) replyWait = WAITING
-      // デッキ構築を開いている間は、押下を消さないよう手を離すまで待つ。対戦では待たない。描いてから
-      // 自動の手を送る順番を崩さないため。
-      if (session.stage.kind === 'ロビー' && builder.screen !== '閉じている') redrawAfterRelease()
-      else redraw()
+      redraw()
       for (const move of autoMoves) connection.send(move)
     },
     onLinkChanged: (value) => {
@@ -2827,18 +2718,6 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
     },
   })
 
-  const onPointerDown = (): void => {
-    pointerHeld = true
-  }
-  const onPointerRelease = (): void => {
-    pointerHeld = false
-    if (!redrawOnRelease) return
-    redrawOnRelease = false
-    // click は pointerup の後に届く。押したボタンの操作が済んでから描き直す（押したのがボタンで
-    // なければ、ここで初めて入力欄が消える）。
-    setTimeout(redraw, 0)
-  }
-
   // 変換の始まりと終わり。捕捉段で受ける——欄自身の `compositionend` の処理（確定した値で描き直す）が
   // 動く時には、すでに「変換中」が解けていなければ、その描き直しまで後に回ってしまう。
   const onCompositionStart = (): void => {
@@ -2848,7 +2727,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
     composing = false
     if (!redrawAfterComposition) return
 
-    // 欄自身の処理がこの後すぐ描き直すことがある。それで済めば（`redraw` が印を下ろす）、描き直さない。
+    // 欄自身の処理がこの後すぐ描き直すことがある。それで済めば（`redraw` がフラグを下ろす）、描き直さない。
     // `compositionend` の後に `input` が続くブラウザもあるので、1 拍おいてから見る。
     setTimeout(() => {
       if (redrawAfterComposition) redraw()
@@ -2897,9 +2776,6 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   redraw()
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('popstate', onPopState)
-  window.addEventListener('pointerdown', onPointerDown, true)
-  window.addEventListener('pointerup', onPointerRelease, true)
-  window.addEventListener('pointercancel', onPointerRelease, true)
   window.addEventListener('compositionstart', onCompositionStart, true)
   window.addEventListener('compositionend', onCompositionEnd, true)
 
@@ -2914,9 +2790,6 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
     unwireFinger()
     window.removeEventListener('keydown', onKeyDown)
     window.removeEventListener('popstate', onPopState)
-    window.removeEventListener('pointerdown', onPointerDown, true)
-    window.removeEventListener('pointerup', onPointerRelease, true)
-    window.removeEventListener('pointercancel', onPointerRelease, true)
     window.removeEventListener('compositionstart', onCompositionStart, true)
     window.removeEventListener('compositionend', onCompositionEnd, true)
     connection.close()

@@ -43,8 +43,7 @@ test('一覧を途中までスクロールしている時に、ほかの人が�
 test('ボタンを押している最中に、ほかの人の操作で描き直されても、離すと押した操作が効く', async ({ browser }) => {
   const a = await join(browser, SCENARIO_SERVER)
   const b = await join(browser, SCENARIO_SERVER)
-  // デッキ構築は要素が描き直しをまたいで残るので、押している最中に描き直しても押下は失われない。それを確認する。
-  // 描き直しを押下の後まで待つ処理（`pointerHeld`）が無くても通るので、その処理を守るテストではない。
+  // 要素は描き直しをまたいで残るので、押している最中に描き直しても押下は失われない（押下の後まで描き直しを待つ処理は無い）。
   await openDeckEditor(a)
   const row = a.locator('.decklist .cardrow').first()
   const count = row.locator('.counter__count')
