@@ -159,6 +159,54 @@ describe('文字列と入力欄の結びつき（ADR-0078）', () => {
     })
   })
 
+  describe.each([false, true])('変換が確定しないまま欄を離れた時（変換が確定してから反映する欄=%s）', (hold) => {
+    it('その時点の欄の値で onValue を呼び、その後に外から渡した値が欄へ書き戻される', () => {
+      const onValue = vi.fn()
+      const { container, rerender } = render(<Field value="" onValue={onValue} hold={hold} />)
+      const input = inputOf(container)
+
+      composeText(input, 'あお')
+      onValue.mockClear()
+      input.blur()
+
+      expect(onValue).toHaveBeenCalledTimes(1)
+      expect(onValue).toHaveBeenCalledWith('あお')
+
+      rerender(<Field value="外から渡した値" onValue={onValue} hold={hold} />)
+
+      expect(input.value).toBe('外から渡した値')
+    })
+
+    it('離れた後に遅れて `compositionend` が届いても、同じ値を渡し直すだけで食い違わない', () => {
+      let state = ''
+      const onValue = vi.fn((value: string) => {
+        state = value
+      })
+      const { container, rerender } = render(<Field value={state} onValue={onValue} hold={hold} />)
+      const input = inputOf(container)
+
+      composeText(input, 'あお')
+      input.blur()
+      commitComposition(input, 'あお')
+      rerender(<Field value={state} onValue={onValue} hold={hold} />)
+
+      expect(onValue.mock.calls.at(-1)).toEqual(['あお'])
+      expect(state).toBe('あお')
+      expect(input.value).toBe('あお')
+    })
+
+    it('変換中でなければ、離れても onValue を呼ばない', () => {
+      const onValue = vi.fn()
+      const { container } = render(<Field value="" onValue={onValue} hold={hold} />)
+      const input = inputOf(container)
+
+      input.focus()
+      input.blur()
+
+      expect(onValue).not.toHaveBeenCalled()
+    })
+  })
+
   it('変換中かどうかによらず、入力のたびに onEveryInput を呼ぶ', () => {
     const onEveryInput = vi.fn()
     const { container } = render(<Field value="" onValue={vi.fn()} hold onEveryInput={onEveryInput} />)
