@@ -17,7 +17,6 @@ export const nextPickerId = (prefix: string): string => `${prefix}-${++pickerSeq
 /**
  * 層（一覧の枠・確認の問いの箱）のフォーカスと Escape の扱い。Esc はフォーカスがどこにあっても一番上の層が受け
  * （`index.ts` の窓全体の Esc が回す）、キーリピートの Enter・Space は層の中のものに届かせない。
- * layout effect は `render` が返るまでに走るので、橋渡しで取り出した要素にも付いている。
  */
 export function useLayerKeys<T extends HTMLElement>(onEscape: (() => void) | undefined): RefObject<T | null> {
   const ref = useRef<T>(null)

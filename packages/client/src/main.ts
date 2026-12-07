@@ -117,7 +117,7 @@ const pendingShare = takePendingShare(sessionStorage)
  *
  * 読み込みは WebSocket を張らず、名乗りも部屋も要らない。ログインしていない人にも開ける
  * ——対戦サーバの公開 HTTP の口（`serve.ts`）へ 1 回 `fetch` するだけで完結する
- * （`public-share.ts`）。「コピーする」を押した時だけ繋ぐ——見るだけで満足する人にまで、
+ * （`public-share.tsx`）。「コピーする」を押した時だけ繋ぐ——閲覧するだけで満足する人にまで、
  * カードプール・既製デッキ・表示名の確認を引き受けさせないため。指していれば、ふだんの
  * `mount` の手前でここに分岐して終える。
  */

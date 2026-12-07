@@ -294,7 +294,7 @@ export function publicCardSections(cards: readonly PublicShareCard[]): readonly 
 /**
  * `/share/<鍵>` の「コピーする」の進み具合（ADR-0022、#197）。
  *
- * 押すまでは繋がない。`public-share.ts` の `mountPublicShare` は、読み込んだだけの人には
+ * 押すまでは繋がない。`public-share.tsx` の `mountPublicShare` は、読み込んだだけの人には
  * WebSocket を張らず、ボタンが押されて初めて繋ぐ——繋ぐと、対戦サーバは必ず 3 つのことをする
  * （全カードの表記を送る・既製デッキを 1 つ配る・名前が無ければ尋ねる）ので、見るだけの人
  * 全員にそれを引き受けさせない。
@@ -308,7 +308,7 @@ export type CopyState =
 
 /**
  * サーバから届いたものを、コピーの結果として読む（ADR-0022、#197）。関係ないメッセージ
- * （ロビーなど）なら `undefined`——`public-share.ts` はそれを無視する。
+ * （ロビーなど）なら `undefined`——`public-share.tsx` はそれを無視する。
  */
 export function copyOutcomeOf(message: ToClient): CopyState | undefined {
   switch (message.kind) {

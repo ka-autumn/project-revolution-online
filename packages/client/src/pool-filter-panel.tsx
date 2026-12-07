@@ -7,6 +7,7 @@ import type { DeckEditorHandlers, DeckEditorView } from './deck-editor.js'
 import { Chips, ColorChipContent, FilterRow } from './filter-chips.js'
 import { MOVE_SHAPES, emptyFilter, isFiltering, typeShownAs } from './pool-filter.js'
 import type { NumberRange, PoolFilter, StarChoice } from './pool-filter.js'
+import { useTextBinding } from './text-binding.js'
 
 /*
  * デッキ構築の、プールを絞り込むところの部品（#193、ADR-0028・ADR-0078）。
@@ -124,6 +125,8 @@ export function FilterPanel({ view, handlers, makerCatalog, expansionCodes }: {
   const { filter, filterChoices: choices, openFolds } = view
   const change = (next: Partial<PoolFilter>): void => handlers.onFilter({ ...filter, ...next })
   const fold = { openFolds, onToggleFold: handlers.onToggleFold }
+  // 変換している間は絞り込まない。確定してから絞り込む。
+  const search = useTextBinding<HTMLInputElement>({ value: filter.text, onValue: (text) => change({ text }), holdWhileComposing: true })
 
   return (
     <section class="panel panel--filter">
@@ -140,12 +143,10 @@ export function FilterPanel({ view, handlers, makerCatalog, expansionCodes }: {
           type="search"
           placeholder="名前・テキストで探す"
           aria-label="名前・テキストで探す"
-          value={filter.text}
-          // 変換している間は絞り込まない。確定してから絞り込む。
-          onInput={(event) => {
-            if (!(event instanceof InputEvent && event.isComposing)) change({ text: event.currentTarget.value })
-          }}
-          onCompositionEnd={(event) => change({ text: event.currentTarget.value })}
+          ref={search.ref}
+          onInput={search.onInput}
+          onCompositionStart={search.onCompositionStart}
+          onCompositionEnd={search.onCompositionEnd}
         />
         <Fold
           name="エキスパンション"

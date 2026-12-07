@@ -47,7 +47,7 @@ import type {
 /**
  * 届いた盤面から、画面に出す値を作る（#14）。
  *
- * 画面に表示する内容の判断をテストする層である。 DOM を触るところ（画面の部品と `render.ts`）はこれを参照して DOM にするだけ
+ * 画面に表示する内容の判断をテストする層である。 DOM を触るところ（画面の部品）はこれを参照して DOM にするだけ
  * にして、画面に何が出るかの判断はすべてここに寄せている。
  *
  * 隠す判断は持たない。 見えていないカードは `見えていない` として届く（ADR-0004）ので、
@@ -81,7 +81,7 @@ export interface ModifiedData {
   /**
    * `bp` が書かれている数字から上がったか、下がったか。`bp` が `undefined` なら、これも
    * `undefined`。上がった・下がったの色と▲▼（対戦画面、ADR-0027）は、この値だけで決める
-   * （render.ts に判断を持たせない）。
+   * （部品に判断を持たせない）。
    */
   readonly bpDirection: '上' | '下' | undefined
   /** 変更後のＳＰ。書かれている数字と同じなら `undefined`。 */
@@ -369,7 +369,7 @@ export interface LogLine {
    * 起きたことを述べる行か、進行の切れ目を示す行か（#133）。
    *
    * 区切りは `===` や `---` で囲まれていて、誰のものかを文の中で言っている
-   * （`separator`）。だから「自分」「相手」の見出しを重ねて添えない（`render.ts`）。
+   * （`separator`）。だから「自分」「相手」の見出しを重ねて添えない（画面の部品）。
    * 色は `whose` から付くので、囲みの種類で書き分ける必要はここには無い。
    */
   readonly kind: 'できごと' | '区切り'
@@ -464,7 +464,7 @@ export function overlayDurationMs(waiting: number): number {
  *
  * ターンはこの 6 つを順に進む（`turn.ts` の `PHASES`）。判定はここでする。一覧の並べ方
  * （済んだもの・今のもの・これからのものを見分けられるようにする）は画面の決まりだが、その並びを
- * 決める材料は届いた `Turn.phase` の 1 つだけなので、見比べる判断を `render.ts` に持たせない。
+ * 決定する材料は届いた `Turn.phase` の 1 つだけなので、見比べる判断を部品に持たせない。
  */
 export interface PhaseView {
   readonly phase: Phase
@@ -481,7 +481,7 @@ function phaseViews(current: Phase): readonly PhaseView[] {
   }))
 }
 
-/** 決着の言い方と種類。色や配色は render.ts が種類だけから決める（render.ts に判断を持たせない）。 */
+/** 決着の言い方と種類。色や配色は部品が種類だけから決定する（部品に判断を持たせない）。 */
 export interface ResultView {
   readonly label: string
   readonly kind: '勝利' | '敗北' | '引き分け'
@@ -1738,7 +1738,7 @@ function depthOf(event: WireDuelEvent, during: readonly Procedure[]): number {
  * 終わったのか、手順の中で次のステップに進んだだけなのかが読み分けられる。
  *
  * 誰のものかは文の中で言う。 区切りには「自分」「相手」の見出しを添えない
- * （`render.ts`）——`=== 自分の第 2 ターン終了 ===` の手前にもう一度「自分」と出ると
+ * （画面の部品）——`=== 自分の第 2 ターン終了 ===` の手前にもう一度「自分」と表示されると
  * 二重になる。色は付くが、色だけで区別させないという決まりは文が受け持つ。
  */
 function separator(rule: '===' | '---', whose: '自分' | '相手' | undefined, text: string): LinePart {

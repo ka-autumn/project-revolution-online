@@ -15,6 +15,7 @@ import { PoolDetailContent, PoolDetailPanel } from './pool-detail.js'
 import type { DetailPreview } from './pool-detail.js'
 import { FilterPanel } from './pool-filter-panel.js'
 import { COLORLESS, isFiltering, typeShownAs } from './pool-filter.js'
+import { useTextBinding } from './text-binding.js'
 import type { FilterChoices, PoolFilter } from './pool-filter.js'
 import { CardRow, PoolList, UnusableCardRow, ViewSwitch } from './pool-list.js'
 import type { OnPreview } from './pool-list.js'
@@ -138,7 +139,8 @@ function Column({ className, phone, tab, at, children }: {
 
 /** ✏️ で名前をその場で打ち込む欄。 */
 function NameInput({ value, handlers }: { readonly value: string; readonly handlers: DeckEditorHandlers }) {
-  const ref = useRef<HTMLInputElement>(null)
+  const binding = useTextBinding<HTMLInputElement>({ value, onValue: handlers.onEditName })
+  const ref = binding.ref
   // ✏️ を押した直後に手を移す。
   useLayoutEffect(() => {
     const input = ref.current!
@@ -152,9 +154,10 @@ function NameInput({ value, handlers }: { readonly value: string; readonly handl
       ref={ref}
       type="text"
       maxLength={DECK_NAME_LIMIT}
-      value={value}
       aria-label="デッキの名前"
-      onInput={(event) => handlers.onEditName(event.currentTarget.value)}
+      onInput={binding.onInput}
+      onCompositionStart={binding.onCompositionStart}
+      onCompositionEnd={binding.onCompositionEnd}
       onKeyDown={(event) => {
         if (event.key === 'Enter') handlers.onEditNameCommit(event.currentTarget.value)
         if (event.key === 'Escape') handlers.onEditNameCancel()
@@ -429,7 +432,8 @@ function PhoneBar({ view, handlers, phone }: { readonly view: DeckEditorView; re
 
 /** 解説を読む・書く窓（ADR-0028）。押す前に尋ねるところ（`.confirm`）と同じ見た目にする。 */
 function DescriptionModal({ view, handlers }: { readonly view: DeckEditorView; readonly handlers: DeckEditorHandlers }) {
-  const textarea = useRef<HTMLTextAreaElement>(null)
+  const description = useTextBinding<HTMLTextAreaElement>({ value: view.description, onValue: handlers.onDescription })
+  const textarea = description.ref
   // 開いた時に 1 度だけ、入力欄へフォーカスを移す。
   useLayoutEffect(() => {
     const node = textarea.current!
@@ -455,8 +459,9 @@ function DescriptionModal({ view, handlers }: { readonly view: DeckEditorView; r
             rows={8}
             maxLength={DECK_DESCRIPTION_LIMIT}
             placeholder="解説（無くてもかまいません）"
-            value={view.description}
-            onInput={(event) => handlers.onDescription(event.currentTarget.value)}
+            onInput={description.onInput}
+            onCompositionStart={description.onCompositionStart}
+            onCompositionEnd={description.onCompositionEnd}
           />
           <p class="confirm__hint">保存するまで、デッキには残りません（1000 文字まで）</p>
         </div>

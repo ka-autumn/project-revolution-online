@@ -415,7 +415,7 @@ describe('公開ページのカードを種類ごとの枠に分ける', () => {
 
 /**
  * `/share/<鍵>` の「コピーする」が繋いだ後、サーバから届いたものをコピーの結果として読む
- * （ADR-0022、#197）。`public-share.ts` の `mountPublicShare` が使う。
+ * （ADR-0022、#197）。`public-share.tsx` の `mountPublicShare` が使う。
  */
 describe('コピーの結果を読む', () => {
   it('デッキを保存した → コピーできた', () => {

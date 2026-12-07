@@ -176,7 +176,7 @@ test('日本語入力の変換中に、ほかの人の操作で描き直され�
 
   await ime.send('Input.insertText', { text: '対戦部屋' })
 
-  // 確定すると、待っていた描き直しがかかる。入力欄は同じ要素のまま、打った文字とフォーカスが残る。
+  // 確定した後も、入力欄は同じ要素のまま、打った文字とフォーカスが残る。
   await expect(roomCount(a)).toHaveText(String(before + 1))
   await expect(input).toHaveValue('対戦部屋')
   expect(await state()).toMatchObject({ sameInput: true, focused: true })
@@ -307,6 +307,25 @@ for (const [name, open, field] of [
   ],
   ['共有する名前', openShareDialog, '.share__name'],
   ['共有する解説', openShareDialog, '.share__description'],
+  [
+    'デッキの名前の編集',
+    async (page: Page) => {
+      await openDeckEditor(page)
+      await waitForMessage(page, '"kind":"デッキを確かめた"')
+      await page.getByRole('button', { name: 'デッキの名前を変える' }).click()
+    },
+    'input[aria-label="デッキの名前"]',
+  ],
+  [
+    'デッキの解説',
+    async (page: Page) => {
+      await openDeckEditor(page)
+      await waitForMessage(page, '"kind":"デッキを確かめた"')
+      await page.getByRole('button', { name: /解説/ }).first().click()
+    },
+    '.confirm textarea',
+  ],
+  ['カードの絞り込みの欄', openDeckEditor, 'input[aria-label="名前・テキストで探す"]'],
 ] as const) {
   test(`${name}を日本語入力で変換している時に、ほかの人の操作で描き直されても、変換が切れない`, async ({ browser }) => {
     const a = await join(browser, SCENARIO_SERVER)
@@ -423,3 +442,48 @@ for (const how of ['マウス', 'タッチ'] as const) {
     })
   }
 }
+
+/**
+ * 変換中に、欄ごと閉じられても、閉じた後に変換中の文字が状態へ反映されない（`text-binding.ts`）。
+ * 欄を取り除く時にブラウザが `blur` を送っても、`useTextBinding` の片付けが先に済んでいる。
+ */
+test('共有のダイアログの名前を変換している途中にダイアログを閉じても、例外は起きず、開き直した名前は元のまま', async ({ browser }) => {
+  const a = await join(browser, SCENARIO_SERVER)
+  const errors: string[] = []
+  a.on('pageerror', (error) => errors.push(error.message))
+  await openShareDialog(a)
+  const input = a.locator('.share__name')
+  const original = await input.inputValue()
+  await input.click()
+  const ime = await a.context().newCDPSession(a)
+  await ime.send('Input.imeSetComposition', { text: 'へんかんちゅう', selectionStart: 7, selectionEnd: 7 })
+
+  // 手を動かさずに閉じる（`blur` は欄が取り除かれる時に送られる）。
+  await a.evaluate(() => [...document.querySelectorAll<HTMLButtonElement>('.share button')].find((node) => node.textContent === 'やめる')!.click())
+  await expect(a.locator('.share__name')).toHaveCount(0)
+  await a.getByRole('button', { name: '🔗 共有' }).click()
+
+  await expect(a.locator('.share__name')).toHaveValue(original)
+  expect(errors).toEqual([])
+})
+
+test('デッキの名前の編集を変換している途中に閉じても、例外は起きず、デッキの名前は元のまま', async ({ browser }) => {
+  const a = await join(browser, SCENARIO_SERVER)
+  const errors: string[] = []
+  a.on('pageerror', (error) => errors.push(error.message))
+  await openDeckEditor(a)
+  await waitForMessage(a, '"kind":"デッキを確かめた"')
+  await a.getByRole('button', { name: 'デッキの名前を変える' }).click()
+  const input = a.getByRole('textbox', { name: 'デッキの名前' })
+  const original = await input.inputValue()
+  await input.click()
+  const ime = await a.context().newCDPSession(a)
+  await ime.send('Input.imeSetComposition', { text: 'へんかんちゅう', selectionStart: 7, selectionEnd: 7 })
+
+  await input.evaluate((node) => node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+  await expect(input).toHaveCount(0)
+  await a.getByRole('button', { name: 'デッキの名前を変える' }).click()
+
+  await expect(a.getByRole('textbox', { name: 'デッキの名前' })).toHaveValue(original)
+  expect(errors).toEqual([])
+})

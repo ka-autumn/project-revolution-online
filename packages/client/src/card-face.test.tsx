@@ -5,9 +5,6 @@ import { cleanup, render } from '@testing-library/preact'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { CardFace, PoolCardFace } from './card-face.js'
-import { cardTextParagraphs } from './card-text.js'
-import { renderDetachedElement } from './detached-render.js'
-import { removeScreen, showScreen } from './screen-root.js'
 import { faceFieldsOf } from './view-model.js'
 import type { CardView } from './view-model.js'
 
@@ -134,36 +131,5 @@ describe('カードの面の部品', () => {
     expect(again.classList.contains('block-logo--image')).toBe(true)
     expect(again.style.backgroundImage).toContain('/maker-logos/AA')
     expect(again.style.width).toBe('4.4em')
-  })
-})
-
-describe('命令的な組み立てから部品を呼ぶ橋渡し', () => {
-  it('入れ物の要素を挟まずに、描けた要素を返す', () => {
-    const node = renderDetachedElement(<PoolCardFace face={face} makerCatalog={noMakers} />)
-
-    expect(node.className).toBe('card__face card-art-face')
-    expect(node.parentNode).toBeNull()
-  })
-
-  it('根の部品がかたまりを組み立てている最中に呼んでも、部品の副作用まで済んだ要素を返す', () => {
-    const root = document.createElement('div')
-    document.body.append(root)
-    let classes = ''
-    let texts: (string | null)[] = []
-
-    showScreen(root, {
-      kind: 'かたまり',
-      build: (chunk) => {
-        const node = renderDetachedElement(<PoolCardFace face={face} makerCatalog={noMakers} />)
-        classes = node.className
-        chunk.replaceChildren(node, ...cardTextParagraphs(['一つ目', '二つ目']))
-        texts = [...chunk.querySelectorAll(':scope > p')].map((each) => each.textContent)
-      },
-    })
-
-    expect(classes).toBe('card__face card-art-face')
-    expect(texts).toEqual(['●一つ目', '●二つ目'])
-    expect(root.querySelectorAll('.card__face')).toHaveLength(1)
-    removeScreen(root)
   })
 })

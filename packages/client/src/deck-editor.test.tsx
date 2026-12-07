@@ -8,12 +8,12 @@ import { autoLabelsOf, cardDetailOf, deckRows, levelBreakdownOf, poolRows, starT
 import type { DeckDraft } from './deck-builder.js'
 import { DeckEditor } from './deck-editor.js'
 import type { DeckEditorHandlers, DeckEditorView } from './deck-editor.js'
-import { renderDetachedElement } from './detached-render.js'
 import { settlePhoneFocus } from './phone-focus.js'
 import { initialPhone } from './phone.js'
 import type { PhoneControl } from './phone.js'
 import { emptyFilter, filterChoicesOf, filterPool } from './pool-filter.js'
 import { removeScreen, showScreen } from './screen-root.js'
+import { commitComposition, composeText, renderDetachedElement } from './test-support.js'
 
 // デッキ構築の部品（ADR-0028・ADR-0078）。要素が描き直しをまたいで残ることを確認する。
 
@@ -245,6 +245,77 @@ describe('デッキ構築の部品', () => {
     expect([topbar!.inert, columns!.inert]).toEqual([false, false])
   })
 
+  it('デッキの名前を日本語入力で変換している間は、状態が古いまま描き直されても文字が残る', () => {
+    const onEditName = vi.fn()
+    const given = new Proxy({}, { get: (_, key) => (key === 'onEditName' ? onEditName : () => {}) }) as DeckEditorHandlers
+    root = document.createElement('div')
+    document.body.append(root)
+    const draw = (view: DeckEditorView): void =>
+      showScreen(root, { kind: '画面', component: <DeckEditor view={view} handlers={given} makerCatalog={{}} expansionCodes={{}} /> })
+    draw(viewOf({ editingName: '見本のデッキ' }))
+    const input = root.querySelector<HTMLInputElement>('input[aria-label="デッキの名前"]')!
+
+    composeText(input, 'でっき')
+    draw(viewOf({ editingName: '見本のデッキ' }))
+
+    expect(root.querySelector('input[aria-label="デッキの名前"]')).toBe(input)
+    expect(input.value).toBe('でっき')
+
+    commitComposition(input, 'デッキ')
+    draw(viewOf({ editingName: 'デッキ' }))
+
+    expect(onEditName).toHaveBeenLastCalledWith('デッキ')
+    expect(input.value).toBe('デッキ')
+  })
+
+  it('デッキの解説を日本語入力で変換している間は、状態が古いまま描き直されても文字が残る', () => {
+    const onDescription = vi.fn()
+    const given = new Proxy({}, { get: (_, key) => (key === 'onDescription' ? onDescription : () => {}) }) as DeckEditorHandlers
+    root = document.createElement('div')
+    document.body.append(root)
+    const draw = (view: DeckEditorView): void =>
+      showScreen(root, { kind: '画面', component: <DeckEditor view={view} handlers={given} makerCatalog={{}} expansionCodes={{}} /> })
+    draw(viewOf({ modal: '解説' }))
+    const textarea = root.querySelector<HTMLTextAreaElement>('.confirm textarea')!
+
+    composeText(textarea, 'かいせつ')
+    draw(viewOf({ modal: '解説' }))
+
+    expect(root.querySelector('.confirm textarea')).toBe(textarea)
+    expect(textarea.value).toBe('かいせつ')
+
+    commitComposition(textarea, '解説')
+    draw(viewOf({ modal: '解説', description: '解説' }))
+
+    expect(onDescription).toHaveBeenLastCalledWith('解説')
+    expect(textarea.value).toBe('解説')
+  })
+
+  it('カードの絞り込みの欄を日本語入力で変換している間は、絞り込まず、描き直されても文字が残り、確定してから絞り込む', () => {
+    const onFilter = vi.fn()
+    const given = new Proxy({}, { get: (_, key) => (key === 'onFilter' ? onFilter : () => {}) }) as DeckEditorHandlers
+    root = document.createElement('div')
+    document.body.append(root)
+    const draw = (view: DeckEditorView): void =>
+      showScreen(root, { kind: '画面', component: <DeckEditor view={view} handlers={given} makerCatalog={{}} expansionCodes={{}} /> })
+    draw(viewOf())
+    const search = root.querySelector<HTMLInputElement>('input[aria-label="名前・テキストで探す"]')!
+
+    composeText(search, 'けん')
+    draw(viewOf())
+
+    expect(root.querySelector('input[aria-label="名前・テキストで探す"]')).toBe(search)
+    expect(search.value).toBe('けん')
+    expect(onFilter).not.toHaveBeenCalled()
+
+    commitComposition(search, '見本')
+
+    expect(onFilter).toHaveBeenCalledTimes(1)
+    expect(onFilter).toHaveBeenCalledWith({ ...emptyFilter(), text: '見本' })
+    draw(viewOf({ filter: { ...emptyFilter(), text: '見本' } }))
+    expect(search.value).toBe('見本')
+  })
+
   it('続きの見張りは、描き直しを繰り返しても 1 つだけで、画面を閉じると止まる', () => {
     const draw = mountEditor()
     draw(viewOf())
@@ -252,7 +323,7 @@ describe('デッキ構築の部品', () => {
     draw(viewOf())
     expect(watching.size).toBe(1)
 
-    showScreen(root, { kind: 'かたまり', build: () => {} })
+    showScreen(root, { kind: '一行', text: '次の画面' })
 
     expect(watching.size).toBe(0)
   })

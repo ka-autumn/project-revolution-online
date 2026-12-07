@@ -1,3 +1,6 @@
+import { render } from 'preact'
+import type { ComponentChild } from 'preact'
+
 import { BATTLE_SPACE, PLAYER_ZONES } from '@revolution/engine'
 import type {
   DuelEvent,
@@ -118,4 +121,40 @@ export function withZone(
     ...board,
     zones: { ...board.zones, [owner]: { ...board.zones[owner], [zone]: cards } },
   }
+}
+
+/**
+ * 部品を使い捨ての入れ物に描き、描けた要素を取り出して返す。入れ物の要素は DOM に残らない。
+ * 部品の中身をそのまま確認したいテストが使う（ADR-0078）。
+ *
+ * 入れ物に `render(null, …)` は呼ばない。呼ぶと要素が消え、部品の後片付けが走るためである。
+ * layout effect は `render` が返るまでに走るので、返す要素には、部品の中の副作用（絵とロゴの
+ * 当て始め）まで済んでいる。
+ */
+export function renderDetachedElements<T extends Element = HTMLElement>(children: ComponentChild): T[] {
+  const container = document.createElement('div')
+  render(children, container)
+  const elements = Array.from(container.children) as T[]
+  for (const element of elements) element.remove()
+
+  return elements
+}
+
+/** 要素を 1 つだけ描く部品を描いて、その要素を取り出す。 */
+export function renderDetachedElement<T extends Element = HTMLElement>(children: ComponentChild): T {
+  return renderDetachedElements<T>(children)[0]!
+}
+
+/** 日本語入力で変換を始め、変換中の文字を打ち込む（`compositionstart` と、変換中の `input`）。 */
+export function composeText(node: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+  node.focus()
+  node.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+  node.value = value
+  node.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }))
+}
+
+/** 日本語入力の変換を確定する（`compositionend`）。確定した文字を `value` に入れてから届ける。 */
+export function commitComposition(node: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+  node.value = value
+  node.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
 }

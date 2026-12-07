@@ -2,13 +2,18 @@
 import { h } from 'preact'
 import { describe, expect, it } from 'vitest'
 import type { PlanKeyword } from '@revolution/engine'
-import { renderDetachedElement, renderDetachedElements } from './detached-render.js'
-import { GrantedAbilitiesBox, GrantedParagraphs, keywordElement, keywordsElement } from './granted-keyword.js'
+import { GrantedAbilitiesBox, GrantedParagraphs, Keyword, Keywords } from './granted-keyword.js'
+import { renderDetachedElement, renderDetachedElements } from './test-support.js'
 import type { GrantedAbilityView } from './view-model.js'
 
 const grantedParagraphs = (granted: readonly PlanKeyword[]): HTMLParagraphElement[] =>
   renderDetachedElements<HTMLParagraphElement>(h(GrantedParagraphs, { granted }))
 const grantedAbilitiesBox = (abilities: readonly GrantedAbilityView[]): HTMLElement => renderDetachedElement(h(GrantedAbilitiesBox, { abilities }))
+
+const keywordElement = (keyword: PlanKeyword, granted = false): HTMLElement => renderDetachedElement(h(Keyword, { keyword, granted }))
+/** 持たなければ並びを描かないので、`undefined`。 */
+const keywordsElement = (keywords: readonly PlanKeyword[], granted: readonly PlanKeyword[] = []): HTMLElement | undefined =>
+  renderDetachedElements<HTMLElement>(h(Keywords, { keywords, granted }))[0]
 
 /** 並びの中のアイコン。 */
 const iconsOf = (row: HTMLElement | undefined): readonly Element[] => Array.from(row?.children ?? [])

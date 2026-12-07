@@ -2,14 +2,12 @@ import type { MoveDirection, Square, TriggerFilter, TriggerIcon } from '@revolut
 
 import reverseStarIcon from './assets/reverse-star.svg'
 import starIcon from './assets/star.svg'
-import { renderDetachedElement } from './detached-render.js'
 import { printedSquareLabel, triggerFilterText, triggerIconLabel } from './view-model.js'
 import type { FaceFields } from './view-model.js'
 
 /*
  * カードのアイコン（スター・ムーブアイコン・トリガーアイコン）の部品（ADR-0027・ADR-0078）。面の中と、
- * 面の外（カードの詳細・絞り込みなど）の両方で使う。面の外で命令的に組み立てている所は、下の
- * `〜Element` の橋渡しを呼ぶ。
+ * 面の外（カードの詳細・絞り込みなど）の両方で使う。
  */
 
 /**
@@ -63,11 +61,6 @@ export function MoveIcon({ directions, lost = [], decorativeClass }: {
       <circle cx="10" cy="10" r="2.6" fill="#c81c1c" stroke="#fff" stroke-width="0.6" />
     </svg>
   )
-}
-
-/** `MoveIcon` の橋渡し。 */
-export function moveIconElement(directions: readonly MoveDirection[], lost: readonly MoveDirection[] = []): SVGElement {
-  return renderDetachedElement<SVGElement>(<MoveIcon directions={directions} lost={lost} />)
 }
 
 /** 角の丸い長方形 1 つ。トリガーアイコンの図を組み立てる時に使う。 */

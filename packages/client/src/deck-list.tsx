@@ -7,6 +7,7 @@ import { LabelIcons, LabelList } from './deck-labels.js'
 import { ColorChipContent, FilterRow } from './filter-chips.js'
 import type { PhoneControl } from './phone.js'
 import { COLORLESS } from './pool-filter.js'
+import { useTextBinding } from './text-binding.js'
 
 /*
  * どのデッキを組むかを選ぶところの部品（#193、ADR-0028・ADR-0034・ADR-0078）。表示する値は `deck-builder.ts` が
@@ -90,6 +91,8 @@ function ListTopbar({ handlers }: { readonly handlers: DeckListHandlers }) {
 /** デッキを探すところ（ADR-0028）。名前・入っている色・自動のラベルで絞り込む。 */
 function DeckSearchPanel({ view, handlers }: Pick<DeckListProps, 'view' | 'handlers'>) {
   const labelOf = (value: string): AutoDeckLabel | undefined => view.allLabels.find((label) => label.label === value)
+  // 変換している間は絞り込まない。確定してから絞り込む。
+  const search = useTextBinding<HTMLInputElement>({ value: view.search, onValue: handlers.onSearch, holdWhileComposing: true })
 
   return (
     <section class="panel">
@@ -101,11 +104,10 @@ function DeckSearchPanel({ view, handlers }: Pick<DeckListProps, 'view' | 'handl
           type="search"
           placeholder="デッキの名前で探す"
           aria-label="デッキの名前で探す"
-          value={view.search}
-          onInput={(event) => {
-            if (!(event instanceof InputEvent && event.isComposing)) handlers.onSearch(event.currentTarget.value)
-          }}
-          onCompositionEnd={(event) => handlers.onSearch(event.currentTarget.value)}
+          ref={search.ref}
+          onInput={search.onInput}
+          onCompositionStart={search.onCompositionStart}
+          onCompositionEnd={search.onCompositionEnd}
         />
         <FilterRow<string>
           label="入っている色"

@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { defineUnit, faceOf } from '@revolution/engine'
 import { h } from 'preact'
 import { SheetDetail } from './card-detail.js'
-import { renderDetachedElement } from './detached-render.js'
+import { renderDetachedElement } from './test-support.js'
 import { faceFieldsOf, type CardView } from './view-model.js'
 
 vi.mock('./card-art.js', () => ({

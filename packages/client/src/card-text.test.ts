@@ -1,6 +1,11 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
-import { cardTextParagraphs } from './card-text.js'
+import { h } from 'preact'
+import { CardTextParagraphs } from './card-text.js'
+import { renderDetachedElements } from './test-support.js'
+
+const cardTextParagraphs = (lines: readonly string[], className = ''): HTMLParagraphElement[] =>
+  renderDetachedElements<HTMLParagraphElement>(h(CardTextParagraphs, { lines, className }))
 
 describe('能力テキストの行頭', () => {
   it('複数の能力・キーワード能力・発動条件を、届いた順にそれぞれ●付きで表示する', () => {

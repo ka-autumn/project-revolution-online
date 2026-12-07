@@ -1,5 +1,3 @@
-import { renderDetachedElements } from './detached-render.js'
-
 /** 能力テキストの行。1 行につき段落を 1 つ描き、行頭に●を付ける。空白だけの行には付けない。 */
 export function CardTextParagraphs({ lines, className = '' }: { readonly lines: readonly string[]; readonly className?: string }) {
   return (
@@ -17,9 +15,4 @@ export function CardTextParagraphs({ lines, className = '' }: { readonly lines: 
       ))}
     </>
   )
-}
-
-/** `CardTextParagraphs` の橋渡し（ADR-0078）。 */
-export function cardTextParagraphs(lines: readonly string[], className = ''): HTMLParagraphElement[] {
-  return renderDetachedElements<HTMLParagraphElement>(<CardTextParagraphs lines={lines} className={className} />)
 }

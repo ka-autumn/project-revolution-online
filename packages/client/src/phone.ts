@@ -3,7 +3,7 @@
  *
  * どのタブを見ているか・シートを開いているか・畳んだ欄を開いているか。通信にも、保存するデータにも
  * 混ぜない。幅 769px 以上（PC）では、この状態があっても何も出さない・何も変えない——呼ぶ側（`index.ts`）が
- * `isPhoneWidth` が偽の間は `PhoneControl` を渡さず、描く側（`render.ts` と各画面の部品）は渡されなければスマートフォン向けの
+ * `isPhoneWidth` が偽の間は `PhoneControl` を渡さず、描く側（各画面の部品）は渡されなければスマートフォン向けの
  * 部品を作らない。幅を戻したときに PC の画面が壊れないのは、そのためである。
  */
 import type { AreaSheetOpen } from './phone-area.js'
@@ -191,7 +191,7 @@ export function reducePhone(state: PhoneState, action: PhoneAction): PhoneState 
       // 手を置き直すのは、層（`.dialog`）の手の置き直し（`dialog-focus.ts`）が受け持つ。
       return { ...state, areaSheet: { square: action.square, choice: action.choice }, areaSheetSent: false }
     case 'エリアのシートを閉じる':
-      // 送ったあとに閉じられないのは、シートの側で止める（`render.ts`）。ここへ来るのは、返事で出してよくなくなったとき。
+      // 送ったあとに閉じられないのは、シートの部品の側で止める。ここへ来るのは、返事で出してよくなくなったとき。
       return state.areaSheet === undefined ? state : { ...state, areaSheet: undefined, areaSheetSent: false }
     case 'エリアの答えを送った':
       return state.areaSheet === undefined || state.areaSheetSent ? state : { ...state, areaSheetSent: true }
