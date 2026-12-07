@@ -464,7 +464,7 @@ export function overlayDurationMs(waiting: number): number {
  *
  * ターンはこの 6 つを順に進む（`turn.ts` の `PHASES`）。判定はここでする。一覧の並べ方
  * （済んだもの・今のもの・これからのものを見分けられるようにする）は画面の決まりだが、その並びを
- * 決める材料は届いた `Turn.phase` の 1 つだけなので、見比べる判断を部品に持たせない。
+ * 決定する材料は届いた `Turn.phase` の 1 つだけなので、見比べる判断を部品に持たせない。
  */
 export interface PhaseView {
   readonly phase: Phase
@@ -481,7 +481,7 @@ function phaseViews(current: Phase): readonly PhaseView[] {
   }))
 }
 
-/** 決着の言い方と種類。色や配色は部品が種類だけから決める（部品に判断を持たせない）。 */
+/** 決着の言い方と種類。色や配色は部品が種類だけから決定する（部品に判断を持たせない）。 */
 export interface ResultView {
   readonly label: string
   readonly kind: '勝利' | '敗北' | '引き分け'
@@ -1738,7 +1738,7 @@ function depthOf(event: WireDuelEvent, during: readonly Procedure[]): number {
  * 終わったのか、手順の中で次のステップに進んだだけなのかが読み分けられる。
  *
  * 誰のものかは文の中で言う。 区切りには「自分」「相手」の見出しを添えない
- * （画面の部品）——`=== 自分の第 2 ターン終了 ===` の手前にもう一度「自分」と出ると
+ * （画面の部品）——`=== 自分の第 2 ターン終了 ===` の手前にもう一度「自分」と表示されると
  * 二重になる。色は付くが、色だけで区別させないという決まりは文が受け持つ。
  */
 function separator(rule: '===' | '---', whose: '自分' | '相手' | undefined, text: string): LinePart {

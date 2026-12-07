@@ -7,7 +7,7 @@
  * 「このエリアを選ぶ」を押して初めて答える。PC は右の列で詳細を読めるので変えない。
  *
  * ここは DOM を持たない。どのスクエアが押せて、どの番号で答えるかは、届いた候補から作った
- * `choicePicking` の結果だけから引き、ここで数え上げない（ADR-0010）。シートを作るのは画面の部品、
+ * `choicePicking` の結果だけから引き、ここで列挙しない（ADR-0010）。シートを作成するのは画面の部品、
  * 開いているシートを覚えるのは `phone.ts`。
  */
 import type { Square, WireChoice, WirePerspective } from '@revolution/engine'

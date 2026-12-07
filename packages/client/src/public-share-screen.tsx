@@ -18,7 +18,7 @@ export function PublicShareLoading() {
 }
 
 /**
- * 開けなかった時（ADR-0022、#197）。取り消された共有と、知らない鍵は同じ形で出す——対戦サーバの
+ * 開けなかった時（ADR-0022、#197）。取り消された共有と、知らない鍵は同じ形式で表示する——対戦サーバの
  * 返事（404）の時点ですでに見分けが付かない（`serve.ts`）。
  */
 export function PublicShareNotFound() {
@@ -35,7 +35,7 @@ function PublicShareCardRow({ card, makers }: { readonly card: PublicShareCard; 
       <span class="decks__count">{`${card.count} 枚`}</span>
       {detail !== undefined ? (
         // 能力テキストとその他の表記は、ログインした人にだけ入る（ADR-0022）。`deck-builder.ts`
-        // の `printedDetailsOf` と同じ書き出し方に揃える——詳しく出す形をここで作り直さない。
+        // の `printedDetailsOf` と同じ書き出し方に揃える——詳しく表示する形式をここで作成し直さない。
         <div class="public-share__detail">
           <dl class="card__panel-rows">
             {printedDetailsOf(detail, [], makers).map((row) => (
@@ -46,7 +46,7 @@ function PublicShareCardRow({ card, makers }: { readonly card: PublicShareCard; 
             ))}
           </dl>
           {detail.artwork?.flavor ? <Flavor flavor={detail.artwork.flavor} colors={detail.colors} type={detail.type} /> : null}
-          {/* 改行ごとに別の能力になる（総合ルール 第2部 第10章 1、第4部 第1章 3）ので、1 行ずつ出す。 */}
+          {/* 改行ごとに別の能力になる（総合ルール 第2部 第10章 1、第4部 第1章 3）ので、1 行ずつ表示する。 */}
           {detail.text.length > 0 ? (
             <div class="card__panel-text">
               <CardTextParagraphs lines={detail.text} className="card__panel-line" />
@@ -75,8 +75,8 @@ function PublicShareCopy({ copyState, onCopy }: { readonly copyState: CopyState;
         </div>
       )
     case '名前が要る':
-      // この公開ページの中に名前を決める口は作らない。名前は ADR-0020 の持ち物で、入口を
-      // 増やすと決め方が 2 か所になる。ふだんの画面（`/`）への導線だけを添える。
+      // この公開ページの中に名前を決定する場所は作成しない。名前は ADR-0020 の持ち物で、入口を
+      // 増やすと決定方法が 2 か所になる。ふだんの画面（`/`）への導線だけを添える。
       return (
         <div class="public-share__copy">
           <p class="public-share__copy-refusal">コピーするには、まず表示名を決めてください</p>
@@ -118,8 +118,8 @@ export interface PublicShareViewProps {
  *
  * 未ログインでは、名前・枚数・色・レベル・種別と、共有者・解説までしか出ない
  * （`PublicShareCard.detail` が無い）。ログインしていれば、能力テキストとその他の表記まで
- * 出る——出してよい量を決めるのは対戦サーバ（`server` の `recipe.ts` の `publicShareOf`）で、
- * ここは届いた形をそのまま描くだけである。
+ * 表示される——表示してよい量を決定するのは対戦サーバ（`server` の `recipe.ts` の `publicShareOf`）で、
+ * ここは届いた形式のまま描くだけである。
  */
 export function PublicShareView({ share, makers, signInUrl, onLogin, copyState, onCopy }: PublicShareViewProps) {
   const rules = share.restriction === undefined ? share.format : `${share.format}・${share.restriction.name}`
@@ -142,7 +142,7 @@ export function PublicShareView({ share, makers, signInUrl, onLogin, copyState, 
           </a>
         </div>
       ) : null}
-      {/* 未ログインには出ない（`share.share` が無い）。「コピーする」はログインした人にだけ出す。 */}
+      {/* 未ログインには表示されない（`share.share` が無い）。「コピーする」はログインした人にだけ表示する。 */}
       {share.share !== undefined ? <PublicShareCopy copyState={copyState} onCopy={onCopy} /> : null}
       {publicCardSections(share.cards).map((section) => (
         <>

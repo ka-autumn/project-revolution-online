@@ -27,7 +27,7 @@ export interface NamingScreenProps {
  * 断るのはサーバである（ADR-0010）。通らなかった理由も、こちらで作成せずに届いたものを表示する。
  */
 export function NamingScreen({ draft, reason, refused, handlers }: NamingScreenProps) {
-  // 欄は状態の値を書き戻さない形で結ぶ（変換中の文字を消さないため）。件数の表示は、変換中も欄から直に更新する。
+  // 欄は状態の値を書き戻さない方式で結ぶ（変換中の文字を消さないため）。件数の表示は、変換中も欄から直に更新する。
   const binding = useTextBinding<HTMLInputElement>({ value: draft, onValue: handlers.onDraft, onEveryInput: () => syncCount() })
   const input = binding.ref
   const count = useRef<HTMLSpanElement>(null)

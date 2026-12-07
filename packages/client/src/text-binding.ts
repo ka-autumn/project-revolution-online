@@ -21,7 +21,7 @@ export interface TextBindingOptions {
    * 偽なら、変換中も入力のたびに呼ぶ。
    */
   readonly holdWhileComposing?: boolean
-  /** 変換中かどうかによらず、入力のたびに呼ぶ（状態を介さずに欄から直接読む表示を更新する時に使う）。 */
+  /** 変換中かどうかによらず、入力のたびに呼ぶ（状態を介さずに欄から直接取得する表示を更新する時に使う）。 */
   readonly onEveryInput?: () => void
 }
 
@@ -32,7 +32,7 @@ export interface TextBinding<E extends TextElement> {
   readonly onCompositionEnd: (event: Event) => void
 }
 
-/** 欄に展開して使う。`ref` は、呼ぶ側が欄の中身を直接読む時にも使える。 */
+/** 欄に展開して使う。`ref` は、呼ぶ側が欄の中身を直接取得する時にも使える。 */
 export function useTextBinding<E extends TextElement>({
   value,
   onValue,
