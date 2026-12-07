@@ -442,3 +442,48 @@ for (const how of ['マウス', 'タッチ'] as const) {
     })
   }
 }
+
+/**
+ * 変換中に、欄ごと閉じられても、閉じた後に変換中の文字が状態へ反映されない（`text-binding.ts`）。
+ * 欄を取り除く時にブラウザが `blur` を送っても、`useTextBinding` の片付けが先に済んでいる。
+ */
+test('共有のダイアログの名前を変換している途中にダイアログを閉じても、例外は起きず、開き直した名前は元のまま', async ({ browser }) => {
+  const a = await join(browser, SCENARIO_SERVER)
+  const errors: string[] = []
+  a.on('pageerror', (error) => errors.push(error.message))
+  await openShareDialog(a)
+  const input = a.locator('.share__name')
+  const original = await input.inputValue()
+  await input.click()
+  const ime = await a.context().newCDPSession(a)
+  await ime.send('Input.imeSetComposition', { text: 'へんかんちゅう', selectionStart: 7, selectionEnd: 7 })
+
+  // 手を動かさずに閉じる（`blur` は欄が取り除かれる時に送られる）。
+  await a.evaluate(() => [...document.querySelectorAll<HTMLButtonElement>('.share button')].find((node) => node.textContent === 'やめる')!.click())
+  await expect(a.locator('.share__name')).toHaveCount(0)
+  await a.getByRole('button', { name: '🔗 共有' }).click()
+
+  await expect(a.locator('.share__name')).toHaveValue(original)
+  expect(errors).toEqual([])
+})
+
+test('デッキの名前の編集を変換している途中に閉じても、例外は起きず、デッキの名前は元のまま', async ({ browser }) => {
+  const a = await join(browser, SCENARIO_SERVER)
+  const errors: string[] = []
+  a.on('pageerror', (error) => errors.push(error.message))
+  await openDeckEditor(a)
+  await waitForMessage(a, '"kind":"デッキを確かめた"')
+  await a.getByRole('button', { name: 'デッキの名前を変える' }).click()
+  const input = a.getByRole('textbox', { name: 'デッキの名前' })
+  const original = await input.inputValue()
+  await input.click()
+  const ime = await a.context().newCDPSession(a)
+  await ime.send('Input.imeSetComposition', { text: 'へんかんちゅう', selectionStart: 7, selectionEnd: 7 })
+
+  await input.evaluate((node) => node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+  await expect(input).toHaveCount(0)
+  await a.getByRole('button', { name: 'デッキの名前を変える' }).click()
+
+  await expect(a.getByRole('textbox', { name: 'デッキの名前' })).toHaveValue(original)
+  expect(errors).toEqual([])
+})
