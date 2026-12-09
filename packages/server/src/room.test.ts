@@ -770,6 +770,9 @@ describe('選ぶ', () => {
 
     expect(to(outcome.deliveries, acting).map((message) => message.kind)).toEqual(['盤面', '選んでほしい'])
     expect(to(outcome.deliveries, other).map((message) => message.kind)).toEqual(['盤面'])
+    // 戻せる間は、選ばないほうに途中の盤面を送らない。
+    const message = to(outcome.deliveries, other).find((each) => each.kind === '盤面')
+    expect(message?.kind === '盤面' ? message.phaseBreaks : undefined).toEqual([])
   })
 
   /**
@@ -2898,5 +2901,136 @@ describe('追跡の識別子を付けて送る盤面（ADR-0079）', () => {
     const again = receive(outcome.rooms, 'あ', entering(SETUP.code), SETUP, DECKS, ALL_LINKED)
 
     expect(latestBoard(again.deliveries, 'あ')).toEqual(board)
+  })
+})
+
+// ADR-0080・ADR-0081。フェイズの切れ目の盤面と、演出の起点を、盤面と一緒に送る。
+describe('途中の盤面と演出の起点', () => {
+  type BoardMessage = Extract<ToClient, { readonly kind: '盤面' }>
+
+  /** その参加者に届いた最初の盤面のメッセージ。 */
+  function boardMessage(deliveries: readonly Delivery[], participant: ParticipantId): BoardMessage {
+    const message = to(deliveries, participant).find((each) => each.kind === '盤面')
+    if (message?.kind !== '盤面') throw new Error('盤面が届いたはずだった')
+
+    return message
+  }
+
+  /** 優先権を持っている人に、放棄させる。 */
+  function passOnce(outcome: RoomOutcome): RoomOutcome {
+    const board = boardOf(outcome.deliveries, 'あ')
+    return answerAll(send(outcome.rooms, participantAt(board.turn.priority, board.viewer), PASS))
+  }
+
+  /** 次にフェイズが始まる放棄までを送り、その放棄の盤面が届いた outcome と、その前の outcome を返す。 */
+  function passIntoNextPhase(outcome: RoomOutcome): { readonly before: RoomOutcome; readonly after: RoomOutcome } {
+    let before = outcome
+    for (let steps = 0; steps < 20; steps += 1) {
+      const after = passOnce(before)
+      if (boardMessage(after.deliveries, 'あ').phaseBreaks?.length) return { before, after }
+      before = after
+    }
+    throw new Error('フェイズが始まらなかった')
+  }
+
+  it('デュエルを始めた時は、初手を配る前の盤面が途中の盤面として届き、演出の起点は 0', () => {
+    const outcome = started()
+
+    for (const participant of ['あ', 'い'] as const) {
+      const message = boardMessage(outcome.deliveries, participant)
+      const [beforeDealing] = message.phaseBreaks ?? []
+      const viewer = message.perspective.viewer
+
+      expect(message.phaseBreaks).toHaveLength(1)
+      expect(message.animateFrom).toBe(0)
+      expect(beforeDealing?.zones[viewer].手札).toEqual([])
+      expect(beforeDealing?.zones[viewer].山札).toHaveLength(message.perspective.zones[viewer].山札.length + 5)
+      expect(beforeDealing?.log).toEqual([])
+    }
+  })
+
+  it('フェイズが始まる放棄では、そのフェイズの切れ目の盤面が届く。起点は直前に送った盤面のログの件数', () => {
+    const { before, after } = passIntoNextPhase(started())
+
+    for (const participant of ['あ', 'い'] as const) {
+      const message = boardMessage(after.deliveries, participant)
+      const sent = boardMessage(before.deliveries, participant).perspective
+
+      expect(message.phaseBreaks?.map(({ turn }) => turn.phase)).toEqual([message.perspective.turn.phase])
+      expect(message.animateFrom).toBe(sent.log.length)
+      // 切れ目の盤面は、最後の盤面より前の時点である。ログは同じか短い。
+      expect(message.phaseBreaks?.[0]?.log.length).toBeLessThanOrEqual(message.perspective.log.length)
+    }
+  })
+
+  it('同じ切れ目は 2 度送らない。次の盤面の途中の盤面は空になる', () => {
+    const { after } = passIntoNextPhase(started())
+
+    const next = passOnce(after)
+
+    for (const participant of ['あ', 'い'] as const) {
+      expect(boardMessage(next.deliveries, participant).phaseBreaks).toEqual([])
+    }
+  })
+
+  it('入り直した時は、途中の盤面は空で、演出の起点はその時点のログの件数', () => {
+    const { after } = passIntoNextPhase(started())
+
+    const again = receive(after.rooms, 'あ', entering(CODE), SETUP, DECKS, ALL_LINKED)
+    const message = boardMessage(again.deliveries, 'あ')
+
+    expect(message.phaseBreaks).toEqual([])
+    expect(message.animateFrom).toBe(message.perspective.log.length)
+    expect(message.animateFrom).toBeGreaterThan(0)
+  })
+
+  it('入り直した後の盤面にも、入り直す前に届いた切れ目は含まれない', () => {
+    const { after } = passIntoNextPhase(started())
+    const again = receive(after.rooms, 'あ', entering(CODE), SETUP, DECKS, ALL_LINKED)
+
+    const next = passOnce(again)
+
+    expect(boardMessage(next.deliveries, 'あ').phaseBreaks).toEqual([])
+  })
+
+  // 総合ルール 第3部 第6章 1-1。相手が引いたカードの中身は、相手から見た途中の盤面にも含まれない（#95）。
+  it('相手が引いたカードは、相手から見た途中の盤面では見えず、番号は最後の盤面と同じ', () => {
+    let current = started()
+    let drawing: RoomOutcome | undefined
+    let previous = current
+    for (let steps = 0; steps < 60 && drawing === undefined; steps += 1) {
+      previous = current
+      current = passOnce(current)
+      const message = boardMessage(current.deliveries, 'あ')
+      if (message.phaseBreaks?.some(({ turn }) => turn.phase === 'ドローフェイズ')) drawing = current
+    }
+    if (drawing === undefined) throw new Error('ドローフェイズが始まらなかった')
+
+    const active = boardMessage(drawing.deliveries, 'あ').perspective.turn.active
+    const watcher: ParticipantId = participantAt(active, boardOf(drawing.deliveries, 'あ').viewer) === 'あ' ? 'い' : 'あ'
+    const message = boardMessage(drawing.deliveries, watcher)
+    const drawBreak = message.phaseBreaks?.find(({ turn }) => turn.phase === 'ドローフェイズ')
+    const seenBefore = new Set(
+      boardMessage(previous.deliveries, watcher).perspective.zones[active].手札.map((card) => card.trackingId),
+    )
+
+    const hand = drawBreak?.zones[active].手札 ?? []
+    expect(hand).toHaveLength(6)
+    expect(hand.every((card) => card.kind !== '見えている')).toBe(true)
+    // 相手の手札に入ったカードは、新しい番号が振られる（ADR-0079）。手札にあった 5 枚は同じ番号のまま。
+    expect(hand.filter((card) => !seenBefore.has(card.trackingId))).toHaveLength(1)
+    // 最後の盤面は、途中の盤面を通した後の番号を引き継ぐ。もう一度振り直さない。
+    expect(message.perspective.zones[active].手札.map((card) => card.trackingId)).toEqual(
+      hand.map((card) => card.trackingId),
+    )
+  })
+
+  it('途中の盤面を送っても、置き場に書く記録は変化しない', () => {
+    const { after } = passIntoNextPhase(started())
+
+    for (const record of after.records) {
+      expect(JSON.stringify(record)).not.toContain('phaseBreaks')
+    }
+    expect(after.records).toEqual([{ kind: '打たれた', code: CODE, action: { kind: '優先権を放棄する' }, answers: [] }])
   })
 })

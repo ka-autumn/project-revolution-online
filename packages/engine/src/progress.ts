@@ -63,6 +63,16 @@ export type PassOutcome =
  * （同 第5部 第2章 2）を失う。
  */
 export function passPriority(state: DuelState, chooser: Chooser): DuelState {
+  const recorded = passPriorityRecording(state, chooser)
+  // 何も書き留めていなければ、同じ盤面を返す（勝敗が決まった後など、盤面が動かない時の同一性を保つ）。
+  return recorded.phaseBreaks.length === 0 ? recorded : { ...recorded, phaseBreaks: [] }
+}
+
+/**
+ * `passPriority` と同じ放棄を行い、その間に書き留めた演出の切れ目の盤面（`DuelState.phaseBreaks`）を
+ * 返す盤面に残す（ADR-0081）。外へは公開しない。呼ぶのは、切れ目を送る側（`legal-action.ts`）だけである。
+ */
+export function passPriorityRecording(state: DuelState, chooser: Chooser): DuelState {
   if (hasEnded(state)) return state
 
   const cleared = loseCourageRightOnPass(loseTrapRightOnPass(state, state.turn.priority), state.turn.priority)
@@ -262,7 +272,19 @@ function turnAfter(turn: Turn): Turn {
  * 空で優先権を持っている時に行うものであって、フェイズの始めの処理ではない。
  */
 function beginCurrentPhase(state: DuelState): DuelState {
-  return settleBeforePriority(triggerBeginning(takeBeginningAction(state)))
+  return settleBeforePriority(triggerBeginning(withPhaseBreak(takeBeginningAction(state))))
+}
+
+/**
+ * 始めの特別な行動を終えた時点の盤面を、演出の切れ目として書き留める（ADR-0081）。
+ *
+ * 書き留めるだけで、盤面の中身もログも変更しない。「～の始め」の誘発（`triggerBeginning`）より前の
+ * 時点なので、ドローフェイズなら引いた後の手札が、リカバリーフェイズならダメージの除去の後の盤面が
+ * 並ぶ。リカバリーフェイズのやり直し（`repeatRecovery`）も、見出しに当たる `進行が変わった` を 1 件
+ * 積むので、同じ時点を書き留める。
+ */
+function withPhaseBreak(state: DuelState): DuelState {
+  return { ...state, phaseBreaks: [...state.phaseBreaks, { ...state, phaseBreaks: [] }] }
 }
 
 /**

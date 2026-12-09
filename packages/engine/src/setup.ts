@@ -36,6 +36,11 @@ export type DuelPreparation =
   | {
       readonly kind: '準備完了'
       readonly state: DuelState
+      /**
+       * 両者の初手を配る前の盤面（山札にカードがあり、手札が空。ログは空）。初手 5 枚が山札から手札へ動く演出の
+       * 材料になる（ADR-0081）。`state` の `phaseBreaks` には入れない（手の適用の間だけ持つ途中経過のため）。
+       */
+      readonly beforeDealing: DuelState
       /** 先攻になった席。もう一方が後攻になる。 */
       readonly first: Seat
       /** 準備で使った続きの乱数列。デュエル中に乱数が要るならここから続ける。 */
@@ -84,13 +89,27 @@ export function prepareDuel(setup: DuelSetup): DuelPreparation {
   // 外へ返す `random`（CPU・自己対戦が手を選ぶ列）と同じ状態を通らないようにするためで、外へ返す列は
   // 変えない（既存の対戦の進み方を動かさない）。1 つ取った後の列では、元の列を 1 つずらしただけに
   // なる（`random.ts` の `splitRandom`）。
-  let state: DuelState = { ...emptyDuelState(), random: splitRandom(decided.random) }
+  const playerOf = (seat: Seat): Player => (seat === first ? '先攻' : '後攻')
+  const base: DuelState = { ...emptyDuelState(), random: splitRandom(decided.random) }
+  // 初手を配る前の盤面（山札にカードがあり、手札が空）を、演出の切れ目として書き留める（ADR-0081）。
+  let beforeDealing = base
   for (const seat of SEATS) {
-    const player: Player = seat === first ? '先攻' : '後攻'
+    const player = playerOf(seat)
+    beforeDealing = putInZone(beforeDealing, player, '山札', library(shuffled[seat], player))
+  }
+  let state = base
+  for (const seat of SEATS) {
+    const player = playerOf(seat)
     state = deal(state, player, library(shuffled[seat], player))
   }
 
-  return { kind: '準備完了', state: recordOpening(state), first, random: decided.random }
+  return {
+    kind: '準備完了',
+    state: recordOpening(state),
+    beforeDealing,
+    first,
+    random: decided.random,
+  }
 }
 
 /**
