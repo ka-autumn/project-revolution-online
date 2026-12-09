@@ -35,7 +35,7 @@ import type {
 } from '@revolution/engine'
 import { deckSourceFrom } from './deck.js'
 import type { RestrictionList } from './deck.js'
-import { emptyRooms, lobbyOf, partnerOf, receive, restore, roomOf } from './room.js'
+import { breaksToSend, emptyRooms, lobbyOf, partnerOf, receive, restore, roomOf } from './room.js'
 import type { DeckSource, Delivery, OpenDuel, ParticipantId, RoomOutcome, RoomSetup, Rooms, SkippedDuel } from './room.js'
 
 /**
@@ -770,7 +770,8 @@ describe('選ぶ', () => {
 
     expect(to(outcome.deliveries, acting).map((message) => message.kind)).toEqual(['盤面', '選んでほしい'])
     expect(to(outcome.deliveries, other).map((message) => message.kind)).toEqual(['盤面'])
-    // 戻せる間は、選ばないほうに途中の盤面を送らない。
+    // この手はフェイズをまたがないので、並びは空である。区切りを送るか止めるかの判定は、`breaksToSend` の
+    // テスト（送る途中の盤面の判定）が合成した盤面で区別している。
     const message = to(outcome.deliveries, other).find((each) => each.kind === '盤面')
     expect(message?.kind === '盤面' ? message.phaseBreaks : undefined).toEqual([])
   })
@@ -2933,19 +2934,28 @@ describe('途中の盤面と演出の起点', () => {
     throw new Error('フェイズが始まらなかった')
   }
 
-  it('デュエルを始めた時は、初手を配る前の盤面が途中の盤面として届き、演出の起点は 0', () => {
+  it('デュエルを始めた時は、初手を配る前の盤面が別のプロパティで届き、途中の盤面の並びは空、演出の起点は 0', () => {
     const outcome = started()
 
     for (const participant of ['あ', 'い'] as const) {
       const message = boardMessage(outcome.deliveries, participant)
-      const [beforeDealing] = message.phaseBreaks ?? []
+      const { beforeDealing } = message
       const viewer = message.perspective.viewer
 
-      expect(message.phaseBreaks).toHaveLength(1)
+      expect(message.phaseBreaks).toEqual([])
       expect(message.animateFrom).toBe(0)
       expect(beforeDealing?.zones[viewer].手札).toEqual([])
       expect(beforeDealing?.zones[viewer].山札).toHaveLength(message.perspective.zones[viewer].山札.length + 5)
       expect(beforeDealing?.log).toEqual([])
+    }
+  })
+
+  it('配る前の盤面は、デュエルを始めた時のメッセージだけに含まれる', () => {
+    const { before, after } = passIntoNextPhase(started())
+    const again = receive(after.rooms, 'あ', entering(CODE), SETUP, DECKS, ALL_LINKED)
+
+    for (const deliveries of [before.deliveries, after.deliveries, again.deliveries]) {
+      expect(boardMessage(deliveries, 'あ').beforeDealing).toBeUndefined()
     }
   })
 
@@ -3023,6 +3033,132 @@ describe('途中の盤面と演出の起点', () => {
     expect(message.perspective.zones[active].手札.map((card) => card.trackingId)).toEqual(
       hand.map((card) => card.trackingId),
     )
+  })
+
+  // 戻せる間に選ばないほうへ送る盤面（`earliestReturnableBoard`）より前の区切りは、選ぶ人がどう戻しても
+  // 取り消されないので送る。後の区切りは送らない。今のエンジンでは、選択と区切りが同じ手に並ばないので、
+  // 合成した盤面で直接試す。
+  describe('送る途中の盤面の判定', () => {
+    const logOf = (count: number): DuelState => ({ log: Array.from({ length: count }) }) as unknown as DuelState
+    const trackedAt = (count: number) => ({ board: logOf(count), ids: new Map(), issued: 0 })
+
+    it('送る盤面より前の区切りは送り、後の区切りは送らない', () => {
+      const [early, late] = [logOf(4), logOf(7)]
+
+      expect(breaksToSend([early, late], logOf(5), trackedAt(2), false)).toEqual([early])
+    })
+
+    it('最後に送った盤面のログの件数以下の区切りは、もう送ったので送らない', () => {
+      const [sent, fresh] = [logOf(3), logOf(4)]
+
+      expect(breaksToSend([sent, fresh], logOf(6), trackedAt(3), false)).toEqual([fresh])
+    })
+
+    it('入り直した時と、最後に送った盤面が無い席には送らない', () => {
+      const candidates = [logOf(4)]
+
+      expect(breaksToSend(candidates, logOf(5), trackedAt(2), true)).toEqual([])
+      expect(breaksToSend(candidates, logOf(5), undefined, false)).toEqual([])
+    })
+
+    it('戻せる間（送る盤面が行動を始める前の盤面）は、この手の区切りは後の時点なので送らない', () => {
+      // 行動を始める前の盤面のログは 5 件。この手の区切りは、それより後（6 件以上）に書き留める。
+      expect(breaksToSend([logOf(6)], logOf(5), trackedAt(5), false)).toEqual([])
+    })
+  })
+
+  describe('CPU との対戦', () => {
+    it('人に、フェイズごとの区切りが 1 度ずつ、順に届き、演出の起点は届いた盤面のログの件数以下', () => {
+      let current = receive(emptyRooms(), 'あ', making('ひとり', 'CPU'), SETUP, DECKS, ALL_LINKED)
+      const phases: string[] = []
+      for (let steps = 0; steps < 14; steps += 1) {
+        for (const message of to(current.deliveries, 'あ')) {
+          if (message.kind !== '盤面') continue
+          expect(message.animateFrom).toBeLessThanOrEqual(message.perspective.log.length)
+          phases.push(...(message.phaseBreaks ?? []).map(({ turn }) => `${turn.number}:${turn.phase}`))
+        }
+        if (latestBoard(current.deliveries, 'あ').result !== undefined) break
+        current = answerAll(receive(current.rooms, 'あ', PASS, SETUP, DECKS, ALL_LINKED))
+      }
+
+      expect(phases.length).toBeGreaterThan(4)
+      expect(new Set(phases).size).toBe(phases.length)
+    })
+  })
+
+  describe('戻す・取り消した後', () => {
+    /** 取り消した後に、次のフェイズが始まるまで放棄を続け、その間に届いた区切りのフェイズを並べる。 */
+    function phasesAfter(outcome: RoomOutcome): readonly string[] {
+      const phases: string[] = []
+      let current = outcome
+      for (let steps = 0; steps < 20 && phases.length === 0; steps += 1) {
+        current = passOnce(current)
+        phases.push(...(boardMessage(current.deliveries, 'あ').phaseBreaks ?? []).map(({ turn }) => turn.phase))
+      }
+      return phases
+    }
+
+    it('取り消した後の盤面には区切りが無く、その後に始まるフェイズの区切りは 1 つ届く', () => {
+      const { outcome, acting } = planning()
+      const cancelled = send(outcome.rooms, acting, { kind: '取り消す' })
+
+      for (const participant of ['あ', 'い'] as const) {
+        const message = boardMessage(cancelled.deliveries, participant)
+        expect(message.phaseBreaks).toEqual([])
+        expect(message.animateFrom).toBeLessThanOrEqual(message.perspective.log.length)
+      }
+      expect(phasesAfter(cancelled)).toHaveLength(1)
+    })
+
+    it('ひとつ戻った後の盤面にも区切りは無く、その後に始まるフェイズの区切りは 1 つ届く', () => {
+      const { outcome, acting } = choosingTwice()
+      const second = send(outcome.rooms, acting, { kind: '選ぶ', answer: 0 })
+      const back = send(second.rooms, acting, { kind: 'ひとつ戻る' })
+
+      for (const participant of ['あ', 'い'] as const) {
+        expect(boardMessage(back.deliveries, participant).phaseBreaks).toEqual([])
+      }
+      const cancelled = send(back.rooms, acting, { kind: '取り消す' })
+      expect(phasesAfter(cancelled)).toHaveLength(1)
+    })
+  })
+
+  describe('入り直しと立て直し', () => {
+    it('追跡が残っていない席への入り直しでも、区切りは空で、演出の起点はログの件数', () => {
+      const { after } = passIntoNextPhase(started())
+      const room = roomOf(after.rooms, 'あ')
+      if (room?.duel === undefined) throw new Error('デュエルがあるはずだった')
+      const forgotten = { ...room, duel: { ...room.duel, tracking: {} } }
+      const rooms = new Map(after.rooms).set(room.code, forgotten) as unknown as Rooms
+
+      const again = receive(rooms, 'あ', entering(CODE), SETUP, DECKS, ALL_LINKED)
+      const message = boardMessage(again.deliveries, 'あ')
+
+      expect(message.phaseBreaks).toEqual([])
+      expect(message.animateFrom).toBe(message.perspective.log.length)
+    })
+
+    it('サーバの立て直しの後の最初の盤面は、区切りが空で、演出の起点はログの件数', () => {
+      let current = started()
+      const steps: { action: LegalAction; answers: ChoiceAnswer[] }[] = []
+      for (let count = 0; count < 6; count += 1) {
+        current = passOnce(current)
+        for (const record of current.records) {
+          if (record.kind === '打たれた') steps.push({ action: record.action, answers: [...record.answers] })
+        }
+      }
+      const begun = started().records.find((each) => each.kind === '始まった')
+      if (begun?.kind !== '始まった') throw new Error('始まった記録があるはずだった')
+      const restored = restore([{ ...begun, kind: '読めた', steps }], DECKS)
+
+      const first = send(restored, 'あ', entering(begun.code))
+      const message = boardMessage(first.deliveries, 'あ')
+
+      expect(message.perspective.log.length).toBeGreaterThan(1)
+      expect(message.phaseBreaks).toEqual([])
+      expect(message.animateFrom).toBe(message.perspective.log.length)
+      expect(message.beforeDealing).toBeUndefined()
+    })
   })
 
   it('途中の盤面を送っても、置き場に書く記録は変化しない', () => {

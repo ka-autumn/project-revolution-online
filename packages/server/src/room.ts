@@ -1221,7 +1221,7 @@ function start(
     tracking: {},
   }
   // 最初の盤面には、初手を配る前の盤面を途中の盤面として付ける（ADR-0081）。
-  const opening = boards(duel, undefined, PLAYERS, { starting: true, phaseBreaks: [prepared.beforeDealing] })
+  const opening = boards(duel, undefined, PLAYERS, { starting: true, beforeDealing: prepared.beforeDealing })
   // 席に着いたので、選びかけの預かりものは要らない。デッキはもう盤面の中にある。
   const seated: Room = { ...room, participants: [waiting, joining], duel: opening.duel, deck: undefined }
 
@@ -1320,10 +1320,21 @@ function boards(
     .map(([player, to]) => {
       const board = showing(player)
       const previous = duel.tracking[player]
-      const breaks = breaksToSend(board, previous, delivering, player)
-      // 途中の盤面を、並びの順に通してから最後の盤面を通す。同じ途中の盤面を 2 度通すと、古い盤面が
+      const breaks = breaksToSend(delivering.phaseBreaks ?? [], board, previous, delivering.rejoining === true)
+      // 初手を配る前の盤面、途中の盤面の並び、最後の盤面の順に通す。同じ盤面を 2 度通すと、古い盤面が
       // 巻き戻りとして扱われ、追跡の識別子が振り直される（ADR-0079）。
       let tracking = previous
+      const beforeDealing =
+        delivering.starting === true && delivering.beforeDealing !== undefined
+          ? delivering.beforeDealing
+          : undefined
+      const beforeDealingWire =
+        beforeDealing === undefined
+          ? undefined
+          : toWire(
+              perspectiveOf(beforeDealing, player, trackingIdOf((tracking = trackCards(tracking, beforeDealing, player)))),
+              duel.presentationOf,
+            )
       const phaseBreaks = breaks.map((each) => {
         tracking = trackCards(tracking, each, player)
         return toWire(perspectiveOf(each, player, trackingIdOf(tracking)), duel.presentationOf)
@@ -1338,6 +1349,7 @@ function boards(
         passOutcome: passOutcome(duel.state),
         phaseBreaks,
         animateFrom: animateFromOf(board, previous, delivering),
+        ...(beforeDealingWire === undefined ? {} : { beforeDealing: beforeDealingWire }),
       }
       return { player, tracking, delivery: { to, message } satisfies Delivery }
     })
@@ -1351,45 +1363,54 @@ function boards(
   }
 }
 
-/** サーバが作成する盤面のメッセージ。画面が受け取る型と違って、途中の盤面と演出の起点を省略できない。 */
+/**
+ * サーバが作成する盤面のメッセージ。画面が受け取る型と違って、途中の盤面と演出の起点を省略できない。
+ * 初手を配る前の盤面（`beforeDealing`）は、デュエルを始めた時のメッセージにだけ含まれる。
+ */
 type SentBoard = Extract<ToClient, { readonly kind: '盤面' }> &
   Required<Pick<Extract<ToClient, { readonly kind: '盤面' }>, 'phaseBreaks' | 'animateFrom'>>
 
 /**
  * 盤面を送る時の、途中の盤面と演出の起点の扱い（ADR-0080・ADR-0081）。
  *
- * - `starting`: デュエルを始めた時。最初の盤面で、途中の盤面（初手を配る前の盤面を含む）をすべて送り、
- *   演出の起点は 0 にする。
+ * - `starting`: デュエルを始めた時。演出の起点は 0 にし、初手を配る前の盤面（`beforeDealing`）を含める。
+ *   配る前の盤面は途中の盤面の並びに入れない。並びに入るのは、見出しの出来事が済んだ直後の盤面だけで、
+ *   配る前の盤面は出来事の前の盤面（初手を配る演出の出発点）だからである。
  * - `rejoining`: 入り直した時（サーバの立て直しの後の最初の盤面も同じ）。過去の途中の盤面は送らず、
  *   演出の起点はその時点のログの件数にする。
- * - `withholding`: 選ぶ人が戻せる間の、選ばないほうのプレイヤー。戻すと巻き戻るので、途中の盤面は送らない。
  *
  * どれでもなければ、その席に最後に送った盤面（`CardTracking.board`）のログの件数より後に書き留めた
- * 途中の盤面だけを送る。送った数などの新しい状態は、部屋に持たない。
+ * 途中の盤面だけを送る（`breaksToSend`）。送った数などの新しい状態は、部屋に持たない。
  */
 interface Delivering {
   readonly starting?: boolean
   readonly rejoining?: boolean
-  readonly withholding?: ReadonlySet<Player>
+  /** デュエルを始めた時の、初手を配る前の盤面。 */
+  readonly beforeDealing?: DuelState
   /** 送ってよい途中の盤面の候補（エンジンが、その手の間に書き留めたもの）。送った分は、さらに落とす。 */
   readonly phaseBreaks?: readonly DuelState[]
 }
 
-/** `player` に送る途中の盤面。 */
-function breaksToSend(
+/**
+ * `board` と一緒に送る途中の盤面。`candidates` は、エンジンがその手の間に書き留めた盤面（古いものから）。
+ *
+ * - 送る盤面（`board`）より後の時点（ログが長い）の分は、まだ送らない。選択の盤面は手の途中なので、戻せる間に
+ *   選ばないほうへ送る盤面（`earliestReturnableBoard`）は、それより後の区切りを含まない。それより前の区切りは、
+ *   選ぶ人がどう戻しても取り消されないので送る。
+ * - その席に最後に送った盤面のログの件数以下の分は、もう送った（または、その盤面より前に済んだ）ので送らない。
+ *   この判定は、区切りごとにログが少なくとも 1 件増えること（フェイズの区切りは `進行が変わった` を積んだ後に
+ *   書き留める）に頼っている。ログを積まない区切りを追加すると、直前の盤面と同じ件数になって、送り損ねる。
+ * - 入り直した時と、最後に送った盤面が無い席（サーバの立て直しの後）には、送らない。
+ */
+export function breaksToSend(
+  candidates: readonly DuelState[],
   board: DuelState,
   previous: CardTracking | undefined,
-  delivering: Delivering,
-  player: Player,
+  rejoining: boolean,
 ): readonly DuelState[] {
-  if (delivering.rejoining === true || delivering.withholding?.has(player) === true) return []
-  // 送る盤面より後に書き留めた分は、まだ送らない。選択の盤面は、手の途中の盤面だからである。
-  const candidates = (delivering.phaseBreaks ?? []).filter((each) => each.log.length <= board.log.length)
-  if (delivering.starting === true) return candidates
-  // 最後に送った盤面が無いのは、立て直しの後の入り直しの前だけである。送る途中の盤面は無い。
-  if (previous === undefined) return []
+  if (rejoining || previous === undefined) return []
   const sentLogLength = previous.board.log.length
-  return candidates.filter((each) => each.log.length > sentLogLength)
+  return candidates.filter((each) => each.log.length <= board.log.length && each.log.length > sentLogLength)
 }
 
 /** 盤面のメッセージの `animateFrom`。 */
@@ -1427,13 +1448,12 @@ function boardsWhileChoosing(
   rejoining = false,
 ): Sending {
   const held = earliestReturnableBoard(duel, progress)
-  // 選ぶ人が戻せる間、選ばないほうには途中の盤面を送らない（ADR-0081）。戻せなくなったら、送っていない
-  // 分を送る。
+  // 選ばないほうの途中の盤面は、送る盤面（held）より前の分だけが送られる（`breaksToSend`）。戻せる間は、
+  // held が行動を始める前か選ぶ人が答え始めた時点なので、この手の区切りは、通常はそれより後になり、
+  // 送られない。
   const chooser = progress.choice.player
-  const withholding = new Set<Player>(progress.choice.mayGoBack ? PLAYERS.filter((player) => player !== chooser) : [])
   return boards(duel, (player) => (player === chooser ? progress.board : held), recipients, {
     rejoining,
-    withholding,
     phaseBreaks: progress.phaseBreaks,
   })
 }
