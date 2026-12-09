@@ -276,6 +276,22 @@ export interface DuelState {
    * 準備で使った列から切り出して始める（`random.ts` の `splitRandom`）。
    */
   readonly random: Random
+  /**
+   * 1 つの手を適用する間に書き留めている、演出の切れ目の盤面（ADR-0081）。古いものから並ぶ。
+   *
+   * 切れ目は、フェイズの始めの自動の処理（リリース・ドロー・リカバリーのダメージの除去と継続効果の
+   * 終了）を終えた時点である（`progress.ts` の `beginCurrentPhase`）。両者が初手を配られる前の盤面は、
+   * 準備が別に返す（`setup.ts` の `DuelPreparation.beforeDealing`）。ここに並ぶ盤面は、それぞれ自分の
+   * `phaseBreaks` を空にしたものである。
+   *
+   * 最後の盤面（これを持つ盤面そのもの）は並びに含まない。手の適用の間だけ持つ途中経過で、外へ返す盤面では
+   * 空にする（`progress.ts` の `passPriority`、`legal-action.ts` の `applyLegalActionRecording`）。外へは、
+   * 適用の結果とは別に返す（`protocol.ts` の `ActionProgress.phaseBreaks`）。切れ目の盤面を持つ盤面は、
+   * 関数や能力の実体を含むので、同じ行動を打ち直した盤面どうしの比較に混ざると食い違う。ルールの判断には
+   * 使わず、視点ごとに射影した盤面にも含めない。サーバが見る人ごとに落として送る。置き場にも書かない
+   * （記録は行動と答えだけで、打ち直せば同じ並びになる）。
+   */
+  readonly phaseBreaks: readonly DuelState[]
 }
 
 /**
@@ -649,6 +665,7 @@ export function emptyDuelState(): DuelState {
     log: [],
     // 準備を通さずに組む盤面（テスト用）でも、途中のシャッフルが毎回同じ並びになるように固定する。
     random: randomFromSeed(0),
+    phaseBreaks: [],
   }
 }
 

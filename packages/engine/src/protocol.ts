@@ -5,7 +5,7 @@ import type { DeckViolation, DuelFormat } from './deck.js'
 import { cardsIn } from './duel.js'
 import type { CardId, CardInstance, CourageConditionMet, DuelState, TrapConditionMet } from './duel.js'
 import type { MayAction, UnitOnSquare } from './effect.js'
-import { applyLegalAction } from './legal-action.js'
+import { applyLegalActionRecording } from './legal-action.js'
 import type { LegalAction } from './legal-action.js'
 import { areaRowOf, cardIdOf, squareOf } from './log.js'
 import type { DuelEvent } from './log.js'
@@ -900,6 +900,34 @@ export type ToClient =
        * `優先権を放棄する` のまま変わらない。
        */
       readonly passOutcome: PassOutcome | undefined
+      /**
+       * この盤面に至るまでの途中の盤面（ADR-0081）。古いものから並ぶ。この盤面そのものは含まない。
+       *
+       * エンジンがフェイズの始めの自動の処理を終えるたびに書き留めた盤面である。受け取るプレイヤーに
+       * 見えている範囲に落とし（`perspective` と同じ射影）、追跡の識別子（ADR-0079）も、この並びの順に、
+       * 最後の盤面より前に振っている。
+       *
+       * 受け取るプレイヤーにまだ送っていない分だけが含まれる（その席に最後に送った盤面のログの
+       * 件数より後に書き留めたもの）。この盤面より後の時点のものは含まれない。入り直した時は空になる。
+       *
+       * 古いサーバからは届かない。古い画面は知らないプロパティとして無視する。
+       */
+      readonly phaseBreaks?: readonly WirePerspective[]
+      /**
+       * 演出をログの何件目から見せてよいか（ADR-0080）。これより前のログの演出は見せない。
+       *
+       * デュエルを始めた時は 0、入り直した時は、その時点のログの件数である。それ以外の盤面では、
+       * その席に最後に送った盤面のログの件数（盤面のログより多い時は、盤面のログの件数）になる。
+       * 古いサーバからは届かない。その時は、入り直しとして扱う。
+       */
+      readonly animateFrom?: number
+      /**
+       * 両者の初手を配る前の盤面（ADR-0081）。デュエルを始めた時の盤面のメッセージにだけ含まれる。
+       * 初手 5 枚が山札から手札へ動く演出の出発点で、見る人に見えている範囲に落とし、追跡の識別子も付いている。
+       * `phaseBreaks` には入れない。`phaseBreaks` は、見出しの出来事が済んだ直後の盤面だけを並べる。
+       * 古いサーバからは届かない。
+       */
+      readonly beforeDealing?: WirePerspective
     }
   | { readonly kind: '選んでほしい'; readonly choice: WireChoice }
   /**
@@ -1038,7 +1066,15 @@ export const SHARE_PATH_PREFIX = '/share/'
 
 /** 行動を適用しようとした結果（ADR-0008）。 */
 export type ActionProgress =
-  | { readonly kind: '進んだ'; readonly state: DuelState }
+  | {
+      readonly kind: '進んだ'
+      readonly state: DuelState
+      /**
+       * 適用の間に書き留めた、演出の切れ目の盤面（ADR-0081）。古いものから並ぶ。`state` は含まない。
+       * 初手を配る前の盤面は含まない（デュエルの準備が返す）。
+       */
+      readonly phaseBreaks: readonly DuelState[]
+    }
   | {
       readonly kind: '選んでほしい'
       readonly choice: WireChoice
@@ -1051,6 +1087,8 @@ export type ActionProgress =
        * 進めてはならない。
        */
       readonly board: DuelState
+      /** `board` に至るまでに書き留めた、演出の切れ目の盤面（ADR-0081）。`board` は含まない。 */
+      readonly phaseBreaks: readonly DuelState[]
     }
 
 const CHOICE_NEEDED = '選択が要る'
@@ -1450,16 +1488,20 @@ function runWithAnswers(
   }
 
   try {
-    const advanced = applyLegalAction(state, action, chooser)
+    const advanced = applyLegalActionRecording(state, action, chooser)
     // 対戦の最中は、選んでほしいと返したところで答えを 1 つ足すだけなので、余らない。余るのは、
     // 記録した時より聞かれる選択が減った打ち直しである（#337）。黙って進めると、打った人が
     // 知らない盤面になる。
     if (remaining.length > 0) throw new Error(`行動が終わっても答えが余った: ${remaining.length} 個`)
 
-    return { progress: { kind: '進んだ', state: advanced } }
+    return { progress: { kind: '進んだ', state: advanced.state, phaseBreaks: advanced.phaseBreaks } }
   } catch (thrown) {
     if (isChoiceNeeded(thrown)) {
-      return { progress: { kind: '選んでほしい', choice: thrown.choice, board: thrown.board }, blocker: thrown.blocker }
+      const { board } = thrown
+      return {
+        progress: { kind: '選んでほしい', choice: thrown.choice, board: { ...board, phaseBreaks: [] }, phaseBreaks: board.phaseBreaks },
+        blocker: thrown.blocker,
+      }
     }
 
     throw thrown

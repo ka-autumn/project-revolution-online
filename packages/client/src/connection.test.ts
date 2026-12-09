@@ -244,4 +244,20 @@ describe('サーバとの繋がり', () => {
 
     expect(messages).toEqual([{ kind: '相手を待っている', room: ROOM }])
   })
+
+  // ADR-0080・ADR-0081。途中の盤面と演出の起点は、まだ画面が使わない。古いサーバからは届かず、
+  // 新しいサーバからは届くが、どちらでも盤面のメッセージとして受け取れる。
+  it('途中の盤面と演出の起点がある盤面も、無い盤面も、そのまま渡す', () => {
+    const { messages } = start()
+    latest().connects()
+    const board = { kind: '盤面', perspective: {}, actions: [], passOutcome: undefined }
+    const withBreaks = { ...board, phaseBreaks: [{}], animateFrom: 3 }
+    latest().delivers(board as unknown as ToClient)
+    latest().delivers(withBreaks as unknown as ToClient)
+
+    expect(messages).toEqual([
+      { kind: '盤面', perspective: {}, actions: [] },
+      { kind: '盤面', perspective: {}, actions: [], phaseBreaks: [{}], animateFrom: 3 },
+    ])
+  })
 })

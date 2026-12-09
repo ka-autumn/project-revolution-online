@@ -11,7 +11,7 @@ import { moveUnit } from './move.js'
 import type { Player } from './player.js'
 import { activateTrap, playAsTrap, playCard } from './play.js'
 import type { PlayDeclaration } from './play.js'
-import { passPriority } from './progress.js'
+import { passPriorityRecording } from './progress.js'
 import type { Chooser } from './resolve.js'
 
 /**
@@ -123,14 +123,34 @@ export function legalActions(state: DuelState): readonly LegalAction[] {
  * （`progress.ts` の `passPriority`）は行った手を積まず、`recordAction` も放棄を受け取らない。
  */
 export function applyLegalAction(state: DuelState, action: LegalAction, chooser: Chooser): DuelState {
-  return applyTo(state, action, chooser)
+  return applyLegalActionRecording(state, action, chooser).state
+}
+
+/** 適用した結果の盤面と、その間に書き留めた演出の切れ目の盤面（ADR-0081）。 */
+export interface AppliedAction {
+  /** 適用した後の盤面。`phaseBreaks` は空である。 */
+  readonly state: DuelState
+  /** フェイズが始まるたびに書き留めた盤面。古いものから並ぶ。最後の盤面（`state`）は含まない。 */
+  readonly phaseBreaks: readonly DuelState[]
+}
+
+/**
+ * `applyLegalAction` と同じ行動を適用し、その間に書き留めた演出の切れ目の盤面も返す。外へは公開しない
+ * （`protocol.ts` の `applyWithAnswers` が `ActionProgress` に含める）。
+ */
+export function applyLegalActionRecording(state: DuelState, action: LegalAction, chooser: Chooser): AppliedAction {
+  const applied = applyTo(state.phaseBreaks.length === 0 ? state : { ...state, phaseBreaks: [] }, action, chooser)
+  return {
+    state: applied.phaseBreaks.length === 0 ? applied : { ...applied, phaseBreaks: [] },
+    phaseBreaks: applied.phaseBreaks,
+  }
 }
 
 /** 種類ごとに、その行動を行う。 */
 function applyTo(state: DuelState, action: LegalAction, chooser: Chooser): DuelState {
   switch (action.kind) {
     case '優先権を放棄する':
-      return passPriority(state, chooser)
+      return passPriorityRecording(state, chooser)
     case 'エネルギーを置く':
       return outcomeState(placeEnergy(state, action.card))
     case 'プランする':
