@@ -382,4 +382,61 @@ describe('スマートフォンで、選ぶのを待たれている間に表向�
 
     expect(root.querySelector('.dialog--カード選択')).toBeNull()
   })
+
+  const pressEscape = (): void => {
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  }
+
+  it('送る前は画面全体で受けた Escape で閉じ、何も送らない', () => {
+    asPhone()
+    const send = vi.spyOn(FakeSocket.prototype, 'send')
+    startWith(seated, { kind: '盤面', perspective: withUnit(), actions: [] }, target)
+    unit().click()
+
+    pressEscape()
+
+    expect(root.querySelector('.dialog--カード選択')).toBeNull()
+    expect(sentMoves(send)).toEqual([])
+  })
+
+  it('送った後は、Escape でも閉じない', () => {
+    asPhone()
+    startWith(seated, { kind: '盤面', perspective: withUnit(), actions: [] }, target)
+    unit().click()
+    buttonOf('選択する').click()
+
+    pressEscape()
+
+    expect(root.querySelector('.dialog--カード選択')).not.toBeNull()
+  })
+
+  it('送った後に相手の繋がりの知らせで描き直されても、閉じず、もう一度は送らない', () => {
+    asPhone()
+    const send = vi.spyOn(FakeSocket.prototype, 'send')
+    const socket = startWith(seated, { kind: '盤面', perspective: withUnit(), actions: [] }, target)
+    unit().click()
+    buttonOf('選択する').click()
+
+    socket.receive({ kind: '相手の繋がり', connected: false } as unknown as ToClient)
+    buttonOf('選択する').click()
+
+    expect(root.querySelector('.dialog--カード選択')).not.toBeNull()
+    expect(buttonOf('選択する').disabled).toBe(true)
+    expect(sentMoves(send)).toEqual([{ kind: '選ぶ', answer: 0 }])
+  })
+
+  it('同じカードが別の番号の候補として届き直したら、前に開いたシートを閉じる', () => {
+    asPhone()
+    const send = vi.spyOn(FakeSocket.prototype, 'send')
+    const socket = startWith(seated, { kind: '盤面', perspective: withUnit(), actions: [] }, target)
+    unit().click()
+
+    socket.receive({
+      ...target,
+      choice: { ...target.choice, candidates: [{ kind: '見えている', card: 'ほか' }, { kind: '見えている', card: '相手' }] },
+    } as unknown as ToClient)
+
+    expect(root.querySelector('.dialog--カード選択')).toBeNull()
+    expect(sentMoves(send)).toEqual([])
+  })
 })
