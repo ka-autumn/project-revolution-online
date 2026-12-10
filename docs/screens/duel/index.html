@@ -382,6 +382,12 @@ body {
   font-size: 0.85rem;
 }
 
+/* 演出の間は、行える手を表示せず、待つ文だけを表示する（モックではターンの境目・ドローの時） */
+.actions__none--演出中 { display: none; }
+:is(.show-turn-change, .show-draw) .actions__none--演出中 { display: block; }
+:is(.show-turn-change, .show-draw) .controls__list,
+:is(.show-turn-change, .show-draw) .controls__reason { display: none; }
+
 /* 選ばせている問いの行と、盤面から押す案内（実装の `choice__title`・`choice__none`） */
 .choice__title {
   margin: 0.5rem 0.9rem 0;
@@ -1549,8 +1555,44 @@ body {
 .show-cut-in-own .cut-in--自分 { display: block; }
 
 /*
+ * 見出しの出入り。演出の層は描き直しをまたいで残すので、animation を使う（ADR-0080）。
+ * 右から滑り込み、左へ抜ける。入るのと抜けるのに 0.3 秒ずつ。モックでは入るところだけを見せる。
+ * 2 つ重ねる場面（ターンの境目・ドロー）は、後の見出しを先の見出しの下に、小さめの帯で並べる。
+ */
+.transition-banner { animation: banner-in 0.3s ease-out both; }
+.transition-banner--ターン,
+.transition-banner--リリース,
+.transition-banner--ドロー,
+.transition-banner--引いた,
+.show-transition .transition-banner--ターン,
+.show-transition .transition-banner--リリース,
+.show-transition .transition-banner--ドロー,
+.show-transition .transition-banner--引いた { display: none; }
+.transition-banner--後 { padding: 0.5rem 0; font-size: 1.3rem; animation-delay: 0.5s; }
+.show-turn-change .overlay-layer,
+.show-draw .overlay-layer { display: flex; }
+.show-turn-change .transition-banner--ターン,
+.show-turn-change .transition-banner--リリース,
+.show-draw .transition-banner--ドロー,
+.show-draw .transition-banner--引いた { display: block; }
+
+@keyframes banner-in {
+  from { transform: translateX(60%); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+
+@keyframes banner-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* 動きを減らす設定の端末では、見出しはフェードだけにする。長さは変更しない */
+@media (prefers-reduced-motion: reduce) {
+  .transition-banner { animation-name: banner-fade-in; }
+}
+
+/*
  * 決着。画面全体を暗くし、光条を背負った大きな文字と帯で出す。
- * 演出の層は描き直されるたびに作り直されるので、ここでも animation は使わない。
  */
 .show-result .overlay-layer { background: radial-gradient(ellipse at center, rgb(40 20 0 / 0.25), rgb(40 20 0 / 0.65)); }
 
@@ -2335,6 +2377,11 @@ body {
 
   /* モックの切り替えは、畳んだ帯にする */
   .mock-switch { top: auto; bottom: 0; left: 0; transform: none; max-height: 1.6rem; overflow: hidden; }
+  /* 見出しは 1 行に収める（「第3ターン：自分のターン」が折り返さない大きさ） */
+  .transition-banner { padding: 0.6rem 0; font-size: 1.35rem; letter-spacing: 0.08em; }
+  .transition-banner--後 { padding: 0.4rem 0; font-size: 1rem; }
+  /* 演出の間は、操作の帯の「行える手」のボタンも表示しない */
+  :is(.show-turn-change, .show-draw) .controls .phone-actions-open { display: none; }
   .mock-switch:hover, .mock-switch:focus-within { max-height: 60vh; overflow-y: auto; }
 }
 .block-logos { display: inline-flex; align-items: center; justify-content: center; gap: 0.1em; flex: 1; }
@@ -2419,6 +2466,7 @@ body {
         <div class="choice__back" id="choice" hidden>
           <button type="button">カードの選択をやめる</button>
         </div>
+        <p class="actions__none actions__none--演出中">演出が終わるまで待ってください</p>
         <div class="controls__list">
           <button type="button" class="button--primary">スマッシュフェイズに進む</button>
           <button type="button">プレイする: 見本・霧島透</button>
@@ -2504,6 +2552,10 @@ body {
 
   <div class="overlay-layer">
     <p class="transition-banner">メインフェイズ</p>
+    <p class="transition-banner transition-banner--ターン">第3ターン：自分のターン</p>
+    <p class="transition-banner transition-banner--後 transition-banner--リリース">リリースフェイズ</p>
+    <p class="transition-banner transition-banner--ドロー">ドローフェイズ</p>
+    <p class="transition-banner transition-banner--後 transition-banner--引いた">見本・星の剣士を引いた</p>
     <div class="cut-in cut-in--相手">
       <span class="cut-in__whose">相手</span>
       <p class="cut-in__heading">見本・竜の飛翔をプレイ！</p>
@@ -2568,6 +2620,8 @@ body {
   <label><input type="checkbox" data-show="show-result">決着（勝利）</label>
   <label><input type="checkbox" data-show="show-result-lose">決着（敗北）</label>
   <label><input type="checkbox" data-show="show-result-draw">決着（引き分け）</label>
+  <label><input type="checkbox" data-show="show-turn-change">ターンの境目（「第3ターン：自分のターン」と、0.5 秒遅れの「リリースフェイズ」）</label>
+  <label><input type="checkbox" data-show="show-draw">ドロー（「ドローフェイズ」と、0.5 秒遅れの「〈名前〉を引いた」）</label>
   <label><input type="checkbox" data-show="show-picker-view">一覧（捨札を見る）</label>
   <label><input type="checkbox" data-show="show-picker-choose">一覧（候補から選ぶ）</label>
   <label><input type="checkbox" data-show="show-picker-series">一覧（N 枚をまとめて選ぶ・手札から 2 枚）</label>

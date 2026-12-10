@@ -181,9 +181,9 @@ export function ChoicePanel({ view, handlers, ...state }: PanelState & { readonl
 }
 
 /**
- * 演出が表示されている間、行える手のかわりに表示するもの（#115）。
+ * 演出の間（最後に届いた盤面に追いつくまで）、行える手のかわりに表示するもの（ADR-0080）。
  *
- * 待ち行列は実際の盤面より遅れているので、表示されている演出のフェイズと、行える手が指すフェイズが
+ * 表示している盤面は最後の盤面より遅れているので、表示している盤面のフェイズと、行える手が指すフェイズが
  * 食い違う。手を出さないことで、画面が実際と違うことを言っている状態を作らない。
  */
 export function WaitingForOverlayPanel({ mode }: { readonly mode: ComponentChildren }) {

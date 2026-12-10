@@ -409,57 +409,6 @@ export interface CutInView {
 }
 
 /**
- * フェイズ・ターンが変わったことを知らせる演出 1 つ（#96）。
- *
- * 効果解決のカットイン（`CutInView`）と同じ層に重ねるが、どちらのプレイヤーの
- * できごとでもない進行の合図なので、プレイヤーの色は持たない。
- */
-export interface TransitionView {
-  /** 「第4ターン：後攻のターン」「メインフェイズ」のような 1 行。 */
-  readonly heading: string
-}
-
-/**
- * いま出す演出ひとまとめ（#96・#104）。
- *
- * フェイズ・ターンの切り替わりと効果解決のカットインは、出す中身は別だが溜めないという
- * 出し方の決まりは同じである。1 回の盤面到着から作られる分を 1 つの塊として、同じ待ち行列
- * （`index.ts`）で順に出す。
- */
-export interface Overlay {
-  readonly transitions: readonly TransitionView[]
-  readonly cutIns: readonly CutInView[]
-}
-
-/** 出すものがあるか。無ければ演出は画面に無い。 */
-export function showsOverlay(overlay: Overlay): boolean {
-  return overlay.transitions.length > 0 || overlay.cutIns.length > 0
-}
-
-/**
- * 演出 1 件を出しておく長さ（#115）。`waiting` は、その後ろで待っている件数である。
- *
- * 待ち行列が長いほど短くする。 演出が出ている間は打てない（`index.ts`）ので、この長さは
- * そのまま待ち時間になる。放棄しか行えない場面の自動送信（`input-model.ts` の
- * `automaticAction`）で何段も一気に進むと、1 回の盤面到着で何件も溜まる。
- *
- * 溜まった分を出し切るのに使ってよい合計を決めて、待っている件数で割る。1 件だけなら通常の
- * 長さで、溜まっているほど短くなる。読めなくなるほどは短くしないので、溜まり方によっては
- * 合計が予算を超える。予算は上限ではなく、短くする度合いを決めるための目安である。
- */
-export function overlayDurationMs(waiting: number): number {
-  /** 後ろに何も待っていない時の長さ。押し付けがましくならない程度に。 */
-  const FULL_MS = 2000
-  /** 溜まっている分を出し切るのに使ってよい合計の目安。 */
-  const BUDGET_MS = 4000
-  /** これより短いと読む前に消える。 */
-  const SHORTEST_MS = 400
-
-  const share = Math.floor(BUDGET_MS / (waiting + 1))
-  return Math.min(FULL_MS, Math.max(SHORTEST_MS, share))
-}
-
-/**
  * フェイズ 1 つが、いま進行のどこにあるか（対戦画面のフェイズの一覧、ADR-0027）。
  *
  * ターンはこの 6 つを順に進む（`turn.ts` の `PHASES`）。判定はここでする。一覧の並べ方
@@ -2275,12 +2224,12 @@ function headingOf(via: ResolutionVia, name: string | undefined): string {
 }
 
 /**
- * 新しく届いた分から、出すカットインを作る（#104）。
+ * 新しく届いた分から、表示するカットインを作成する（#104）。
  *
  * 切り出し方は「`能力を解決した` から、次の別種のできごとまでの `命令を実行した`」。1 つの
  * 解決の中に含まれる `選んでほしい` の往復（複数の答えに分かれて届く盤面）はここでは扱わない
- * ——`fresh` は 1 回の `盤面` メッセージぶんの差分でしかなく、答えを待っている間は次の盤面が
- * 届かないので、そこで途切れることはない。
+ * ——`fresh` は 1 つの盤面で新しく見せるログ（`animation-clock.ts` が、届いた盤面の並びの 1 つ分ずつ渡す）
+ * でしかなく、答えを待っている間は次の盤面が届かないので、そこで途切れることはない。
  *
  * 本文は既存の `instructionLine` をそのまま使い回す。新しい言い換えを二度書かない。
  */
@@ -2326,48 +2275,6 @@ export function cutInViews(board: WirePerspective, fresh: readonly WireLoggedEve
   return views
     .filter((view) => view.lines.length > 0 || view.unreadable || !view.omitted)
     .map(({ whose: owner, heading, lines }) => ({ whose: owner, heading, lines }))
-}
-
-/**
- * フェイズ・ターンが変わったことを知らせる演出を作る（#96、#155）。
- *
- * 変わり目を数えるのはエンジンである。 積まれた `進行が変わった`（`log.ts`、#133）を
- * そのまま材料にする。前後の盤面を比べ直すと、同じことを 2 通りに数えることになり、片方だけ
- * 直せば食い違う。
- *
- * 変わり目 1 つにつき出す。 自動で進むフェイズ（#157）がまとまって届いた場合、その数だけ
- * 見出しが並ぶ。差し引きの結果ではなく、起きた変わり目をそのまま見せる。
- *
- * ターンが変わる時は必ずフェイズも最初のフェイズに変わる（`turn.ts` の `beginPhase`）。
- * 両方変わっていれば 1 つの変わり目から 2 枚作る——ターンの案内だけでは、どのフェイズから
- * 始まったかが分からない。できごと 1 件を 2 行に割るログ（`logLines` の `progressLines`）と
- * 同じ形である。何枚で見せるかを決めるのはここである。
- *
- * リカバリーフェイズのやり直しは、同じターンの同じフェイズへの移り変わりで届く
- * （`log.ts` の `進行が変わった`）。ターンもフェイズも変わっていないので、何も出さない。
- *
- * デュエルが始まって最初のターンに入った時は `from` が `undefined` で（`setup.ts`）、そこには
- * 「前」が無いので何も出さない。もっとも、最初の盤面と入り直しでは `fresh` が空になる
- * （`session.ts`、ADR-0009）ので、そこへ届くことは普通は無い。
- */
-export function transitionViews(fresh: readonly WireLoggedEvent[], board: WirePerspective): readonly TransitionView[] {
-  const views: TransitionView[] = []
-
-  for (const { event } of fresh) {
-    if (event.kind !== '進行が変わった') continue
-
-    const { from, to } = event
-    if (from === undefined) continue
-
-    if (from.turn !== to.turn || from.active !== to.active) {
-      views.push({ heading: `第${to.turn}ターン：${whoseOf(board, to.active)}のターン` })
-    }
-    if (from.phase !== to.phase) {
-      views.push({ heading: to.phase })
-    }
-  }
-
-  return views
 }
 
 /** 決着した勝敗を、見る人から見た言い方にする。 */

@@ -4057,6 +4057,72 @@ body {
   letter-spacing: 0.2em;
   text-align: center;
   text-shadow: 0 2px 6px rgb(120 50 0 / 0.7);
+  /*
+   * 出入り。右から滑り込み、左へ抜ける。0.3 秒ずつで、どちらも見出しの長さに含める。遅れ
+   * （animation-delay）は、時計に合わせて部品が要素ごとに決定する（`duel-overlay.tsx` の `Banner`）。
+   * 演出の層は描き直しをまたいで残る（ADR-0080）ので、描き直しで最初から動き直すことはない。
+   */
+  animation-name: banner-in, banner-out;
+  animation-duration: 0.3s, 0.3s;
+  animation-timing-function: ease-out, ease-in;
+  animation-fill-mode: both, forwards;
+}
+
+/* 2 つ重ねる場面の後の見出し（ターンの境目のリリースフェイズ、ドローの引いたカード）。先の見出しの下に小さめに並べる。 */
+.duel .transition-banner--後 {
+  padding: 0.5rem 0;
+  font-size: 1.3rem;
+}
+
+@keyframes banner-in {
+  from {
+    transform: translateX(60%);
+    opacity: 0;
+  }
+
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes banner-out {
+  from {
+    transform: none;
+    opacity: 1;
+  }
+
+  to {
+    transform: translateX(-60%);
+    opacity: 0;
+  }
+}
+
+@keyframes banner-fade-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes banner-fade-out {
+  from {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0;
+  }
+}
+
+/* 動きを減らす設定の端末では、見出しはフェードだけで出入りする。長さは変更しない。 */
+@media (prefers-reduced-motion: reduce) {
+  .duel .transition-banner {
+    animation-name: banner-fade-in, banner-fade-out;
+  }
 }
 
 .duel .cut-in {
@@ -4101,8 +4167,7 @@ body {
 }
 
 /*
- * 決着。画面全体を暗くし、光条を背負った大きな文字と帯で表示する。演出の層には `animation` を使わない。
- * 動きを付ける時の方針は ADR-0078 を参照する。
+ * 決着。画面全体を暗くし、光条を背負った大きな文字と帯で表示する。
  */
 .duel .overlay-layer--結果-勝利 {
   background: radial-gradient(ellipse at center, rgb(40 20 0 / 0.25), rgb(40 20 0 / 0.65));
@@ -7658,8 +7723,16 @@ body {
 
   /* ---------- 演出・決着：幅に収める ---------- */
 
+  /* 見出しは 1 行に収める（「第3ターン：自分のターン」が 375px の幅で折り返さない大きさ）。 */
   .duel .transition-banner {
-    font-size: 1.5rem;
+    padding: 0.6rem 0;
+    font-size: 1.35rem;
+    letter-spacing: 0.08em;
+  }
+
+  .duel .transition-banner--後 {
+    padding: 0.4rem 0;
+    font-size: 1rem;
   }
 
   .duel .cut-in__heading {
