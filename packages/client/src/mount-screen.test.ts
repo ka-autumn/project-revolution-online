@@ -6,6 +6,8 @@ import { mount } from './index.js'
 import { settlePhoneScroll } from './phone-scroll.js'
 import { focusBefore } from './dialog-focus.js'
 import { BUILD_FAILED } from './screen-root.js'
+import { PHONE_WIDTH_QUERY } from './phone.js'
+import { emptyBoard as testBoard, instance } from './test-support.js'
 
 /*
  * `mount` が画面を根の部品を通して表示すること（ADR-0078）。対戦サーバの代わりに、サーバから
@@ -301,5 +303,83 @@ describe('お知らせの窓の Escape', () => {
 
     expect(root.querySelector('.lobby__news-window')).toBeNull()
     vi.unstubAllEnvs()
+  })
+})
+
+describe('スマートフォンで、選ぶのを待たれている間に表向きのカードを押す（ADR-0084、#453）', () => {
+  /** 幅をスマートフォンにする。`mount` は `matchMedia` で並べ方を決定する。 */
+  const asPhone = (): void => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === PHONE_WIDTH_QUERY,
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }))
+  }
+  /** 真ん中のスクエアに相手のユニットが 1 体いる盤面。 */
+  const withUnit = () => {
+    const base = testBoard('先攻')
+    return { ...base, squares: base.squares.map((each, index) => (index === 4 ? [instance('相手', '後攻')] : each)) }
+  }
+  const target = {
+    kind: '選んでほしい',
+    choice: { player: '先攻', purpose: '効果の対象', mayDecline: false, answered: 0, mayGoBack: false, mayCancel: false, candidates: [{ kind: '見えている', card: '相手' }] },
+  }
+  const seated = { kind: '席についた', seat: '先攻', room: '合言葉', opponent: { kind: 'CPU' }, own: 'じぶん' }
+  const sentMoves = (send: { readonly mock: { readonly calls: readonly (readonly unknown[])[] } }): unknown[] =>
+    send.mock.calls.map(([data]) => JSON.parse(String(data)) as { readonly kind: string }).filter((each) => each.kind === '選ぶ')
+  const unit = (): HTMLElement => find('.square .card[data-card-id="相手"]')
+  const buttonOf = (label: string): HTMLButtonElement => [...root.querySelectorAll<HTMLButtonElement>('.dialog button')].find((each) => each.textContent === label)!
+
+  it('タップしても答えを送らず、詳細と「選択する」のシートを表示し、「選択する」で答えを送る', async () => {
+    asPhone()
+    const send = vi.spyOn(FakeSocket.prototype, 'send')
+    startWith(seated, { kind: '盤面', perspective: withUnit(), actions: [] }, target)
+
+    unit().click()
+
+    expect(sentMoves(send)).toEqual([])
+    expect(find('.dialog--カード選択 .dialog__title')?.textContent).toBe('テスト・相手')
+    expect(find('.dialog--カード選択 .dialog__lead')?.textContent).toBe('このカードを選びますか')
+
+    buttonOf('選択する').click()
+
+    expect(sentMoves(send)).toEqual([{ kind: '選ぶ', answer: 0 }])
+    await vi.waitFor(() => expect(find('.dialog--カード選択 .dialog__sending')?.textContent).toBe('通信中…'))
+  })
+
+  it('答えが受け入れられて選択が終わったら、シートを閉じ、押したカードの詳細のシートも残らない', () => {
+    asPhone()
+    const socket = startWith(seated, { kind: '盤面', perspective: withUnit(), actions: [] }, target)
+    unit().click()
+    buttonOf('選択する').click()
+
+    socket.receive({ kind: '盤面', perspective: withUnit(), actions: [] } as unknown as ToClient)
+
+    expect(root.querySelector('.dialog')).toBeNull()
+  })
+
+  it('「閉じる」で、何も送らずに閉じ、続けて選べる', () => {
+    asPhone()
+    const send = vi.spyOn(FakeSocket.prototype, 'send')
+    startWith(seated, { kind: '盤面', perspective: withUnit(), actions: [] }, target)
+    unit().click()
+
+    buttonOf('閉じる').click()
+
+    expect(root.querySelector('.dialog')).toBeNull()
+    expect(sentMoves(send)).toEqual([])
+    expect(unit().classList.contains('card--押せる')).toBe(true)
+  })
+
+  it('送った答えが断られたら、シートを閉じる', () => {
+    asPhone()
+    const socket = startWith(seated, { kind: '盤面', perspective: withUnit(), actions: [] }, target)
+    unit().click()
+    buttonOf('選択する').click()
+
+    socket.receive({ kind: '行えなかった', reason: 'テストの断り' } as unknown as ToClient)
+
+    expect(root.querySelector('.dialog--カード選択')).toBeNull()
   })
 })

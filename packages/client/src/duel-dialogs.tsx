@@ -9,7 +9,7 @@ import { Sending, useLayerKeys, useSenderLock } from './picker.js'
 import type { CardView } from './view-model.js'
 
 /*
- * 盤面の上に重ねる確認の問いと、「このエリアを選ぶ」のシートの部品（#249・ADR-0034・ADR-0078）。
+ * 盤面の上に重ねる確認の問いと、「このエリアを選ぶ」「選択する」のシートの部品（#249・ADR-0034・ADR-0078・ADR-0084）。
  * ブラウザの確認ダイアログは使わない（`building-dialogs.tsx` の `ConfirmDialog` と同じ）。
  */
 
@@ -205,6 +205,60 @@ export function AreaSheet({ heading, cards, sent, handlers, makerCatalog }: {
       <Sending sent={lock.sent} className="dialog__sending" />
       <div class="dialog__actions">
         <ChoiceButton label="このエリアを選ぶ" primary disabled={lock.sent} onClick={lock.once(() => handlers.onChoose())} />
+      </div>
+      <div class="dialog__cancel">
+        <ChoiceButton label="閉じる" initialFocus disabled={lock.sent} onClick={onClose} />
+      </div>
+    </DialogLayer>
+  )
+}
+
+/** 「選択する」のシートで押せるもの。 */
+export interface TargetSheetHandlers {
+  /** 「選択する」を押した。答え（候補の番号）を送る。 */
+  readonly onChoose: () => void
+  /** 閉じる。何も送らない。 */
+  readonly onClose: () => void
+}
+
+/**
+ * 選ぶのを待たれている間、押せる表向きのカードを押したときの下からのシート（スマートフォン、ADR-0084）。
+ *
+ * 並びは、カードの詳細 → 見出し（カードの名前）→ 聞く文 → 「通信中…」→ ボタン。詳細と見出しの並びは、詳細だけを
+ * 見るシートと同じ。一番下に「選択する」と「閉じる」を縦に並べ、「選択する」を押して初めて答えを送る。
+ * 開いた直後のフォーカスは「閉じる」に置く。送った答えは取り消せないので、戻せないことを聞く確認として扱う
+ * （エリアのシートと同じ）。
+ *
+ * 送ったかどうか（`sent`）は呼ぶ側の状態（`phone.ts` の `targetSheetSent`）が持つ。送ったあとは返事が届くまで、
+ * ボタンを押せなくして「通信中…」を表示し、閉じる操作（閉じる・Esc・背面）も効かせない。描き直されても同じ。
+ */
+export function TargetSheet({ card, sent, handlers, makerCatalog }: {
+  /** 押したカード。表向きのカードだけがこのシートを開く（裏向きは詳細が無く、1 回のタップで答える）。 */
+  readonly card: Extract<CardView, { readonly kind: '表' }>
+  readonly sent: boolean
+  readonly handlers: TargetSheetHandlers
+  readonly makerCatalog: MakerCatalog
+}) {
+  const onClose = (): void => {
+    if (!lock.isSent()) handlers.onClose()
+  }
+  const layer = useLayerKeys<HTMLDivElement>(onClose)
+  const box = useRef<HTMLDivElement>(null)
+  // 押した直後から、描き直しを待たずに止める。描き直したあとの分は、呼ぶ側の状態が `sent` で渡す。
+  const lock = useSenderLock(box, sent)
+
+  return (
+    <DialogLayer layer={layer} box={box} className="dialog--カード選択" describedBy="dialog-lead" sent={lock.sent} onDismiss={onClose}>
+      <SheetDetail card={card} makerCatalog={makerCatalog} />
+      <h2 class="dialog__title" id="dialog-title">
+        {card.name}
+      </h2>
+      <p class="dialog__lead" id="dialog-lead">
+        このカードを選びますか
+      </p>
+      <Sending sent={lock.sent} className="dialog__sending" />
+      <div class="dialog__actions">
+        <ChoiceButton label="選択する" primary disabled={lock.sent} onClick={lock.once(() => handlers.onChoose())} />
       </div>
       <div class="dialog__cancel">
         <ChoiceButton label="閉じる" initialFocus disabled={lock.sent} onClick={onClose} />

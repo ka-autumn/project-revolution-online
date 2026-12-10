@@ -93,7 +93,7 @@ import {
 } from './recipe.js'
 import type { BoardPicking } from './board-picking.js'
 import { ActionsPanel, ChoicePanel, LeaveButton, Line, ModeSwitch, PickPanel, WaitingForOverlayPanel } from './duel-controls.js'
-import { AreaSheet, AskDialog } from './duel-dialogs.js'
+import { AreaSheet, AskDialog, TargetSheet } from './duel-dialogs.js'
 import type { AskHandlers } from './duel-dialogs.js'
 import { DuelOverlay } from './duel-overlay.js'
 import { ChoosePicker, ChooseZoneList, MayDialog, SeriesPicker, ShownPicker, ViewPile } from './duel-pickers.js'
@@ -127,6 +127,7 @@ import type { NoticesAction, NoticesPending, NoticesState } from './notices-view
 import { settlePhoneScroll } from './phone-scroll.js'
 import { settlePhoneBoard, watchControls } from './phone-board.js'
 import { areaSheetOf, forgetPointerWhenSheetClosed, tapOfSquare } from './phone-area.js'
+import { tapOfCard, targetSheetOf } from './phone-target.js'
 import { peekAimOf } from './phone-peek.js'
 import { wireFingerOnHand } from './phone-touch.js'
 import { settlePhoneFocus } from './phone-focus.js'
@@ -875,6 +876,11 @@ function duelOf(
   // 表示してよいかは `areaSheetOf` が決定する。演出が表示されている間は押せないので、シートも表示しない。
   const areaSheet =
     phone === undefined || !clicking ? undefined : areaSheetOf(phone.state.areaSheet, board, liveChoice, connected, phone.state.areaSheetSent)
+  // スマートフォンで、押せる表向きのカードを押して開いた「選択する」のシート（ADR-0084）。表示してよいかの判定はエリアのシートと同じ。
+  const targetSheet =
+    phone === undefined || !clicking
+      ? undefined
+      : targetSheetOf(phone.state.targetSheet, board, liveChoice, connected, phone.state.targetSheetSent)
   const pressable: BoardPicking | undefined =
     view !== undefined
       ? {
@@ -911,7 +917,16 @@ function duelOf(
             ...(areaSheet === undefined ? {} : { areaSheet: areaSheet.square }),
             // 裏向きのカードは識別子を持たないので、置き場所で押す（#127）。
             hidden: answering.hidden,
-            onCard: (card) => answer(answering.answerOf(card)),
+            onCard: (card) => {
+              const choice = liveChoice
+              // 表向きのカードは、スマートフォンでだけ答えを送らずにシートを表示する（`phone-target.ts`）。
+              // 裏向きの候補は識別子を持たず `onHidden` で答えるので、ここへは来ない。
+              if (tapOfCard(phone !== undefined) === '選ぶカードのシートを出す' && phone !== undefined && choice !== undefined && cardsById.get(card)?.kind === '表') {
+                phone.send({ kind: '選ぶカードのシートを開く', card, choice })
+                return
+              }
+              answer(answering.answerOf(card))
+            },
             // やめられるかは、パネルの「この行動をやめる」と同じ判断（`choiceView` の `mayCancel`）。
             ...(liveChoice !== undefined && choiceView(board, liveChoice).mayCancel
               ? { onCancelChoice: () => duel.move({ kind: '取り消す' }, true) }
@@ -1289,12 +1304,45 @@ function duelOf(
           },
           makerCatalog,
         })
+  // 選ぶのを待たれている間に押せる表向きのカードを押した、「選択する」のシート。詳細・見出し（カードの名前）・
+  // 聞く文・ボタン。答えはここで送る。
+  const openedTargetSheet = phone?.state.targetSheet
+  const targetCard = targetSheet === undefined ? undefined : cardsById.get(targetSheet.card)
+  const targetSheetNode: ComponentChild =
+    phone === undefined || targetSheet === undefined || openedTargetSheet === undefined || targetCard?.kind !== '表'
+      ? undefined
+      : h(TargetSheet, {
+          // 開くたびに作成する覚え（`PhoneState.targetSheet`）で、開いた単位を見分ける。
+          key: keyOf('target', openedTargetSheet),
+          card: targetCard,
+          sent: targetSheet.sent || awaiting,
+          handlers: {
+            onChoose: () => {
+              // 送ったことを先に覚える。返事が届くまでに描き直されても、押せる状態に戻らない。
+              phone.settle({ kind: '選ぶカードの答えを送った' })
+              // シートが自分で止めて「通信中…」を表示するので、エリアのシートと同じく描き直さずに送る。
+              answer(targetSheet.answer, false)
+            },
+            onClose: () => {
+              closedByCancel()
+              phone.send({ kind: '選ぶカードのシートを閉じる' })
+            },
+          },
+          makerCatalog,
+        })
   // 選びかけが替わる（別のカードを選ぶ・行き先を絞る）たびに、別のダイアログとして扱う。
   const dialogSource: object | undefined =
-    areaSheetNode !== undefined ? openedAreaSheet : viewedSheet !== undefined && viewed !== undefined ? viewed : picking.selection
+    areaSheetNode !== undefined
+      ? openedAreaSheet
+      : targetSheetNode !== undefined
+        ? openedTargetSheet
+        : viewedSheet !== undefined && viewed !== undefined
+          ? viewed
+          : picking.selection
   const dialog: ComponentChild =
     phone !== undefined
       ? (areaSheetNode ??
+        targetSheetNode ??
         (view?.sheet !== undefined && peek === undefined
           ? h(AskDialog, { key: keyOf('ask', picking.selection), view: view.sheet, handlers: askHandlers, detailCard: sheetCard, sentBefore: awaiting, makerCatalog })
           : viewedSheet))
@@ -2304,6 +2352,14 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
     ) {
       commitPhone(reducePhone(phoneState, { kind: 'エリアのシートを閉じる' }))
     }
+    // 「選択する」のシートも、同じ決まりで捨てる（`phone-target.ts` の `targetSheetOf`）。
+    if (
+      phoneState.targetSheet !== undefined &&
+      (board === undefined ||
+        targetSheetOf(phoneState.targetSheet, board, choice, link.kind === '繋がっている', phoneState.targetSheetSent) === undefined)
+    ) {
+      commitPhone(reducePhone(phoneState, { kind: '選ぶカードのシートを閉じる' }))
+    }
     // 詳細を見ているカードが盤面から見えなくなった（手札に戻って裏向きになった、など）なら、閉じる。
     // 演出の間は、表示している盤面で決定する。後の盤面で見えなくなるカードも、表示している間は開いておく。
     const shown = board === undefined ? undefined : shownBoardOf(animation, board)
@@ -2556,10 +2612,10 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       session = applyMessage(session, message, nameDraft)
       // 送った手の返事が届いたら、また押せる（#253）。描き直す前に解く。
       settleReplyWait(afterMessage(replyWait, message))
-      // 送ったエリアの答えが断られたら、シートを閉じて捨てる。選択は残るので、届いた選択の比べ（`areaSheetOf`）では
-      // 閉じない。断りの文は、閉じたあとの画面に出る（`session.refusal`）。
+      // 送ったエリア・カードの答えが断られたら、シートを閉じて捨てる。選択は残るので、届いた選択の比べ
+      // （`areaSheetOf`・`targetSheetOf`）では閉じない。断りの文は、閉じたあとの画面に表示される（`session.refusal`）。
       if (message.kind === '行えなかった') {
-        const refused = reducePhone(phoneState, { kind: 'エリアの答えが断られた' })
+        const refused = reducePhone(reducePhone(phoneState, { kind: 'エリアの答えが断られた' }), { kind: '選ぶカードの答えが断られた' })
         if (refused !== phoneState) {
           closedByCancel()
           commitPhone(refused)

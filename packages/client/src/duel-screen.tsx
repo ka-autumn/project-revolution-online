@@ -206,6 +206,11 @@ function markShown(root: HTMLElement, id: CardId | undefined): void {
  * エリアのスクエアなら、押すとそのスクエアのシートが開き、ユニットの詳細はそのシートが表示する。
  *
  * 押された時に、押せるかどうかを取得し直す。カードは描き直しをまたいで残り、押せるかどうかは変化するため。
+ *
+ * 取得するのは、押したものの処理より前（捕捉の段階）である。押せるカード・置き先のスクエアの処理は、答えや手を
+ * 送って、その場で描き直す。返事を待つ間は押せるものを表示しない（#253）ので、描き直しで `card--押せる`・
+ * `square--置き先` のクラスが外れる。泡立ってから取得すると、答えたカードを押せないカードと判定し、詳細のシートが
+ * 開いたまま残る（#453）。
  */
 function usePhoneCardTap(root: { readonly current: HTMLElement | null }, phone: PhoneControl | undefined): void {
   const latest = useRef(phone)
@@ -222,23 +227,37 @@ function usePhoneCardTap(root: { readonly current: HTMLElement | null }, phone: 
 
       return card
     }
+    // 捕捉の段階で判定した結果。同じイベントが泡立って戻ってきた時だけ使う。
+    let decided: { readonly event: Event; readonly card: HTMLElement | undefined } | undefined
+    const decide = (event: Event): void => {
+      decided = { event, card: tappable(event.target) }
+    }
+    const decidedFor = (event: Event): HTMLElement | undefined => {
+      const card = decided?.event === event ? decided.card : tappable(event.target)
+      decided = undefined
+
+      return card
+    }
     const onClick = (event: MouseEvent): void => {
-      const card = tappable(event.target)
-      const id = card?.dataset.cardId
+      const id = decidedFor(event)?.dataset.cardId
       if (id !== undefined) latest.current?.send({ kind: '対戦のカードを見る', card: id })
     }
     const onKey = (event: KeyboardEvent): void => {
       if (event.repeat || (event.key !== 'Enter' && event.key !== ' ')) return
-      const card = tappable(event.target)
+      const card = decidedFor(event)
       const id = card?.dataset.cardId
       if (card === undefined || id === undefined || event.target !== card) return
       event.preventDefault()
       latest.current?.send({ kind: '対戦のカードを見る', card: id })
     }
+    node.addEventListener('click', decide, true)
+    node.addEventListener('keydown', decide, true)
     node.addEventListener('click', onClick)
     node.addEventListener('keydown', onKey)
 
     return () => {
+      node.removeEventListener('click', decide, true)
+      node.removeEventListener('keydown', decide, true)
       node.removeEventListener('click', onClick)
       node.removeEventListener('keydown', onKey)
     }

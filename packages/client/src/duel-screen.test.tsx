@@ -320,6 +320,55 @@ describe('スマートフォンでカードをタップする', () => {
     expect(phone.send).not.toHaveBeenCalled()
     expect(onBlank).not.toHaveBeenCalled()
   })
+
+  // 押した処理は、答えや手を送ってその場で描き直し、返事を待つ間は押せるものを表示しない（#253）。
+  // 描き直しで「押せる」のクラスが外れても、同じタップで詳細のシートを開かない（#453）。
+  it('押せるカードの処理がその場で押せないカードに描き直しても、詳細を見る操作は送らない', () => {
+    const phone = phoneControl()
+    const waiting = screen(board(), { picking: { pickable: [], picked: undefined, onCard: vi.fn() }, clickMode: true, phone })
+    const onCard = vi.fn(() => rerender(waiting))
+    const picking: BoardPicking = { pickable: ['盤上'], picked: undefined, onCard }
+    const { container, rerender } = render(screen(board(), { picking, clickMode: true, phone }))
+
+    fireEvent.click(container.querySelector('.square .card')!)
+
+    expect(onCard).toHaveBeenCalledWith('盤上')
+    expect(container.querySelector('.square .card')?.classList.contains('card--押せる')).toBe(false)
+    expect(phone.send).not.toHaveBeenCalled()
+  })
+
+  it('置き先のスクエアの処理がその場で置き先でないスクエアに描き直しても、中のユニットの詳細を見る操作は送らない', () => {
+    const phone = phoneControl()
+    const waiting = screen(board(), { picking: { pickable: [], picked: undefined, onCard: vi.fn(), squares: [], onSquare: vi.fn() }, clickMode: true, phone })
+    const onSquare = vi.fn(() => rerender(waiting))
+    const picking: BoardPicking = {
+      pickable: [],
+      picked: undefined,
+      onCard: vi.fn(),
+      squares: [{ square: { row: 1, column: 1 }, label: '中央のスクエアに移動する' }],
+      onSquare,
+    }
+    const { container, rerender } = render(screen(board(), { picking, clickMode: true, phone }))
+    expect(container.querySelector('.square--置き先 .card')).not.toBeNull()
+
+    fireEvent.click(container.querySelector('.square .card')!)
+
+    expect(onSquare).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('.square--置き先')).toBeNull()
+    expect(phone.send).not.toHaveBeenCalled()
+  })
+
+  it('押せないカードは、押した処理が無いので、今までどおり詳細を見る操作を送る（キーボードの Enter も同じ）', () => {
+    const phone = phoneControl()
+    const { container } = render(screen(board(), { picking: { pickable: [], picked: undefined, onCard: vi.fn() }, clickMode: true, phone }))
+    const unit = container.querySelector<HTMLElement>('.square .card')!
+
+    fireEvent.click(unit)
+    fireEvent.keyDown(unit, { key: 'Enter' })
+
+    expect(phone.send).toHaveBeenNthCalledWith(1, { kind: '対戦のカードを見る', card: '盤上' })
+    expect(phone.send).toHaveBeenNthCalledWith(2, { kind: '対戦のカードを見る', card: '盤上' })
+  })
 })
 
 describe('詳細に表示しているカードのマーク', () => {
