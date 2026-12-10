@@ -60,6 +60,11 @@ export interface DuelScreenProps {
   readonly controls: ComponentChildren
   /** スマートフォンの操作の帯に表示する、行える手の数。 */
   readonly actionCount: number
+  /**
+   * 演出の間か（ADR-0080）。演出の間は、スマートフォンの操作の帯に「行える手」を開くボタンを表示しない。
+   * 帯には、優先権の 1 行と、`controls` の待つ文だけが残る。
+   */
+  readonly animating?: boolean | undefined
   readonly picking?: BoardPicking | undefined
   /**
    * 操作のしかたがクリックか（演出・繋がっていない間も含む）。キーボードの配線（盤面の区画・矢印キー・
@@ -295,7 +300,7 @@ export function DuelScreen(props: DuelScreenProps) {
         <div class="controls__actions">
           {props.controls}
           {/* 操作の帯には、優先権の 1 行・一番よく押す手のボタンと、一覧を開くボタンだけを表示する。 */}
-          {phone !== undefined && sheet !== '行える手' && (
+          {phone !== undefined && sheet !== '行える手' && props.animating !== true && (
             <PhoneOpen label={`行える手（${props.actionCount}）`} className="phone-actions-open" sheet="行える手" phone={phone} />
           )}
         </div>

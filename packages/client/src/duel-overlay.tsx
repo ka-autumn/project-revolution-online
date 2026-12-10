@@ -1,8 +1,10 @@
+import { useState } from 'preact/hooks'
+import type { ShownCutIn, ShownHeading } from './animation-clock.js'
 import { ChoiceButton } from './choice-button.js'
-import type { Overlay, ResultView } from './view-model.js'
+import type { ResultView } from './view-model.js'
 
 /*
- * 盤面の上に重ねる演出と決着の層の部品（#96・#104・ADR-0027・ADR-0078）。
+ * 盤面の上に重ねる演出と決着の層の部品（#96・#104・ADR-0027・ADR-0078・ADR-0080）。
  */
 
 /** 決着。画面全体を暗くし、光条を背負った大きな文字と帯で表示する（ADR-0027）。 */
@@ -17,33 +19,56 @@ function Result({ result }: { readonly result: ResultView }) {
   )
 }
 
+/** 見出しが滑り込む時間と、抜ける時間（`style.css` の `.transition-banner`）。 */
+const BANNER_MOTION_MS = 300
+
+/**
+ * フェイズ・ターンの見出し 1 つ。出入りは CSS の `animation` で動かす（`style.css` の `.transition-banner`）。
+ *
+ * 遅れ（`animation-delay`）は、要素を作成した時に表示していた時間から 1 度だけ決定する。描き直すたびに
+ * 計算し直すと、動いている途中の `animation` の時刻が飛ぶ。要素の作成が遅れた時（タブが裏に回って
+ * いた）は、遅れを負にして、時計どおりの位置から動かす。
+ */
+function Banner({ heading }: { readonly heading: ShownHeading }) {
+  const [delays] = useState(
+    () => `${-heading.shownFor}ms, ${heading.lifetime - BANNER_MOTION_MS - heading.shownFor}ms`,
+  )
+  return (
+    <p class={`transition-banner${heading.follows ? ' transition-banner--後' : ''}`} style={{ animationDelay: delays }}>
+      {heading.text}
+    </p>
+  )
+}
+
 /**
  * 演出を重ねる層（#96・#104）。
  *
  * 盤面の上に重ねるだけで、押せる場所は塞がない（`style.css` の `.overlay-layer` の
- * `pointer-events: none`）。いつ消すかはここでは決定しない。溜めない表示の管理は
- * `index.ts` のタイマーの仕事である——フェイズ・ターンの切り替わりも効果解決のカットインも、
- * 同じ待ち行列を通って表示される（`view-model.ts` の `Overlay`）。
+ * `pointer-events: none`）。何をいつまで表示するかはここでは決定しない。届いた盤面の並びと時計から、
+ * `animation-clock.ts` の `animationAt` が計算する。層の要素は、描き直しをまたいで残る。見出しと
+ * カットインは、場面ごとに別の `key` を持つので、無関係な描き直しで最初から表示し直されず、続く場面の
+ * 同じ文の見出しは別の要素として滑り込む。
  *
- * `result` を渡すと、決着の帯も同じ層に重ねる。こちらは溜めない演出とは別で、消えずに
+ * `result` を渡すと、決着の帯も同じ層に重ねる。こちらは時計で消える演出とは別で、消えずに
  * 表示され続ける——決着した後は打てる手が無くなる（ADR-0010）ので、時間で消す理由が無い。
  *
  * `onLeave` を渡すと、決着の帯の下、画面の中央下部に「ロビーに戻る」を表示する（ADR-0027）。
  * 決着した後に押すのはこれだけなので、左の列の操作パネルではなく目に入る所に置く。層は
  * 押せないようにしているので、このボタンだけ押せるようにしてある（`style.css` の `.result__leave`）。
  */
-export function DuelOverlay({ overlay, result, onLeave }: {
-  readonly overlay: Overlay
+export function DuelOverlay({ headings, cutIns, result, onLeave }: {
+  readonly headings: readonly ShownHeading[]
+  readonly cutIns: readonly ShownCutIn[]
   readonly result?: ResultView | undefined
   readonly onLeave?: (() => void) | undefined
 }) {
   return (
     <div class={`overlay-layer${result === undefined ? '' : ` overlay-layer--結果-${result.kind}`}`}>
-      {overlay.transitions.map((view) => (
-        <p class="transition-banner">{view.heading}</p>
+      {headings.map((heading) => (
+        <Banner key={heading.key} heading={heading} />
       ))}
-      {overlay.cutIns.map((view) => (
-        <div class={`cut-in cut-in--${view.whose}`}>
+      {cutIns.map(({ key, view }) => (
+        <div key={key} class={`cut-in cut-in--${view.whose}`}>
           {/* 誰の効果かを色だけで区別させない。文字でも表示する。 */}
           <span class="cut-in__whose">{view.whose}</span>
           <p class="cut-in__heading">{view.heading}</p>

@@ -13,7 +13,6 @@ import type {
   RecipeListOrder,
   RestrictionChoice,
   RoomCode,
-  WireLoggedEvent,
   WireRoomRules,
   WireShare,
 } from '@revolution/engine'
@@ -107,20 +106,18 @@ import type { Session } from './session.js'
 import {
   DECKS_PER_PAGE,
   boardView,
-  cutInViews,
   lobbyView,
   opponentName,
-  overlayDurationMs,
   pagedOf,
   priorityReason,
   roomListView,
-  showsOverlay,
-  transitionViews,
   shownCardViewsIn,
   visibleCardViewsIn,
   zoneOf,
 } from './view-model.js'
-import type { Overlay, HandRefusal, RoomTab } from './view-model.js'
+import type { HandRefusal, RoomTab } from './view-model.js'
+import { NO_TIMELINE, animationAt, receiveBoards } from './animation-clock.js'
+import type { AnimationFrame, AnimationTimeline } from './animation-clock.js'
 import { closedByCancel, escapeTopLayer, focusBefore, identityOf, settleFocus } from './dialog-focus.js'
 import { PHONE_WIDTH_QUERY, initialPhone, isPhoneWidth, reducePhone, returnedToPhone, settlePhone, takePending, takeScroll } from './phone.js'
 import type { PhoneControl, PhonePending, PhoneScroll, PhoneState } from './phone.js'
@@ -796,15 +793,16 @@ function screensOf(
  * 組み立てるのは部品に渡す値である。差分を当てるのは Preact で、要素は描き直しをまたいで残る。盤面も
  * 差分ではなくまるごと届く（`wire.ts`）が、画面の側で追いつかせるものは無く、同じ値なら何も書き換わらない。
  *
- * `overlay` は盤面の一部ではなく、いま出す分だけを呼ぶ側（`mount` のタイマー）が渡す。
- * CSS の `animation` を使っていないので、表示し直してもちらつかない（`style.css` の `.overlay-layer`）。
+ * `animation` は、今の時刻に表示するもの（`animation-clock.ts` の `animationAt`）で、呼ぶ側（`mount`）が
+ * 時計から計算して渡す。最後に届いた盤面に追いつくまでは、表示している盤面（`animation.board`）を描き、
+ * 行える手も選択の問いも表示しない（ADR-0080）。
  *
  * 根の部品の組み立てとして呼ぶので、投げると根の部品が受け止める。
  */
 function duelOf(
   session: Session,
   link: Link,
-  overlay: Overlay,
+  animation: AnimationFrame,
   picking: Picking,
   lobby: Lobby,
   building: DeckBuilding,
@@ -829,17 +827,22 @@ function duelOf(
     session.refusal !== undefined && !builderOpen ? h(Line, { key: 'refusal', className: 'refusal', text: `行えませんでした: ${session.refusal}` }) : undefined
   if (stage.kind !== '打っている' || stage.board === undefined) return refusal
 
-  const board = stage.board
+  // 最後に届いた盤面に追いつくまでは、演出が表示している盤面を描く。行える手と選択は最後の盤面のもので、
+  // 表示している盤面とは食い違うので、追いつくまでは無いものとして描く（ADR-0080）。見るだけの操作
+  // （カードの詳細・束・操作ログ）は、表示している盤面の中身で行える。
+  const animating = !animation.caughtUp
+  const board = animating ? (animation.board ?? stage.board) : stage.board
+  const liveChoice = animating ? undefined : stage.choice
   // スマートフォンでは、操作のしかたの切り替えを出さず、クリックモードで描く（ADR-0034）。切り替えた値
   // （`picking.mode`）は書き換えない。幅が PC に戻れば、その値で描く。
   const clickMode = phone !== undefined || picking.mode === 'クリック'
-  // 演出が表示されている間は手を送れない（#115）ので、盤面の上でも押せなくする。
-  const clicking = connected && clickMode && !showsOverlay(overlay)
+  // 演出の間は手を送れないので、盤面の上でも押せなくする。
+  const clicking = connected && clickMode && !animating
   const view =
-    clicking && stage.choice === undefined ? pickView(board, stage.actions, picking.selection, stage.passOutcome) : undefined
-  // 盤面に表示されている候補がどれかは、操作のしかた・演出・繋がりとは関係なく決まる（#207）。
+    clicking && liveChoice === undefined ? pickView(board, stage.actions, picking.selection, stage.passOutcome) : undefined
+  // 盤面に表示されている候補がどれかは、操作のしかた・繋がりとは関係なく決まる（#207）。
   // 一覧を表示するかどうか（`offBoard` 以下）はここから決定する。
-  const structuralPicking = stage.choice !== undefined ? choicePicking(board, stage.choice) : undefined
+  const structuralPicking = liveChoice !== undefined ? choicePicking(board, liveChoice) : undefined
   // クリックで選ぶのを待たれている間は、盤面に表示されている候補を盤面から押せるようにする（#94）。
   // 答えは番号のままで、押したところがどの番号かは `choicePicking` が持っている。
   const answering = clicking ? structuralPicking : undefined
@@ -849,9 +852,9 @@ function duelOf(
   const answer = (found: number | undefined, redrawNow = true): boolean =>
     found !== undefined && duel.move({ kind: '選ぶ', answer: found }, redrawNow)
   // 答えを待っている間は、選んだ行をログに表示しない（戻すと消えるため。`view-model.ts` の `foldedInstructions`）。
-  const boardData = boardView(board, stage.choice !== undefined && isEffectChoice(stage.choice))
+  const boardData = boardView(board, liveChoice !== undefined && isEffectChoice(liveChoice))
   // 選択の要求が見せる一覧（相手の手札など）は盤面のどこにも含まれていないので、詳細の取得元に追加する。
-  const shownCards = stage.choice?.shown === undefined ? [] : shownCardViewsIn(board, stage.choice)
+  const shownCards = liveChoice?.shown === undefined ? [] : shownCardViewsIn(board, liveChoice)
   const cardsById = new Map([...visibleCardViewsIn(board), ...shownCards.map(({ card }) => [card.id, card] as const)])
   // エリアを選ぶ場面でなくなったら、カーソルとフォーカスの覚えは捨てる。次のエリアの選択に持ち越さない。
   const choosingArea = answering?.squares.some((each) => each.wholeArea === true) === true
@@ -859,7 +862,7 @@ function duelOf(
   // スマートフォンで、光っているエリアのスクエアを押して開いた「このエリアを選ぶ」のシート（ADR-0034）。
   // 表示してよいかは `areaSheetOf` が決定する。演出が表示されている間は押せないので、シートも表示しない。
   const areaSheet =
-    phone === undefined || !clicking ? undefined : areaSheetOf(phone.state.areaSheet, board, stage.choice, connected, phone.state.areaSheetSent)
+    phone === undefined || !clicking ? undefined : areaSheetOf(phone.state.areaSheet, board, liveChoice, connected, phone.state.areaSheetSent)
   const pressable: BoardPicking | undefined =
     view !== undefined
       ? {
@@ -898,12 +901,12 @@ function duelOf(
             hidden: answering.hidden,
             onCard: (card) => answer(answering.answerOf(card)),
             // やめられるかは、パネルの「この行動をやめる」と同じ判断（`choiceView` の `mayCancel`）。
-            ...(stage.choice !== undefined && choiceView(board, stage.choice).mayCancel
+            ...(liveChoice !== undefined && choiceView(board, liveChoice).mayCancel
               ? { onCancelChoice: () => duel.move({ kind: '取り消す' }, true) }
               : {}),
             onSquare: (square) => {
               const pickable = answering.squares.find((each) => indexOfSquare(each.square) === indexOfSquare(square))
-              const choice = stage.choice
+              const choice = liveChoice
               // エリアは、スマートフォンでだけ答えを送らずにシートを表示する（`phone-area.ts`）。
               if (tapOfSquare(phone !== undefined, pickable) === 'エリアのシートを出す' && phone !== undefined && choice !== undefined) {
                 phone.send({ kind: 'エリアのシートを開く', square, choice })
@@ -939,7 +942,7 @@ function duelOf(
   // （`automaticAction`）ので、表示しても読む間が無い。演出中と選択中も、打つ手を決定する場面
   // ではない。
   const reason =
-    stage.choice === undefined && !showsOverlay(overlay) && automaticAction(session) === undefined
+    !animating && liveChoice === undefined && automaticAction(session) === undefined
       ? priorityReason(board, stage.fresh)
       : undefined
   // 理由の 1 行は、行える手の見出しのすぐ下に置く。返事を待っている間は「通信中…」の下にする（仕様書・モック）。
@@ -949,21 +952,20 @@ function duelOf(
 
   // 選ぶのを待たれている間、盤面に見えていない置き場から選ぶ候補だけなら、番号のボタンの
   // かわりにカードの一覧を表示する（ADR-0027）。一覧は盤面の上に重ねるので、ここには積まない。
-  const offBoard = stage.choice !== undefined ? offBoardCandidates(stage.choice, structuralPicking) : []
+  const offBoard = liveChoice !== undefined ? offBoardCandidates(liveChoice, structuralPicking) : []
   // 繋がっていない間は「選ぶ」一覧も出さない。「繋がっていない間は手を出さない」と同じ決まりを、
   // 一覧にも適用する。
   //
   // 候補が全部能力の選択（`isAbilityChoice`）は、クリックモードのときだけ同じ一覧に表示する
-  // （ADR-0031）。ボタンモードは番号のボタンのままである。`clicking` は使わない。演出が表示されて
-  // いる間も選択は止まらない（#115）ので、カードの一覧と同じく、演出中も表示する。
+  // （ADR-0031）。ボタンモードは番号のボタンのままである。演出の間は `liveChoice` が無いので表示しない。
   const showsPicker =
     connected &&
-    stage.choice !== undefined &&
-    (stage.choice.shown !== undefined ||
-      isMayChoice(stage.choice) ||
-      isSeriesChoice(stage.choice) ||
-      showsChoicePicker(stage.choice, offBoard) ||
-      (clickMode && isAbilityChoice(stage.choice)))
+    liveChoice !== undefined &&
+    (liveChoice.shown !== undefined ||
+      isMayChoice(liveChoice) ||
+      isSeriesChoice(liveChoice) ||
+      showsChoicePicker(liveChoice, offBoard) ||
+      (clickMode && isAbilityChoice(liveChoice)))
 
   // スマートフォンで、手のボタンを押したら、開いている行える手のシートを閉じる（送ったあとの様子は、操作の帯と
   // 盤面で見える）。シートが開いているかは、層の有無で決まる（下の `sheet`）ので、押された時に見る。
@@ -982,13 +984,17 @@ function duelOf(
     // 前の盤面のもので、繋ぎ直した先でまだ行えるとは限らない（ADR-0016）。何が起きているかは
     // 一番上の 1 行に表示されている（`statusOf`）。
     controls.push(h(Line, { key: 'offline', className: 'controls__offline', text: '繋がるまで打てません' }))
-  } else if (stage.choice !== undefined && !showsPicker) {
+  } else if (animating) {
+    // 演出の間は、行える手も選択の問いも表示しない（ADR-0080）。行える手と選択は最後の盤面のもので、
+    // 表示している盤面のフェイズと食い違う。押せなくするだけでは食い違いが画面に残るので、手そのものを
+    // 出さない。最後の盤面に追いついたら表示する。
+    controls.push(h(WaitingForOverlayPanel, { key: panelKey, mode }))
+  } else if (liveChoice !== undefined && !showsPicker) {
     const choice = choiceView(
       board,
-      stage.choice,
+      liveChoice,
       // 盤面から押せる候補は、ここに二重に出さない（#150）。押せるかどうかを決定しているのは
-      // `answering` そのものなので、演出が表示されている間（`clicking` が false）は渡らず、
-      // 候補は全部ボタンとして並ぶ。
+      // `answering` そのものである。
       answering,
     )
     actionCount = choice.candidates.length + (choice.mayDecline ? 1 : 0)
@@ -1006,15 +1012,7 @@ function duelOf(
         afterPress: closeSheetAfterPress,
       }),
     )
-  } else if (stage.choice === undefined && showsOverlay(overlay)) {
-    // 演出が表示されている間は行える手を表示しない（#115）。待ち行列は実際の盤面より遅れている
-    // ので、表示されている演出のフェイズと、行える手が指すフェイズが食い違う。押せなくするだけ
-    // では食い違いが画面に残るので、手そのものを出さない。
-    //
-    // 選んでいる途中（`stage.choice`）は止めない。あれはすでに始まっている行動の中の選択
-    // であって、待ち行列の遅れとは関係が無い。止めると、演出が消えるまで解決が進まなくなる。
-    controls.push(h(WaitingForOverlayPanel, { key: panelKey, mode }))
-  } else if (stage.choice === undefined && view !== undefined) {
+  } else if (liveChoice === undefined && view !== undefined) {
     // クリックで操作する（#94）。パネルには、優先権の放棄と案内文だけを表示する。
     actionCount = view.untargeted.length
     reasonPlaced = true
@@ -1035,7 +1033,7 @@ function duelOf(
         afterPress: closeSheetAfterPress,
       }),
     )
-  } else if (stage.choice === undefined) {
+  } else if (liveChoice === undefined) {
     const views = actionViews(board, stage.actions, stage.passOutcome)
     actionCount = views.length
     reasonPlaced = true
@@ -1082,9 +1080,9 @@ function duelOf(
   const layerSources: object[] = []
 
   const choosePicker: ComponentChild =
-    showsPicker && stage.choice !== undefined
+    showsPicker && liveChoice !== undefined
       ? (() => {
-          const choice = stage.choice as NonNullable<typeof stage.choice>
+          const choice = liveChoice as NonNullable<typeof liveChoice>
           const meta = choiceView(board, choice, answering)
           const handlers: ChoosePickerHandlers = {
             onPick: duel.onPickerPick,
@@ -1319,7 +1317,7 @@ function duelOf(
           // 答えを送ったあと返事を待つ間と、演出が表示されている間は、押せるカードの無い一覧になる。
           // 返事を待っている間（#253）も、押せる状態で作成してから一覧ごと止める（`sent`）。押せない一覧に替えると、
           // 「通信中…」が消えて、送っていないように見える。
-          const choosing = answering !== undefined && pressable !== undefined && stage.choice !== undefined ? pressable : undefined
+          const choosing = answering !== undefined && pressable !== undefined && liveChoice !== undefined ? pressable : undefined
           const answeringNow = answering
           const paid: BoardPicking | undefined =
             choosing === undefined || answeringNow === undefined
@@ -1359,24 +1357,33 @@ function duelOf(
   // 開くたびに別の一覧として扱う。盤面が届いて枚数が変更されても、同じ一覧の描き直しである。
   // 層の並びは、一覧・選ぶ一覧・確認の問いの順（DOM の並びと同じ）。
   if (viewingPile !== undefined && duel.viewingPile !== undefined) layerSources.push(duel.viewingPile)
-  if (choosePicker !== undefined && stage.choice !== undefined) layerSources.push(stage.choice)
+  if (choosePicker !== undefined && liveChoice !== undefined) layerSources.push(liveChoice)
   if (dialog !== undefined && dialogSource !== undefined) layerSources.push(dialogSource)
 
   // スマートフォンで確認・選ぶシートや一覧、決着が表示されている間は、ログ・行える手のシートは開かない（重ねない）。
   // シートの状態も捨てる。層が閉じても表示し直さない（状態の捨て方は `phone.ts`）。
   const layered = viewingPile !== undefined || choosePicker !== undefined || dialog !== undefined || boardData.result !== undefined
   if (layered && phone?.state.duelSheet !== undefined) phone.settle({ kind: '対戦の層が開いた' })
-  const sheet = phone === undefined || layered ? undefined : phone.state.duelSheet
+  // 演出の間は、行える手のシートも開かない。操作ログのシートは、見るだけなので開ける。
+  const sheet =
+    phone === undefined || layered || (animating && phone.state.duelSheet === '行える手') ? undefined : phone.state.duelSheet
   sheetOpen = sheet === '行える手'
 
-  // 演出・決着の層。決着は溜めない演出とは別で、消えずに出続ける（`DuelOverlay`）。
+  // 演出・決着の層。決着は時計で消える演出とは別で、消えずに出続ける（`DuelOverlay`）。層の要素は、
+  // 描き直しをまたいで残す（ADR-0080）。見出しとカットインは場面ごとの `key` で見分ける。
   const overlayNode: ComponentChild =
-    showsOverlay(overlay) || boardData.result !== undefined
-      ? h(DuelOverlay, { key: `overlay:${identityOf(overlay)}`, overlay, result: boardData.result, onLeave: leavesAfterResult ? lobby.onLeave : undefined })
+    animation.headings.length > 0 || animation.cutIns.length > 0 || boardData.result !== undefined
+      ? h(DuelOverlay, {
+          key: 'overlay',
+          headings: animation.headings,
+          cutIns: animation.cutIns,
+          result: boardData.result,
+          onLeave: leavesAfterResult ? lobby.onLeave : undefined,
+        })
       : undefined
 
   // 能力を選ぶ一覧で選びかけの札があれば、その発生源のカードを詳細の既定にする（ADR-0031）。
-  const pickedCandidate = showsPicker && stage.choice !== undefined && pickerPicked !== undefined ? stage.choice.candidates[pickerPicked] : undefined
+  const pickedCandidate = showsPicker && liveChoice !== undefined && pickerPicked !== undefined ? liveChoice.candidates[pickerPicked] : undefined
   const detailDefault = pickedCandidate?.kind === '能力' ? pickedCandidate.source : undefined
 
   return h(
@@ -1392,6 +1399,7 @@ function duelOf(
         makerCatalog,
         controls,
         actionCount,
+        animating,
         picking: boardPicking,
         clickMode,
         phone,
@@ -1564,22 +1572,12 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   /** エリアを選ぶ間の、カーソルとフォーカスのあるスクエア（描き直しをまたいで強調を保つ、`area-highlight.ts`）。 */
   const areaPointer = areaPointerStore()
 
-  // いま出している演出と、後から出す分の待ち行列（#96・#104）。フェイズ・ターンの切り替わりと
-  // 効果解決のカットインは、出す中身は別だが同じ待ち行列を通る（`view-model.ts` の
-  // `Overlay`）。`fresh` は盤面が届くたびに新しい配列で届く（`session.ts`）ので、参照を
-  // 覚えておけば「前回と同じ盤面」を区別できる——`選んでほしい` の到着で描き直しても、
-  // 待ち行列を作り直さずに済む。
-  //
-  // すぐに置き換えない。 行える手が「優先権を放棄する」だけの場面はクライアントが自動で
-  // 送る（`automaticAction`）ので、盤面がほぼ間を置かず届き続けることがある。届くたびに
-  // 消して作り直すと、画面が描き直される前に次の盤面が届いて、一度も見えないまま消える。
-  // 出し切ってから次へ進めることで、続けて起きても積み上がらず、かつ 1 つずつは必ず
-  // 見える時間を確保する。
-  const EMPTY_OVERLAY: Overlay = { transitions: [], cutIns: [] }
-  let overlay: Overlay = EMPTY_OVERLAY
-  let queue: Overlay[] = []
-  let overlayTimer: ReturnType<typeof setTimeout> | undefined
-  let lastFresh: readonly WireLoggedEvent[] | undefined
+  // 届いた盤面を場面に割った並び（ADR-0080、`animation-clock.ts`）。今どの盤面と見出しを表示するかは、
+  // 描くたびにこの並びと時計から計算する。演出の待ち行列は持たない。
+  let timeline: AnimationTimeline = NO_TIMELINE
+  /** 次に表示が変化する時刻に描き直すタイマー。描き直すたびに張り直す。 */
+  let animationTimer: ReturnType<typeof setTimeout> | undefined
+  const clock = (): number => performance.now()
   /**
    * 手を送って、返事を待っている間か（#253、`reply-wait.ts`）。ダイアログや一覧の中ではなく、ここで
    * 描き直しをまたいで持つ。返事（盤面・選んでほしい・行えなかった）か、繋がりの様子が変わるまで解かない。
@@ -2419,7 +2417,19 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       const lobbyControls = lobby()
       // 手の置き場所の目印は、描き直す前に取る。要素は残るので、外れた時だけ戻す（`dialog-focus.ts`）。
       const focusMemory = focusBefore(root)
-      const duelNode = duelOf(session, link, overlay, picking(), lobbyControls, deckBuilding, duelInteraction(), phone)
+      const now = clock()
+      const animation = animationAt(timeline, now)
+      // 次に表示が変化する時刻に描き直す。タブが裏に回っている間にタイマーが間引かれても、表に戻った時に
+      // 描き直す（`onVisibilityChange`）ので、時計どおりの位置になる。
+      if (animationTimer !== undefined) clearTimeout(animationTimer)
+      animationTimer =
+        animation.nextChangeAt === undefined
+          ? undefined
+          : setTimeout(() => {
+              animationTimer = undefined
+              redraw()
+            }, animation.nextChangeAt - now)
+      const duelNode = duelOf(session, link, animation, picking(), lobbyControls, deckBuilding, duelInteraction(), phone)
       showScreen(root, { kind: '画面', component: screensOf(session, link, lobbyControls, naming(), deckBuilding, phone, duelNode) })
       // スマートフォンのシートの手の置き直しと、外の止め方（ADR-0034）。
       settlePhoneFocus(root, pending)
@@ -2457,40 +2467,6 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       console.error('画面を組み立てられませんでした:', error)
       showScreen(root, { kind: '一行', text: BUILD_FAILED })
     }
-  }
-
-  /**
-   * 待ち行列の先頭を出す。無ければ消える。呼ぶたびにタイマーを 1 つだけ張る。
-   *
-   * 出しておく長さは、後ろで待っている件数で決まる（`view-model.ts` の `overlayDurationMs`）。
-   * 演出の間は打てない（#115）ので、溜まった分をそのままの長さで出すと待ち時間になる。
-   */
-  function showNextOverlay(): void {
-    const [next, ...rest] = queue
-    queue = rest
-    overlay = next ?? EMPTY_OVERLAY
-    if (next === undefined) return
-
-    overlayTimer = setTimeout(() => {
-      overlayTimer = undefined
-      showNextOverlay()
-      redraw()
-    }, overlayDurationMs(queue.length))
-  }
-
-  /** 新しく届いた分を待ち行列に足す。何も出ていなければ、その場で出し始める。 */
-  function enqueueOverlays(): void {
-    const stage = session.stage
-    if (stage.kind !== '打っている' || stage.fresh === lastFresh) return
-    lastFresh = stage.fresh
-    if (stage.board === undefined) return
-
-    const transitions = transitionViews(stage.fresh, stage.board)
-    const cutIns = cutInViews(stage.board, stage.fresh, stage.choice !== undefined && isEffectChoice(stage.choice))
-    if (transitions.length === 0 && cutIns.length === 0) return
-
-    queue = [...queue, { transitions, cutIns }]
-    if (overlayTimer === undefined) showNextOverlay()
   }
 
   /** 繋がった時に入り直す部屋。ロビーにいるなら無い（ADR-0016、#175）。 */
@@ -2629,7 +2605,10 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       ) {
         viewingPile = undefined
       }
-      enqueueOverlays()
+      // 席についた時（入り直しを含む）は、前の盤面の並びを持ち越さない。続いて届く盤面の演出の起点
+      // （`animateFrom`）で、デュエルの始まりから見せるか、すぐに最新の盤面を表示するかが決まる（ADR-0080）。
+      if (message.kind === '席についた' || message.kind === 'ロビー') timeline = NO_TIMELINE
+      if (message.kind === '盤面' && session.stage.kind === '打っている') timeline = receiveBoards(timeline, message, clock())
 
       // 放棄しか行えない場面は押させずに送る。描いてから送るので、進む前の盤面が一度は
       // 画面に出る。送った結果は次の盤面として届き、そこでまた同じ判断をする。
@@ -2711,12 +2690,20 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   // 手札に触れた指の下のカードを目立たせる（ADR-0034）。root に付けるので、描き直しても付いたまま。
   const unwireFinger = wireFingerOnHand(root, isPhoneWidth)
 
+  // タブが表に戻ったら、その時刻で表示する位置を計算し直す（ADR-0080）。演出は裏に回っている間も
+  // 時計どおりに進んでいる。
+  const onVisibilityChange = (): void => {
+    if (document.visibilityState === 'visible') redraw()
+  }
+  document.addEventListener('visibilitychange', onVisibilityChange)
+
   redraw()
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('popstate', onPopState)
 
   return () => {
-    if (overlayTimer !== undefined) clearTimeout(overlayTimer)
+    if (animationTimer !== undefined) clearTimeout(animationTimer)
+    document.removeEventListener('visibilitychange', onVisibilityChange)
     if (checkTimer !== undefined) clearTimeout(checkTimer)
     dropPayList()
     phoneQuery.removeEventListener('change', onPhoneWidthChange)

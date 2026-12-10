@@ -35,12 +35,9 @@ import {
   logLines,
   opponentLine,
   opponentName,
-  overlayDurationMs,
   pagedOf,
   priorityReason,
   roomListView,
-  showsOverlay,
-  transitionViews,
   triggerFilterText,
   squareLabel,
   triggerIconLabel,
@@ -2248,10 +2245,6 @@ describe('操作ログ', () => {
         expect(cutInViews(board, logged(fresh))).toMatchObject([{ whose: '自分', lines: [] }])
       })
 
-      it('フェイズ・ターンの切り替わりは出ない', () => {
-        expect(transitionViews(logged(fresh), board)).toEqual([])
-      })
-
       it('優先権が来た理由は出ない', () => {
         expect(priorityReason(board, logged(fresh))).toBeUndefined()
       })
@@ -3192,148 +3185,6 @@ describe('カットイン', () => {
 
   it('新しく届いた分が空なら、カットインも空', () => {
     expect(cutInViews(board, [])).toEqual([])
-  })
-})
-
-/**
- * フェイズ・ターンの切り替わり（#96、#155）。
- *
- * 材料は積まれた `進行が変わった` である。前後の盤面を比べ直さない——変わり目を数えるのは
- * エンジンで、ここはそれを何枚の見出しにするかだけを決める。ターンが変わる時は必ずフェイズも
- * 変わる（`turn.ts` の `beginPhase`）ので、1 件から 2 枚出ることも確かめる。
- */
-describe('フェイズ・ターンの切り替わり', () => {
-  const board = emptyBoard('先攻')
-  const start: Progress = { turn: 1, active: '先攻', phase: 'ドローフェイズ' }
-
-  /** 変わり目 1 つ分のできごと。 */
-  function moved(from: Progress | undefined, to: Progress): readonly LoggedEvent[] {
-    return logged([{ kind: '進行が変わった', from, to }])
-  }
-
-  it('新しく届いたできごとが無ければ、何も出ない', () => {
-    expect(transitionViews([], board)).toEqual([])
-  })
-
-  it('進行が変わっていなければ、何も出ない', () => {
-    expect(transitionViews(logged([{ kind: 'カードを引いた', player: '先攻', card: undefined }]), board)).toEqual([])
-  })
-
-  it('フェイズだけ変わっていれば、フェイズの見出しだけ出る', () => {
-    const views = transitionViews(moved(start, { ...start, phase: 'スマッシュフェイズ' }), board)
-
-    expect(views).toEqual([{ heading: 'スマッシュフェイズ' }])
-  })
-
-  // リカバリーフェイズのやり直し（総合ルール 第3部 第10章 4）は、同じターンの同じフェイズへ
-  // 届く。ターンもフェイズも変わっていないので、切り替わりの演出は出さない。
-  it('同じターンの同じフェイズへの移り変わり（やり直し）は、何も出ない', () => {
-    const recovery: Progress = { turn: 1, active: '先攻', phase: 'リカバリーフェイズ' }
-
-    expect(transitionViews(moved(recovery, recovery), board)).toEqual([])
-  })
-
-  it('ターン数だけ変わっていれば、ターンの見出しだけ出る', () => {
-    expect(transitionViews(moved(start, { ...start, turn: 2 }), board)).toEqual([
-      { heading: '第2ターン：自分のターン' },
-    ])
-  })
-
-  it('手番が変わっていれば、ターン数が同じでもターンの見出しが出る', () => {
-    expect(transitionViews(moved(start, { ...start, active: '後攻' }), board)).toEqual([
-      { heading: '第1ターン：相手のターン' },
-    ])
-  })
-
-  it('見る人から見た手番の呼び方になる', () => {
-    const opponentView = emptyBoard('後攻')
-    const views = transitionViews(moved(start, { ...start, turn: 2, active: '先攻' }), opponentView)
-
-    expect(views).toEqual([{ heading: '第2ターン：相手のターン' }])
-  })
-
-  /** 新しいターンは必ず最初のフェイズから始まる（`turn.ts` の `beginPhase`）。 */
-  it('ターンが変わる時は、1 件のできごとからフェイズの見出しも一緒に出る', () => {
-    const views = transitionViews(moved(start, { turn: 2, active: '後攻', phase: 'リリースフェイズ' }), board)
-
-    expect(views).toEqual([{ heading: '第2ターン：相手のターン' }, { heading: 'リリースフェイズ' }])
-  })
-
-  /**
-   * 自動で進むフェイズ（#157）は、1 回の行動でまとめて届く。差し引きの結果ではなく、起きた
-   * 変わり目をそのまま出す。
-   */
-  it('変わり目がいくつも届けば、その数だけ出る', () => {
-    const views = transitionViews(
-      logged([
-        { kind: '進行が変わった', from: start, to: { ...start, phase: 'エネルギーフェイズ' } },
-        { kind: 'カードを引いた', player: '先攻', card: undefined },
-        { kind: '進行が変わった', from: { ...start, phase: 'エネルギーフェイズ' }, to: { ...start, phase: 'メインフェイズ' } },
-      ]),
-      board,
-    )
-
-    expect(views).toEqual([{ heading: 'エネルギーフェイズ' }, { heading: 'メインフェイズ' }])
-  })
-
-  /** デュエルの始まりには「前」が無い（`setup.ts` の `prepareDuel`）。 */
-  it('移ってくる元が無ければ、何も出ない', () => {
-    expect(transitionViews(moved(undefined, start), board)).toEqual([])
-  })
-})
-
-/**
- * #115。演出は待ち行列に溜まる（`index.ts`）。演出が出ている間は打てないので、出しておく
- * 長さはそのまま待ち時間になる。
- */
-describe('演出を出しておく長さ', () => {
-  /** 溜まった分を順に出し切るまでの合計。1 件出すたびに待っている件数が 1 つ減る。 */
-  function totalMsFor(count: number): number {
-    return Array.from({ length: count }, (_, shown) => overlayDurationMs(count - 1 - shown)).reduce(
-      (sum, each) => sum + each,
-      0,
-    )
-  }
-
-  it('後ろに何も待っていなければ、通常の長さで出る', () => {
-    expect(overlayDurationMs(0)).toBe(2000)
-  })
-
-  it('後ろに待っているほど短くなる', () => {
-    expect(overlayDurationMs(3)).toBeLessThan(overlayDurationMs(1))
-    expect(overlayDurationMs(9)).toBeLessThan(overlayDurationMs(3))
-  })
-
-  /** 読む前に消えては出す意味が無いので、いくら溜まっても下限を割らない。 */
-  it('どれだけ溜まっても、短くなりすぎない', () => {
-    expect(overlayDurationMs(1000)).toBe(400)
-  })
-
-  /**
-   * 自動放棄（#14）で何段も一気に進むと、1 回の盤面到着で何件も溜まる。溜まった時ほど
-   * 1 件あたりを短くするので、件数に比例しては伸びない。
-   */
-  it('溜まった時の合計が、件数に比例して伸びない', () => {
-    // 通常の長さのまま 10 件出すと 20 秒かかる。
-    expect(totalMsFor(10)).toBeLessThan(10_000)
-    expect(totalMsFor(3)).toBeLessThan(3 * 2000)
-  })
-})
-
-// #115。演出が出ているかどうかで、行える手を出すかが決まる（`index.ts`）。
-describe('演出が出ているか', () => {
-  it('出すものが無ければ、出ていない', () => {
-    expect(showsOverlay({ transitions: [], cutIns: [] })).toBe(false)
-  })
-
-  it('フェイズ・ターンの切り替わりだけでも、出ている', () => {
-    expect(showsOverlay({ transitions: [{ heading: 'メインフェイズ' }], cutIns: [] })).toBe(true)
-  })
-
-  it('カットインだけでも、出ている', () => {
-    expect(showsOverlay({ transitions: [], cutIns: [{ whose: '自分', heading: '効果、発動！', lines: [] }] })).toBe(
-      true,
-    )
   })
 })
 
