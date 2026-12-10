@@ -227,7 +227,7 @@ function progressScene(board: WirePerspective, from: Progress | undefined, to: P
 /**
  * ドローフェイズで引いたカードの見出し。引いていなければ（山札が無い）`undefined`。
  *
- * 見るのは、その切り替わりの後、次の切り替わりまでのログである。相手が何を引いたかは届かないので、
+ * 参照するのは、その切り替わりの後、次の切り替わりまでのログである。相手が何を引いたかは届かないので、
  * 相手なら枚数だけを言う。
  */
 function drawnHeading(board: WirePerspective, after: readonly WireLoggedEvent[]): string | undefined {

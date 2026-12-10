@@ -96,22 +96,53 @@ function boardMessage(
   } as ToClient
 }
 
-/** 席について、演出なしで `OPENING` の盤面まで表示した所から始める（入り直した時と同じ）。 */
-function seated(): FakeSocket {
+/**
+ * 席について、演出なしで `OPENING` の盤面（`opening` で差し替えられる）まで表示した所から始める（入り直した時と同じ）。
+ * `actions` を空にすると、相手の番の盤面になる。
+ */
+function seated(values: { opening?: WirePerspective; actions?: readonly LegalAction[] } = {}): FakeSocket {
   close = mount(root, { url: 'ws://localhost:1', signInUrl: 'http://localhost:1/sign-in', participant: 'じぶん' })
   const socket = FakeSocket.latest!
   socket.opened()
   socket.receive({ kind: '席についた', seat: '先攻', room: 'あいことば', opponent: { kind: 'CPU' }, own: 'わたし' })
-  const opening = boardOf(OPENING)
-  socket.receive(boardMessage(opening, { animateFrom: opening.log.length }))
+  const opening = values.opening ?? boardOf(OPENING)
+  socket.receive(boardMessage(opening, { animateFrom: opening.log.length, ...(values.actions === undefined ? {} : { actions: values.actions }) }))
   return socket
 }
+
+/** スマートフォンの幅で描く。`mount` より前に呼ぶ。 */
+function asPhone(): void {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(max-width: 768px)',
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+  }))
+}
+
+/** 自分の手札に 1 枚（`手の札`）を追加した盤面。 */
+const withHand = (board: WirePerspective): WirePerspective =>
+  withZone(board, '先攻', '手札', [{ kind: '見えている', instance: instance('手の札', '先攻') }])
+/** 自分のエネルギーゾーンに 1 枚（`エネルギーの1枚`）を追加した盤面。 */
+const withEnergy = (board: WirePerspective): WirePerspective =>
+  withZone(board, '先攻', 'エネルギーゾーン', [{ kind: '見えている', instance: instance('エネルギーの1枚', '先攻') }])
 
 /** 区切りの盤面 2 つ（スマッシュ・リカバリー）と最後の盤面が 1 通で届く。捨札は 1 枚 → 2 枚 → 2 枚。 */
 const SMASH = boardOf([...OPENING, TO_SMASH], 1)
 const RECOVERY = boardOf([...OPENING, TO_SMASH, TO_RECOVERY], 2)
 const LATEST = boardOf([...OPENING, TO_SMASH, TO_RECOVERY, DAMAGED], 2)
 const TWO_BREAKS = boardMessage(LATEST, { phaseBreaks: [SMASH, RECOVERY], animateFrom: OPENING.length })
+
+/** 効果の途中の選択（捨札の 1 枚を対象に選ぶ）。 */
+const TARGET_CHOICE: WireChoice = {
+  player: '先攻',
+  purpose: '効果の対象',
+  mayDecline: true,
+  answered: 0,
+  mayGoBack: false,
+  mayCancel: false,
+  candidates: [{ kind: '見えている', card: '捨てた0' }],
+}
 
 const banners = (): readonly string[] => [...root.querySelectorAll('.transition-banner')].map((each) => each.textContent ?? '')
 const waiting = (): boolean => root.querySelector('.actions__none')?.textContent === '演出が終わるまで待ってください'
@@ -134,25 +165,28 @@ describe('盤面を見出しに合わせて切り替える', () => {
     expect(logTitle()).toBe(`操作ログ（${logLines(LATEST).length}）`)
   })
 
-  it('見出しの途中で無関係な描き直し（選んでほしい・束を開く）が起きても、見出しの要素は作り直されない', () => {
+  it('見出しの途中で無関係な描き直し（選んでほしい・束を開く・カードの詳細・続く盤面）が起きても、見出しの要素は作成し直されない', () => {
     const socket = seated()
     socket.receive(TWO_BREAKS)
     const banner = root.querySelector('.transition-banner')
-    const choice: WireChoice = {
-      player: '先攻',
-      purpose: '効果の対象',
-      mayDecline: true,
-      answered: 0,
-      mayGoBack: false,
-      mayCancel: false,
-      candidates: [{ kind: '見えている', card: '捨てた0' }],
-    }
+    expect(banner).not.toBeNull()
 
     advance(100)
-    socket.receive({ kind: '選んでほしい', choice })
-    root.querySelector<HTMLElement>('.pile--開ける')!.click()
-
+    socket.receive({ kind: '選んでほしい', choice: TARGET_CHOICE })
     expect(root.querySelector('.transition-banner')).toBe(banner)
+
+    root.querySelector<HTMLElement>('.pile--開ける')!.click()
+    expect(root.querySelector('.transition-banner')).toBe(banner)
+
+    root.querySelector('[data-card-id="捨てた0"]')!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    expect(root.querySelector('.card--詳細中')).not.toBeNull()
+    expect(root.querySelector('.transition-banner')).toBe(banner)
+
+    // 続く盤面は、今の場面の後ろに並ぶ。今の見出しはそのまま流れる。
+    const later = boardOf([...OPENING, TO_SMASH, TO_RECOVERY, DAMAGED, DAMAGED], 2)
+    socket.receive(boardMessage(later, { phaseBreaks: [], animateFrom: LATEST.log.length }))
+    expect(root.querySelector('.transition-banner')).toBe(banner)
+    expect(banners()).toEqual(['スマッシュフェイズ'])
   })
 
   it('タブが裏に回っていた間の時間を進めて表に戻ると、その時刻の場面を表示する', () => {
@@ -185,18 +219,7 @@ describe('演出の間の操作', () => {
   it('選択の問いは、演出の間は表示せず、追いついたら表示する', () => {
     const socket = seated()
     socket.receive(TWO_BREAKS)
-    socket.receive({
-      kind: '選んでほしい',
-      choice: {
-        player: '先攻',
-        purpose: '効果の対象',
-        mayDecline: true,
-        answered: 0,
-        mayGoBack: false,
-        mayCancel: false,
-        candidates: [{ kind: '見えている', card: '捨てた0' }],
-      },
-    })
+    socket.receive({ kind: '選んでほしい', choice: TARGET_CHOICE })
     expect(root.querySelector('.picker, .choice')).toBeNull()
     expect(waiting()).toBe(true)
 
@@ -223,6 +246,106 @@ describe('演出の間の操作', () => {
 
     advance(1000)
     expect(root.querySelector('.picker__title')?.textContent).toBe('捨札（2）')
+  })
+
+  it('後の盤面で束が空になっても、表示している盤面に札がある間は一覧を開いたままにし、空の盤面を表示したら閉じる', () => {
+    const socket = seated()
+    const emptied = boardOf([...OPENING, TO_SMASH, TO_RECOVERY, DAMAGED], 0)
+    socket.receive(boardMessage(emptied, { phaseBreaks: [SMASH, RECOVERY], animateFrom: OPENING.length }))
+
+    root.querySelector<HTMLElement>('.pile--開ける')!.click()
+    expect(root.querySelector('.picker__title')?.textContent).toBe('捨札（1）')
+
+    advance(1000)
+    expect(root.querySelector('.picker__title')?.textContent).toBe('捨札（2）')
+
+    advance(1000)
+    expect(root.querySelector('.picker__title')).toBeNull()
+  })
+
+  it('最新の盤面を表示して最後の場面が流れている間に効果の途中の選択が届いたら、選んだ行をログに表示しない', () => {
+    const socket = seated()
+    const resolved = { kind: '能力を解決した', controller: '先攻', source: undefined, via: '起動' } as DuelEvent
+    const declined = {
+      kind: '命令を実行した',
+      controller: '先攻',
+      instruction: { kind: '選ぶ', card: undefined, square: undefined, declined: true },
+    } as DuelEvent
+    const chosen = boardOf([...OPENING, TO_SMASH, resolved, declined], 1)
+    socket.receive(boardMessage(chosen, { phaseBreaks: [SMASH], animateFrom: OPENING.length, actions: [] }))
+    const log = (): string => root.querySelector('.log')?.textContent ?? ''
+
+    // スマッシュフェイズの見出しの後、最新の盤面に切り替えて、カットインを流している。
+    advance(1000)
+    expect(waiting()).toBe(true)
+    expect(log()).toContain('選択しなかった')
+
+    socket.receive({ kind: '選んでほしい', choice: TARGET_CHOICE })
+    expect(waiting()).toBe(true)
+    expect(log()).not.toContain('選択しなかった')
+  })
+})
+
+describe('スマートフォンの演出の間の一覧とシート', () => {
+  const PAY_CHOICE: WireChoice = {
+    player: '先攻',
+    purpose: 'プレイのコスト',
+    mayDecline: false,
+    answered: 0,
+    mayGoBack: true,
+    mayCancel: true,
+    candidates: [{ kind: '見えている', card: 'エネルギーの1枚' }],
+  }
+  const energyButton = (): HTMLButtonElement =>
+    [...root.querySelectorAll<HTMLButtonElement>('.strip--自分 .zone__summary')].find((each) => each.textContent?.startsWith('エネルギー'))!
+
+  it('演出の間に払う選択が届いても、束を押しても、払う一覧は開かず、追いついた時に開く', () => {
+    asPhone()
+    const socket = seated({ opening: withEnergy(boardOf(OPENING)) })
+    socket.receive(
+      boardMessage(withEnergy(LATEST), { phaseBreaks: [withEnergy(SMASH), withEnergy(RECOVERY)], animateFrom: OPENING.length, actions: [] }),
+    )
+    socket.receive({ kind: '選んでほしい', choice: PAY_CHOICE })
+    expect(root.querySelector('.picker__zones')).toBeNull()
+
+    // 押すと、表示している盤面の束として開く。
+    energyButton().click()
+    expect(root.querySelector('.picker')).not.toBeNull()
+    expect(root.querySelector('.picker__zones')).toBeNull()
+
+    advance(2000)
+    expect(root.querySelector('.picker__zones')).not.toBeNull()
+  })
+
+  it('詳細を開いたカードが後の盤面で見えなくなっても、表示している盤面にある間は詳細を開いたままにする', () => {
+    asPhone()
+    const socket = seated({ opening: withHand(boardOf(OPENING)), actions: [PASS] })
+    root.querySelector<HTMLElement>('[data-card-id="手の札"]')!.click()
+    const detailOpen = (): boolean => root.querySelector('.dialog')?.textContent?.includes('カードの詳細') === true
+    expect(detailOpen()).toBe(true)
+
+    socket.receive(boardMessage(LATEST, { phaseBreaks: [withHand(SMASH), withHand(RECOVERY)], animateFrom: OPENING.length, actions: [] }))
+    expect(detailOpen()).toBe(true)
+
+    advance(1000)
+    expect(detailOpen()).toBe(true)
+
+    advance(1000)
+    expect(detailOpen()).toBe(false)
+  })
+
+  it('相手の番に開いた行える手のシートは、演出の間だけ隠し、追いついたら開き直す', () => {
+    asPhone()
+    const socket = seated({ actions: [] })
+    const sheetOpen = (): boolean => root.querySelector('.controls.phone-sheet--open') !== null
+    root.querySelector<HTMLElement>('.phone-actions-open')!.click()
+    expect(sheetOpen()).toBe(true)
+
+    socket.receive(boardMessage(LATEST, { phaseBreaks: [SMASH, RECOVERY], animateFrom: OPENING.length, actions: [] }))
+    expect(sheetOpen()).toBe(false)
+
+    advance(2000)
+    expect(sheetOpen()).toBe(true)
   })
 })
 

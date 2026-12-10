@@ -13,6 +13,7 @@ import type {
   RecipeListOrder,
   RestrictionChoice,
   RoomCode,
+  WirePerspective,
   WireRoomRules,
   WireShare,
 } from '@revolution/engine'
@@ -788,6 +789,14 @@ function screensOf(
 }
 
 /**
+ * 表示している盤面。最後に届いた盤面に追いつくまでは演出の場面の盤面で、追いついたら最新の盤面
+ * （ADR-0080）。見せ方に関わる判断（束・カードの詳細・ログの畳み方）は、こちらを参照する。
+ */
+function shownBoardOf(animation: AnimationFrame, latest: WirePerspective): WirePerspective {
+  return animation.caughtUp ? latest : (animation.board ?? latest)
+}
+
+/**
  * 対戦画面（と、断られた理由の 1 行）を、いまの状態から組み立てる。
  *
  * 組み立てるのは部品に渡す値である。差分を当てるのは Preact で、要素は描き直しをまたいで残る。盤面も
@@ -831,7 +840,7 @@ function duelOf(
   // 表示している盤面とは食い違うので、追いつくまでは無いものとして描く（ADR-0080）。見るだけの操作
   // （カードの詳細・束・操作ログ）は、表示している盤面の中身で行える。
   const animating = !animation.caughtUp
-  const board = animating ? (animation.board ?? stage.board) : stage.board
+  const board = shownBoardOf(animation, stage.board)
   const liveChoice = animating ? undefined : stage.choice
   // スマートフォンでは、操作のしかたの切り替えを出さず、クリックモードで描く（ADR-0034）。切り替えた値
   // （`picking.mode`）は書き換えない。幅が PC に戻れば、その値で描く。
@@ -852,7 +861,10 @@ function duelOf(
   const answer = (found: number | undefined, redrawNow = true): boolean =>
     found !== undefined && duel.move({ kind: '選ぶ', answer: found }, redrawNow)
   // 答えを待っている間は、選んだ行をログに表示しない（戻すと消えるため。`view-model.ts` の `foldedInstructions`）。
-  const boardData = boardView(board, liveChoice !== undefined && isEffectChoice(liveChoice))
+  // 演出の間でも、最新の盤面を表示している（最後の場面が流れている）なら、届いた選択に合わせて畳む。
+  // 畳まないと、選んだ行を表示して、追いついた時に消すことになる（ADR-0064）。
+  const foldingChoice = board === stage.board ? stage.choice : undefined
+  const boardData = boardView(board, foldingChoice !== undefined && isEffectChoice(foldingChoice))
   // 選択の要求が見せる一覧（相手の手札など）は盤面のどこにも含まれていないので、詳細の取得元に追加する。
   const shownCards = liveChoice?.shown === undefined ? [] : shownCardViewsIn(board, liveChoice)
   const cardsById = new Map([...visibleCardViewsIn(board), ...shownCards.map(({ card }) => [card.id, card] as const)])
@@ -1549,6 +1561,11 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
    * ADR-0034）。答えたあとの盤面でいったん閉じ、選択が続けば開き直す予定を持つ。開閉は `pay-list.ts` が決める。
    */
   let payState: PayState | undefined
+  /**
+   * 演出の間に選択が届いて、払う一覧に伝えるのを追いついた時まで待っているか（ADR-0080）。演出の間は
+   * 払う一覧を開かない。表示している盤面は、まだ選択の前のものだからである。
+   */
+  let payDeferred = false
   /** 操作の帯の高さの変わり方を見張るのを止める（スマートフォンの対戦画面。描き直すたびに付け直す）。 */
   let stopWatchingControls: () => void = () => undefined
   /** 払う一覧を開いた直後に、押した方のゾーンの見出しへ送る。描いたあとに 1 度だけ行う。 */
@@ -1627,6 +1644,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   const dropPayList = (): void => {
     if (payState?.kind === '開いている') viewingPile = undefined
     payState = undefined
+    payDeferred = false
     payReveal = undefined
     payScroll = undefined
   }
@@ -1663,10 +1681,13 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
     onOpenPile: (player, zone) => {
       viewingPile = { player, zone }
       listShown = undefined
-      // コストの選択中に、払うカードがあるゾーンのボタンを押したなら、払う一覧にする。
+      // コストの選択中に、払うカードがあるゾーンのボタンを押したなら、払う一覧にする。演出の間は、
+      // 表示している盤面の束として開く（ADR-0080）。
       const stage = session.stage
       payState =
-        stage.kind === '打っている' && stage.board !== undefined ? openPayList(stage.board, stage.choice, player, zone) : undefined
+        stage.kind === '打っている' && stage.board !== undefined && animationAt(timeline, clock()).caughtUp
+          ? openPayList(stage.board, stage.choice, player, zone)
+          : undefined
       payReveal = payState === undefined ? undefined : zone
       payScroll = undefined
       redraw()
@@ -2256,9 +2277,10 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
 
   /**
    * スマートフォンの状態を、いま画面に出るものに合わせる（ADR-0034）。画面を離れたら、開いていたシートや
-   * 畳んだ欄の開閉を最初に戻す。描く前に呼ぶ——描く側は参照するだけにする。
+   * 畳んだ欄の開閉を最初に戻す。描く前に呼ぶ——描く側は参照するだけにする。`animation` は、いま表示
+   * するもの（`animationAt`）。
    */
-  const settlePhoneView = (): void => {
+  const settlePhoneView = (animation: AnimationFrame): void => {
     const stage = session.stage
     const loaded = session.pool !== undefined && session.ownedDecks !== undefined
     const builderOpen = stage.kind === 'ロビー' && link.kind === '繋がっている' && builder.screen !== '閉じている' && loaded
@@ -2283,8 +2305,33 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       commitPhone(reducePhone(phoneState, { kind: 'エリアのシートを閉じる' }))
     }
     // 詳細を見ているカードが盤面から見えなくなった（手札に戻って裏向きになった、など）なら、閉じる。
-    if (phoneState.viewedCard !== undefined && (board === undefined || !visibleCardViewsIn(board).has(phoneState.viewedCard.card))) {
+    // 演出の間は、表示している盤面で決定する。後の盤面で見えなくなるカードも、表示している間は開いておく。
+    const shown = board === undefined ? undefined : shownBoardOf(animation, board)
+    if (phoneState.viewedCard !== undefined && (shown === undefined || !visibleCardViewsIn(shown).has(phoneState.viewedCard.card))) {
       commitPhone(reducePhone(phoneState, { kind: '対戦のカードを閉じる' }))
+    }
+  }
+
+  /**
+   * 対戦画面の、表示している盤面（ADR-0080）に合わせる状態を整える。描く前に呼ぶ。
+   *
+   * - 演出の間に届いた選択は、追いついた時に払う一覧へ伝える（届いた時点で開く判断も、この時に行う）。
+   * - 開いている束が、表示している盤面で空になったら、見るものが無いので閉じる。後の盤面で空になる束も、
+   *   表示している盤面に札がある間は開いておく。払う一覧は、払い終えて空になるのを待たずに閉じるかどうかを
+   *   届いたもので決定している（`onMessage`）ので、ここでは閉じない。
+   */
+  const settleDuelView = (animation: AnimationFrame): void => {
+    const stage = session.stage
+    if (stage.kind !== '打っている' || stage.board === undefined) return
+    if (payDeferred && animation.caughtUp) {
+      payDeferred = false
+      if (stage.choice !== undefined) {
+        settlePay({ kind: '選んでほしい', board: stage.board, choice: stage.choice, autoOpen: isPhoneWidth() && link.kind === '繋がっている' })
+      }
+    }
+    const shown = shownBoardOf(animation, stage.board)
+    if (viewingPile !== undefined && payState === undefined && shown.zones[viewingPile.player][viewingPile.zone].length === 0) {
+      viewingPile = undefined
     }
   }
 
@@ -2401,7 +2448,10 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   const redraw = (): void => {
     try {
       settleLobbyView()
-      settlePhoneView()
+      const now = clock()
+      const animation = animationAt(timeline, now)
+      settleDuelView(animation)
+      settlePhoneView(animation)
       // 手の置き直しは 1 度だけ。幅が PC のときは、状態を持っていても渡さず、使いもしない——取り出して捨てることもしない。
       let pending: PhonePending | undefined
       let scroll: PhoneScroll | undefined
@@ -2417,8 +2467,6 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       const lobbyControls = lobby()
       // 手の置き場所の目印は、描き直す前に取る。要素は残るので、外れた時だけ戻す（`dialog-focus.ts`）。
       const focusMemory = focusBefore(root)
-      const now = clock()
-      const animation = animationAt(timeline, now)
       // 次に表示が変化する時刻に描き直す。タブが裏に回っている間にタイマーが間引かれても、表に戻った時に
       // 描き直す（`onVisibilityChange`）ので、時計どおりの位置になる。
       if (animationTimer !== undefined) clearTimeout(animationTimer)
@@ -2586,25 +2634,21 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
             settlePay({ kind: '盤面', actions: message.actions.length, scroll })
           }
         } else if (message.kind === '選んでほしい' && stage.board !== undefined) {
-          settlePay({
-            kind: '選んでほしい',
-            board: stage.board,
-            choice: message.choice,
-            autoOpen: isPhoneWidth() && link.kind === '繋がっている',
-          })
+          // 演出の間は払う一覧を開かず、追いついた時に伝える（`settleDuelView`、ADR-0080）。
+          if (!animationAt(timeline, clock()).caughtUp) payDeferred = true
+          else {
+            settlePay({
+              kind: '選んでほしい',
+              board: stage.board,
+              choice: message.choice,
+              autoOpen: isPhoneWidth() && link.kind === '繋がっている',
+            })
+          }
         } else if (message.kind === '行えなかった') settlePay({ kind: '断られた' })
       }
-      // 開いている束が空になったら、見るものが無いので閉じる。払う一覧は、払い終えて空になるのを待たずに
-      // 閉じるかどうかを上で決めている。
-      if (
-        viewingPile !== undefined &&
-        payState === undefined &&
-        session.stage.kind === '打っている' &&
-        session.stage.board !== undefined &&
-        session.stage.board.zones[viewingPile.player][viewingPile.zone].length === 0
-      ) {
-        viewingPile = undefined
-      }
+      // 選択を待たずに盤面が届いたら、待っていた選択はもう続いていない。
+      if (message.kind === '盤面') payDeferred = false
+      // 開いている束が空になった時に閉じるのは、表示している盤面で決定する（`settleDuelView`）。
       // 席についた時（入り直しを含む）は、前の盤面の並びを持ち越さない。続いて届く盤面の演出の起点
       // （`animateFrom`）で、デュエルの始まりから見せるか、すぐに最新の盤面を表示するかが決まる（ADR-0080）。
       if (message.kind === '席についた' || message.kind === 'ロビー') timeline = NO_TIMELINE
