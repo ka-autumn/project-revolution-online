@@ -394,6 +394,11 @@ describe('演出を見せない盤面', () => {
 
 describe('その場で飛ばす（CPU とのデュエルだけ。ADR-0083）', () => {
   const skipButton = (): HTMLButtonElement | null => root.querySelector<HTMLButtonElement>('.skip-animation')
+  /** 操作パネルの行える手のボタンの文字。 */
+  const actionButtons = (): readonly string[] =>
+    [...root.querySelectorAll('.controls__actions button')]
+      .map((each) => each.textContent ?? '')
+      .filter((text) => !['クリック', 'ボタン', 'やめてロビーに戻る'].includes(text))
   const pressKey = (init: KeyboardEventInit): KeyboardEvent => {
     const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
     window.dispatchEvent(event)
@@ -435,9 +440,10 @@ describe('その場で飛ばす（CPU とのデュエルだけ。ADR-0083）', (
     expect(waiting()).toBe(true)
   })
 
-  it('ボタンを押すと、見出しを全部消して最新の盤面を表示し、行える手を表示する', () => {
+  it('ボタンを押すと、見出しを全部消して最新の盤面を表示し、行える手のボタンを表示する', () => {
     const socket = seated()
     socket.receive(TWO_BREAKS)
+    expect(actionButtons()).toEqual([])
 
     skipButton()!.click()
 
@@ -445,6 +451,7 @@ describe('その場で飛ばす（CPU とのデュエルだけ。ADR-0083）', (
     expect(waiting()).toBe(false)
     expect(logTitle()).toBe(`操作ログ（${logLines(LATEST).length}）`)
     expect(skipButton()).toBeNull()
+    expect(actionButtons()).toEqual(['優先権を放棄する'])
   })
 
   it.each(['s', 'S'])('%s のキーを押すと、手がどこにあっても演出を飛ばす', (key) => {
@@ -538,18 +545,121 @@ describe('その場で飛ばす（CPU とのデュエルだけ。ADR-0083）', (
     expect(skipButton()!.querySelector('kbd')).toBeNull()
   })
 
-  it('キーボードでボタンを押すと、ボタンが消えた後、押せるものの先頭へ手を置き直す', () => {
-    const socket = seated({ opening: withHand(boardOf(OPENING)) })
-    socket.receive(boardMessage(withHand(LATEST), { phaseBreaks: [withHand(SMASH), withHand(RECOVERY)], animateFrom: OPENING.length, actions: [PASS] }))
+  /** 飛ばすボタンに手を置き、キーボードで押す（Enter の `keydown` の後に `click` が来る）。 */
+  const pressSkipByKeyboard = (): void => {
     skipButton()!.focus()
-
-    // Enter で押す。キーボードで操作したことは、窓が `keydown` で覚える（`dialog-focus.ts`）。
-    pressKey({ key: 'Enter' })
+    skipButton()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
     skipButton()!.click()
+  }
+  /** 自分の手札の `手の札` をプレイできる手。 */
+  const PLAY: LegalAction = { kind: 'カードをプレイする', declaration: { card: '手の札' } } as LegalAction
+  /** 手札に 1 枚ある盤面で、演出のある盤面を届ける。 */
+  const receiveWithHand = (socket: FakeSocket, actions: readonly LegalAction[]): void => {
+    socket.receive(boardMessage(withHand(LATEST), { phaseBreaks: [withHand(SMASH), withHand(RECOVERY)], animateFrom: OPENING.length, actions }))
+  }
 
-    // 区画に押せるものが無い（行える手は放棄だけ）ので、盤面の入れ物に置く（`board-keyboard.ts` の `focusFirstPressable`）。
+  it('クリックのモードで、ボタンをキーボードで押すと、押せるものの先頭（手札のカード）へ手を置き直す', () => {
+    const socket = seated({ opening: withHand(boardOf(OPENING)) })
+    receiveWithHand(socket, [PASS, PLAY])
+
+    pressSkipByKeyboard()
+
+    expect(skipButton()).toBeNull()
+    expect(document.activeElement).toBe(root.querySelector('.hand--自分 [data-card-id="手の札"]'))
+  })
+
+  it('クリックのモードで、押せる区画が無ければ、盤面の入れ物に手を置く', () => {
+    const socket = seated({ opening: withHand(boardOf(OPENING)) })
+    receiveWithHand(socket, [PASS])
+
+    pressSkipByKeyboard()
+
     expect(skipButton()).toBeNull()
     expect(document.activeElement).toBe(root.querySelector('.duel__center'))
+  })
+
+  it('ボタンのモードで、ボタンに手がある時に S を押すと、行える手のボタンの先頭へ手を置き直す', () => {
+    const socket = seated({ opening: withHand(boardOf(OPENING)) })
+    root.querySelector<HTMLButtonElement>('.mode button:not([aria-pressed="true"])')!.click()
+    receiveWithHand(socket, [PASS, PLAY])
+    skipButton()!.focus()
+
+    skipButton()!.dispatchEvent(new KeyboardEvent('keydown', { key: 's', bubbles: true, cancelable: true }))
+
+    expect(skipButton()).toBeNull()
+    expect(actionButtons().length).toBeGreaterThan(0)
+    expect(document.activeElement?.textContent).toBe(actionButtons()[0])
+    expect(document.activeElement?.closest('.controls__actions')).not.toBeNull()
+  })
+
+  it('マウスで押した時は、手を置き直さない', () => {
+    const socket = seated({ opening: withHand(boardOf(OPENING)) })
+    receiveWithHand(socket, [PASS, PLAY])
+    skipButton()!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+
+    skipButton()!.click()
+
+    expect(skipButton()).toBeNull()
+    expect(document.activeElement).not.toBe(root.querySelector('.hand--自分 [data-card-id="手の札"]'))
+  })
+
+  it('スマートフォンで、飛ばして「行える手」のシートが開き直したら、シートの中へ手を置く', () => {
+    asPhone()
+    const socket = seated({ actions: [] })
+    root.querySelector<HTMLElement>('.phone-actions-open')!.click()
+    socket.receive(boardMessage(LATEST, { phaseBreaks: [SMASH, RECOVERY], animateFrom: OPENING.length, actions: [] }))
+    expect(root.querySelector('.controls.phone-sheet--open')).toBeNull()
+
+    pressSkipByKeyboard()
+
+    const sheet = root.querySelector('.controls.phone-sheet--open')
+    expect(sheet).not.toBeNull()
+    expect(sheet!.contains(document.activeElement)).toBe(true)
+  })
+
+  it('一覧（開いた束）に手がある時に S を押しても、飛ばす', () => {
+    const socket = seated()
+    socket.receive(TWO_BREAKS)
+    root.querySelector<HTMLElement>('.pile--開ける')!.click()
+    const inList = root.querySelector<HTMLElement>('.picker button')!
+    inList.focus()
+    expect(document.activeElement).toBe(inList)
+
+    const event = new KeyboardEvent('keydown', { key: 's', bubbles: true, cancelable: true })
+    inList.dispatchEvent(event)
+
+    expect(event.defaultPrevented).toBe(true)
+    expect(banners()).toEqual([])
+    expect(waiting()).toBe(false)
+  })
+
+  it('カードの詳細に手がある時に S を押しても、飛ばす', () => {
+    const socket = seated()
+    socket.receive(TWO_BREAKS)
+    const detail = root.querySelector<HTMLElement>('.detail')!
+    detail.focus()
+    expect(document.activeElement).toBe(detail)
+
+    const event = new KeyboardEvent('keydown', { key: 's', bubbles: true, cancelable: true })
+    detail.dispatchEvent(event)
+
+    expect(event.defaultPrevented).toBe(true)
+    expect(banners()).toEqual([])
+    expect(waiting()).toBe(false)
+  })
+
+  it('S を押し続けた時のキーの繰り返しでは、飛ばした後に届いた次の盤面の演出を飛ばさず、キーも奪わない', () => {
+    const socket = seated()
+    socket.receive(TWO_BREAKS)
+    pressKey({ key: 's' })
+    const next = boardOf([...OPENING, TO_SMASH, TO_RECOVERY, DAMAGED, moved(at(1, '先攻', 'リカバリーフェイズ'), at(2, '後攻', 'リリースフェイズ'))], 2)
+    socket.receive(boardMessage(next, { phaseBreaks: [], animateFrom: LATEST.log.length }))
+
+    const event = pressKey({ key: 's', repeat: true })
+
+    expect(event.defaultPrevented).toBe(false)
+    expect(banners()).toEqual(['第2ターン：相手のターン'])
+    expect(skipButton()).not.toBeNull()
   })
 })
 

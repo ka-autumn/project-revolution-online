@@ -104,10 +104,14 @@
   盤面より先に送り、入り直した盤面は演出の起点がログの件数なので、繋ぎ直した時に、届く前の盤面で演出が流れる場面は無い。
 - 飛ばす操作は `index.ts` の `skipAnimationNow`（`DuelInteraction` の `onSkipAnimation`）。CPU とのデュエルの演出の間で
   なければ何もしない。キーは `isSkipKey` が判定し、Ctrl・Alt・⌘ と一緒に押した時と、日本語入力の変換中は取らない。Shift は
-  取る。対戦画面には文字の入力欄が無いので、手がどこにあっても効かせる。
+  取る。押し続けた時のキーの繰り返し（`repeat`）では飛ばさない。飛ばした後に届いた次の盤面の演出まで飛んでしまうため
+  である。対戦画面には文字の入力欄が無いので、手がどこにあっても効かせる。
 - ボタンは `duel-overlay.tsx` の `SkipAnimationButton`。演出の層（`pointer-events: none`）の中には置かず、`DuelScreen` の
-  `onSkipAnimation` を渡した時だけ、左の列の先頭に置く（`style.css` の `.skip-animation` で画面の右下に浮かべる）。押した
-  後に手を置き直すのは、ボタンが無くなった時の決まりのまま（`dialog-focus.ts` の `settleFocus`）で、押せるものの先頭へ移る。
+  `onSkipAnimation` を渡した時だけ、左の列の先頭に置く（`style.css` の `.skip-animation` で画面の右下に浮かべる）。
+  ボタンに手があった時は、飛ばして描き直した後に `dialog-focus.ts` の `settleFocusAfterSkip` が手を置き直す。直前の操作が
+  キーボードの時だけで、クリックのモードは区画の順で押せるものの先頭へ、ボタンのモード（区画を配線していないので、
+  描き直しが手の位置を覚えられない）は行える手のボタンの先頭へ移す。スマートフォンで「行える手」のシートが開き直した時は、
+  シートの外を操作できないので、シートの中へ移す。
 - ロビーのチェックは `lobby-screen.tsx` の `SkipAnimationsOption`。表示する値は `LobbyView` の `skipAnimations`
   （`SkipAnimationsChoice`。画面の好みが届いていなければ `undefined`）で、切り替えは `LobbyHandlers` の `onSkipAnimations`。
   保存を頼んで返事を待っている値は、`index.ts` の `Lobby` の `preferencesSaving` に持つ。待っている間は頼んだ値で表示し、

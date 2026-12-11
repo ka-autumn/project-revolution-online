@@ -119,7 +119,7 @@ import {
 import type { HandRefusal, RoomTab } from './view-model.js'
 import { NO_TIMELINE, animationAt, receiveBoards, skipAnimations } from './animation-clock.js'
 import type { AnimationFrame, AnimationTimeline } from './animation-clock.js'
-import { closedByCancel, escapeTopLayer, focusBefore, identityOf, settleFocus } from './dialog-focus.js'
+import { closedByCancel, escapeTopLayer, focusBefore, identityOf, settleFocus, settleFocusAfterSkip } from './dialog-focus.js'
 import { PHONE_WIDTH_QUERY, initialPhone, isPhoneWidth, reducePhone, returnedToPhone, settlePhone, takePending, takeScroll } from './phone.js'
 import type { PhoneControl, PhonePending, PhoneScroll, PhoneState } from './phone.js'
 import { createNoticesFeed } from './notices-view.js'
@@ -1772,8 +1772,11 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   const skipAnimationNow = (): void => {
     const now = clock()
     if (!animationsSkippable(session) || animationAt(timeline, now).caughtUp) return
+    // ボタンに手があったなら、ボタンが消えたあとの置き場所を決定する（ボタンのモードでは、描き直しが覚えられない）。
+    const fromButton = document.activeElement instanceof Element && document.activeElement.closest('.skip-animation') !== null
     timeline = skipAnimations(timeline, now)
     redraw()
+    if (fromButton) settleFocusAfterSkip(root)
   }
 
   const duelInteraction = (): DuelInteraction => ({
@@ -2826,6 +2829,8 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   // 開いていなければ、選びかけを外す（#249）。何も選んでいなければ何もしない。
   const onKeyDown = (event: KeyboardEvent): void => {
     if (isSkipKey(event)) {
+      // 押し続けた時のキーの繰り返しでは飛ばさない。飛ばした後に届いた次の盤面の演出まで飛んでしまう。
+      if (event.repeat) return
       // CPU とのデュエルの演出の間だけ効く。手がどこにあっても効かせる（対戦画面に文字の入力欄は無い）。
       // それ以外の時は、押したキーを奪わない。
       if (animationsSkippable(session) && !animationAt(timeline, clock()).caughtUp) {
