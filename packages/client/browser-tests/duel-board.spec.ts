@@ -221,21 +221,14 @@ test('CPU 戦では、S キーで始まりの演出を飛ばせ、ロビーで�
   await expect(page.locator('.skip-animation')).toHaveCount(0)
   await page.getByRole('button', { name: 'やめてロビーに戻る' }).click()
 
-  // 設定は参加者ごとにサーバが覚え、ほかの筋書きも同じ人を使うので、最後に必ず戻す。
-  try {
-    await option.click()
-    await expect(option).toBeChecked()
-    await expect(option).not.toHaveAttribute('aria-disabled', 'true')
+  // 設定は人ごとにサーバが覚える。ほかの筋書きも同じ人を使うので、後片付け（`releasePlayers`）が、途中で
+  // 失敗した時も含めて既定に戻す。
+  await option.click()
+  await expect(option).toBeChecked()
+  await expect(option).not.toHaveAttribute('aria-disabled', 'true')
 
-    await startCpuDuel(page)
-    await expect(page.getByRole('button', { name: 'やめてロビーに戻る' })).toBeVisible()
-    await expect(page.locator('.transition-banner')).toHaveCount(0)
-    await expect(page.locator('.skip-animation')).toHaveCount(0)
-    await page.getByRole('button', { name: 'やめてロビーに戻る' }).click()
-  } finally {
-    await expect(option).toBeVisible()
-    if (await option.isChecked()) await option.click()
-    await expect(option).not.toBeChecked()
-    await expect(option).not.toHaveAttribute('aria-disabled', 'true')
-  }
+  await startCpuDuel(page)
+  await expect(page.getByRole('button', { name: 'やめてロビーに戻る' })).toBeVisible()
+  await expect(page.locator('.transition-banner')).toHaveCount(0)
+  await expect(page.locator('.skip-animation')).toHaveCount(0)
 })

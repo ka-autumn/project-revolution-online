@@ -66,13 +66,42 @@ async function returnToLobby(server: GameServer, token: string): Promise<void> {
   socket.close()
 }
 
+/** 届いたメッセージのうち、`wanted` の種類の最初のもの。 */
+function nextOfKind(socket: WebSocket, wanted: string): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    socket.addEventListener('error', () => reject(new Error('対戦サーバに接続できませんでした')))
+    socket.addEventListener('message', (event) => {
+      const message = JSON.parse(String(event.data)) as Record<string, unknown>
+      if (message['kind'] === wanted) resolve(message)
+    })
+  })
+}
+
 /**
- * テストで使った接続を閉じて、全員をロビーに戻す。次のテストが同じ人を使うためである。
+ * 画面の好み（ADR-0083）を既定の「演出を表示する」に戻す。サーバは人ごとに覚えるので、筋書きが有効にしたまま
+ * 終わると、同じ人を使う後の筋書きで演出が表示されなくなる。サーバは接続した直後に画面の好みを送ってくる。
+ */
+async function resetScreenPreferences(server: GameServer, token: string): Promise<void> {
+  const socket = connect(server, token)
+  const { preferences } = (await nextOfKind(socket, '画面の好み')) as { readonly preferences: { readonly skipAnimations: boolean } }
+  if (preferences.skipAnimations) {
+    const saved = nextOfKind(socket, '画面の好み')
+    socket.send(JSON.stringify({ kind: '画面の好みを保存する', preferences: { ...preferences, skipAnimations: false } }))
+    await saved
+  }
+  socket.close()
+}
+
+/**
+ * テストで使った接続を閉じて、全員をロビーに戻し、画面の好みを既定に戻す。次のテストが同じ人を使うためである。
  * テストが失敗した時も呼ぶように、`test.afterEach` に渡す。
  */
 export async function releasePlayers(): Promise<void> {
   for (const connection of opened.splice(0)) await connection.close()
-  for (const { server, token } of seated.splice(0)) await returnToLobby(server, token)
+  for (const { server, token } of seated.splice(0)) {
+    await returnToLobby(server, token)
+    await resetScreenPreferences(server, token)
+  }
 }
 
 export interface PlayerOptions {
