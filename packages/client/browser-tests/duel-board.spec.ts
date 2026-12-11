@@ -217,8 +217,14 @@ test('CPU 戦では、S キーで始まりの演出を飛ばせ、ロビーで�
   await expect(page.locator('.transition-banner')).toHaveText(['デュエル開始'])
   await expect(page.getByRole('button', { name: '演出を飛ばす ▸▸' })).toBeVisible()
   await page.keyboard.press('s')
-  await expect(page.locator('.transition-banner')).toHaveCount(0)
-  await expect(page.locator('.skip-animation')).toHaveCount(0)
+  await expect(page.locator('.transition-banner', { hasText: 'デュエル開始' })).toHaveCount(0)
+  // 飛ばした後にも CPU の手（見出しやカットインのある盤面）が届くことがあり、時計を止めているので、その演出は飛ばす
+  // まで残る。届いた分も S で飛ばし、追いついた（飛ばすボタンが消えた）ところで戻る。
+  const skip = page.locator('.skip-animation')
+  await expect(async () => {
+    if ((await skip.count()) > 0) await page.keyboard.press('s')
+    await expect(skip).toHaveCount(0, { timeout: 500 })
+  }).toPass()
   await page.getByRole('button', { name: 'やめてロビーに戻る' }).click()
 
   // 設定は人ごとにサーバが覚える。ほかの筋書きも同じ人を使うので、後片付け（`releasePlayers`）が、途中で

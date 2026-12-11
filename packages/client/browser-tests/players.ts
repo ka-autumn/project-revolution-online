@@ -45,10 +45,14 @@ function connect(server: GameServer, token: string): WebSocket {
   return new WebSocket(serverUrl(server), { headers: { cookie } } as unknown as string[])
 }
 
-/** `wanted` の種類のメッセージが届くまで待つ。届いたメッセージの種類は `onKind` にも渡す。 */
+/**
+ * `wanted` の種類のメッセージが届くまで待つ。届いたメッセージの種類は `onKind` にも渡す。届く前に接続が閉じたら
+ * 失敗にする（`nextOfKind` と同じ理由）。
+ */
 function waitForKind(socket: WebSocket, wanted: string, onKind: (kind: string) => void = () => {}): Promise<void> {
   return new Promise((resolve, reject) => {
     socket.addEventListener('error', () => reject(new Error('対戦サーバに接続できませんでした')))
+    socket.addEventListener('close', () => reject(new Error(`「${wanted}」が届く前に、対戦サーバとの接続が閉じました`)))
     socket.addEventListener('message', (event) => {
       const { kind } = JSON.parse(String(event.data)) as { readonly kind: string }
       onKind(kind)
@@ -62,14 +66,21 @@ async function returnToLobby(server: GameServer, token: string): Promise<void> {
   const socket = connect(server, token)
   // ロビーにいる人には接続した時にロビーが届く。部屋にいる人には、出た後に届く。
   socket.addEventListener('open', () => socket.send(JSON.stringify({ kind: 'ロビーに戻る' })))
-  await waitForKind(socket, 'ロビー')
-  socket.close()
+  try {
+    await waitForKind(socket, 'ロビー')
+  } finally {
+    socket.close()
+  }
 }
 
-/** 届いたメッセージのうち、`wanted` の種類の最初のもの。 */
+/**
+ * 届いたメッセージのうち、`wanted` の種類の最初のもの。届く前に接続が閉じたら（`error` が来ない閉じ方も含む）、
+ * 失敗にする。待ち続けると、後片付けが `afterEach` の時間切れまで止まる。
+ */
 function nextOfKind(socket: WebSocket, wanted: string): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     socket.addEventListener('error', () => reject(new Error('対戦サーバに接続できませんでした')))
+    socket.addEventListener('close', () => reject(new Error(`「${wanted}」が届く前に、対戦サーバとの接続が閉じました`)))
     socket.addEventListener('message', (event) => {
       const message = JSON.parse(String(event.data)) as Record<string, unknown>
       if (message['kind'] === wanted) resolve(message)
@@ -83,13 +94,16 @@ function nextOfKind(socket: WebSocket, wanted: string): Promise<Record<string, u
  */
 async function resetScreenPreferences(server: GameServer, token: string): Promise<void> {
   const socket = connect(server, token)
-  const { preferences } = (await nextOfKind(socket, '画面の好み')) as { readonly preferences: { readonly skipAnimations: boolean } }
-  if (preferences.skipAnimations) {
-    const saved = nextOfKind(socket, '画面の好み')
-    socket.send(JSON.stringify({ kind: '画面の好みを保存する', preferences: { ...preferences, skipAnimations: false } }))
-    await saved
+  try {
+    const { preferences } = (await nextOfKind(socket, '画面の好み')) as { readonly preferences: { readonly skipAnimations: boolean } }
+    if (preferences.skipAnimations) {
+      const saved = nextOfKind(socket, '画面の好み')
+      socket.send(JSON.stringify({ kind: '画面の好みを保存する', preferences: { ...preferences, skipAnimations: false } }))
+      await saved
+    }
+  } finally {
+    socket.close()
   }
-  socket.close()
 }
 
 /**
@@ -98,10 +112,17 @@ async function resetScreenPreferences(server: GameServer, token: string): Promis
  */
 export async function releasePlayers(): Promise<void> {
   for (const connection of opened.splice(0)) await connection.close()
+  // 1 人の後片付けが失敗しても、残りの人の後片付けは続ける。失敗は最後にまとめて知らせる。
+  const failures: unknown[] = []
   for (const { server, token } of seated.splice(0)) {
-    await returnToLobby(server, token)
-    await resetScreenPreferences(server, token)
+    try {
+      await returnToLobby(server, token)
+      await resetScreenPreferences(server, token)
+    } catch (error) {
+      failures.push(error)
+    }
   }
+  if (failures.length > 0) throw new AggregateError(failures, `${failures.length} 人の後片付けに失敗しました`)
 }
 
 export interface PlayerOptions {
