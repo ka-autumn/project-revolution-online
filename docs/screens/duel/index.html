@@ -1599,7 +1599,8 @@ body {
   position: fixed;
   right: calc(18rem + 2rem);
   bottom: 11rem;
-  z-index: 85;
+  /* 一覧・ダイアログ（70）より奥、スマートフォンのシートの暗い背面（85）より奥。演出の層（80）は押せない作りなので、奥でも押せる */
+  z-index: 65;
   display: none;
   align-items: center;
   gap: 0.5rem;
