@@ -2250,10 +2250,8 @@ body {
 
   .log.sheet--開いている { padding-bottom: 0.6rem; }
 
-  /* 効果でエリアを選んでいる間に、光っているスクエアを押したときのシート（ADR-0034）。実装（`style.css` の
-     `.dialog`・`.dialog__box`・`.dialog--エリア`）と同じ作り・同じクラス名・同じ値。
-     上から、見出し（エリアの呼び名）→ 詳細の枠 → 聞く文 → 通信中 → ボタン。見出しとボタンは固定し、詳細の枠だけが縦に送れる。
-     強調が見えるよう、背面はぼかさず薄くだけ暗くする */
+  /* 下から表示するシート（エリアのシート・カードを選ぶシート）。実装（`style.css` の `.dialog`・`.dialog__box`・
+     `.dialog--エリア`）と同じ作り・同じクラス名・同じ値。背面は暗くしてぼかし、箱ははみ出したら箱ごと縦に送る */
   .duel .dialog {
     position: fixed;
     inset: 0;
@@ -2262,17 +2260,30 @@ body {
     align-items: flex-end;
     justify-content: center;
     padding: 0;
+    background: rgb(60 30 0 / 0.45);
+    backdrop-filter: blur(2px);
+  }
+
+  /* 効果でエリアを選んでいる間に、光っているスクエアを押したときのシート（ADR-0034）。
+     上から、見出し（エリアの呼び名）→ 詳細の枠 → 聞く文 → 通信中 → ボタン。見出しとボタンは固定し、詳細の枠だけが縦に送れる。
+     強調が見えるよう、背面はぼかさず薄くだけ暗くする */
+  .duel .dialog--エリア {
     background: rgb(60 30 0 / 0.2);
+    backdrop-filter: none;
+  }
+
+  .duel .dialog--エリア .dialog__box {
+    display: flex;
+    flex-direction: column;
+    overflow-y: hidden;
   }
 
   .duel .dialog__box {
-    display: flex;
-    flex-direction: column;
     width: 100%;
     min-width: 0;
     max-width: none;
     max-height: 85%;
-    overflow-y: hidden;
+    overflow-y: auto;
     padding: 0.6rem 0.8rem calc(0.9rem + env(safe-area-inset-bottom, 0px));
     border: 2px solid var(--gold);
     border-width: 2px 0 0;
@@ -2281,7 +2292,7 @@ body {
     box-shadow: 0 16px 50px rgb(80 40 0 / 0.4);
   }
 
-  .duel .dialog__box > * { flex: none; }
+  .duel .dialog--エリア .dialog__box > * { flex: none; }
   .duel .dialog__box:focus { outline: none; }
 
   .duel .dialog__title {
@@ -2291,7 +2302,7 @@ body {
     font-size: 1.15rem;
   }
 
-  .duel .dialog__box > .dialog__details {
+  .duel .dialog--エリア .dialog__box > .dialog__details {
     flex: 0 1 auto;
     min-height: 0;
     overflow-y: auto;
@@ -2611,6 +2622,8 @@ body {
   <label><input type="checkbox" data-show="show-awaiting">手を送った直後（返事が届くまで。行き先は光らず、パネルのボタンは薄い）</label>
   <label><input type="checkbox" data-show="show-area">効果でエリアを選ぶ（敵エリアと中央エリアが候補）</label>
   <label><input type="checkbox" data-show="show-area-sheet">スマホ：エリアを選ぶシート（要「効果でエリアを選ぶ」。敵エリアのユニットのいるスクエアを押した。中央エリアのバトル中のスクエアを押すと、詳細が 2 体ぶん並び、詳細の枠だけが送れる）</label>
+  <label><input type="checkbox" data-show="show-target">効果でカードを選ぶ（相手のスクエアのユニットが候補）</label>
+  <label><input type="checkbox" data-show="show-target-sheet">スマホ：カードを選ぶシート（要「効果でカードを選ぶ」。敵エリアのユニットを押した。押せる相手のユニットを押すと、そのカードのシートが開く）</label>
   <label><input type="checkbox" data-show="show-focus">山札にキーボードの手</label>
   <label><input type="checkbox" data-show="show-cost">コストの選択</label>
   <label><input type="checkbox" data-show="show-battle">バトル中</label>
@@ -3421,6 +3434,11 @@ for (const node of document.querySelectorAll('.card[data-name]')) {
     if (!phone.matches) return
     // 光っているエリアのスクエアの中のユニットは、押すとそのスクエアのシートになる（盤面のクリックで開く）
     if (node.closest('.square--エリア選択')) return
+    // 効果がカードを選ばせている間の押せる表向きのカードは、答えずに、詳細と「選択する」のシートを出す
+    if (node.classList.contains('mock-target-card') && node.classList.contains('card--押せる')) {
+      openTargetSheet(node)
+      return
+    }
     if (node.closest('.picker')) pickInList(node)
     else if (aimsOnly(node)) startAiming(node)
     else openCardSheet(node)
@@ -3590,6 +3608,13 @@ let areaSheetLayer = null
 let areaSheetSent = false
 function closeSheets() {
   for (const n of document.querySelectorAll('.sheet--開いている')) n.classList.remove('sheet--開いている')
+  if (targetSheetLayer !== null) {
+    targetSheetLayer.remove()
+    targetSheetLayer = null
+    targetSheetSent = false
+    duel.classList.remove('show-target-sheet')
+    document.querySelector('[data-show="show-target-sheet"]').checked = false
+  }
   if (areaSheetSquare !== null) {
     areaSheetSquare = null
     areaSheetSent = false
@@ -3672,6 +3697,68 @@ function openAreaSheet(square) {
   // 開いた直後の手は「閉じる」。送った答えは取り消せないので、戻せないことを聞く確認として扱う
   close.focus({ preventScroll: true })
   paintAreas()
+}
+// 開いているカードを選ぶシート（実装の `div.dialog.dialog--カード選択`）と、答えを送って返事を待っているか
+let targetSheetLayer = null
+let targetSheetSent = false
+// 効果がカードを選ばせている間に、押せる表向きのカードを押したときのシート。上から、詳細・見出し（カードの名前）・
+// 聞く文・通信中・ボタン。作りはエリアのシートと同じで、「選択する」を押してはじめて答えを送る
+function openTargetSheet(node) {
+  closeSheets()
+  const make = (tag, className, textContent) => Object.assign(document.createElement(tag), { className, ...(textContent === undefined ? {} : { textContent }) })
+  const layer = make('div', 'dialog dialog--カード選択')
+  const box = make('div', 'dialog__box')
+  box.setAttribute('role', 'dialog')
+  box.setAttribute('aria-modal', 'true')
+  const one = make('div', 'dialog__detail')
+  one.append(...phoneDetailParts(node))
+  const title = make('h2', 'dialog__title', node.dataset.name)
+  title.id = 'dialog-title'
+  const lead = make('p', 'dialog__lead', 'このカードを選びますか')
+  lead.id = 'dialog-lead'
+  box.setAttribute('aria-labelledby', title.id)
+  box.setAttribute('aria-describedby', lead.id)
+  const sending = make('p', 'dialog__sending')
+  sending.setAttribute('role', 'status')
+  box.append(one, title, lead, sending)
+  box.tabIndex = -1
+  const lock = () => {
+    if (box.contains(document.activeElement)) box.focus({ preventScroll: true })
+    box.setAttribute('aria-busy', 'true')
+    sending.textContent = '通信中…'
+    for (const each of box.querySelectorAll('button')) each.disabled = true
+  }
+  const choose = make('button', 'choice__button button--primary', '選択する')
+  choose.type = 'button'
+  // 答えを送ったことにして、返事（盤面が進んで選択が終わる）が届くまで、押せず閉じられない体で少し待つ
+  choose.addEventListener('click', () => {
+    if (targetSheetSent) return
+    targetSheetSent = true
+    lock()
+    setTimeout(() => {
+      closeSheets()
+      document.querySelector('[data-show="show-target"]').checked = false
+      apply()
+    }, 1500)
+  })
+  const close = make('button', 'choice__button', '閉じる')
+  close.type = 'button'
+  close.addEventListener('click', () => { if (!targetSheetSent) closeSheets() })
+  const actions = make('div', 'dialog__actions')
+  actions.append(choose)
+  const foot = make('div', 'dialog__cancel')
+  foot.append(close)
+  box.append(actions, foot)
+  layer.append(box)
+  // 背面（暗くしたところ）を押す・Esc で閉じる。送ったあとは効かせない
+  layer.addEventListener('click', (event) => { if (event.target === layer && !targetSheetSent) closeSheets() })
+  layer.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !targetSheetSent) closeSheets() })
+  duel.append(layer)
+  targetSheetLayer = layer
+  duel.classList.add('show-target-sheet')
+  document.querySelector('[data-show="show-target-sheet"]').checked = true
+  // 開いた直後の手は「閉じる」。送った答えは取り消せないので、戻せないことを聞く確認として扱う
+  close.focus({ preventScroll: true })
 }
 function openSheet(node) {
   closeSheets()
@@ -3920,20 +4007,34 @@ function apply() {
     closeSheets()
   }
   paintAreas()
+  // 効果でカードを選ぶ状態。候補は相手のスクエアのユニットで、押せるのはカード（スクエアは光らない）
+  const targetChoice = duel.classList.contains('show-target') && !awaiting
+  for (const c of document.querySelectorAll('.board .square .card[data-whose="相手"]')) {
+    c.classList.toggle('mock-target-card', targetChoice)
+    c.classList.toggle('card--押せる', targetChoice)
+  }
+  // スマホ：カードを選ぶシート。切り替えで入れたときは、敵エリアのユニットを押した体で開く。
+  // 切り替えを外した・カードを選ぶ状態でなくなったときは閉じる
+  const targetSheetOn = duel.classList.contains('show-target-sheet')
+  if (targetSheetOn && targetChoice && phone.matches && targetSheetLayer === null) {
+    openTargetSheet(document.querySelector('.board .square--敵エリア .card[data-whose="相手"]'))
+  } else if (targetSheetLayer !== null && !(targetSheetOn && targetChoice)) {
+    closeSheets()
+  }
   const guide = document.getElementById('choice-guide')
-  guide.textContent = areaChoice
+  guide.textContent = areaChoice || targetChoice
     ? '盤面の光っているところを押して選んでください'
     : '置く場所を選択してください'
-  guide.className = areaChoice ? 'choice__none' : 'actions__none'
+  guide.className = areaChoice || targetChoice ? 'choice__none' : 'actions__none'
   // 実装は、案内の上に何を選ぶ場面かの問いの行を出す（`choiceView` の `asking`）
-  document.getElementById('choice-asking').hidden = !areaChoice
+  document.getElementById('choice-asking').hidden = !(areaChoice || targetChoice)
   // 押せる山札（#249）と、そこにキーボードの手がある状態（ADR-0033）
   const focusing = duel.classList.contains('show-focus')
   const ownPile = ownDeck.querySelector('.pile')
   ownPile.classList.toggle('pile--押せる', (picking || focusing) && !awaiting)
   ownPile.classList.toggle('mock-focus', focusing)
   document.getElementById('choice').hidden = !picking
-  document.getElementById('choice-guide').hidden = !(picking || areaChoice) || awaiting
+  document.getElementById('choice-guide').hidden = !(picking || areaChoice || targetChoice) || awaiting
   // コストの選択: 自分のエネルギーとスマッシュの群を囲み、札を付け、選べるカード（立っているもの）を上に出す
   const cost = duel.classList.contains('show-cost')
   const costGroup = document.querySelector('.group--自分.group--エネルギー')

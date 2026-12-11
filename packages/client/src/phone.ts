@@ -7,6 +7,7 @@
  * 部品を作らない。幅を戻したときに PC の画面が壊れないのは、そのためである。
  */
 import type { AreaSheetOpen } from './phone-area.js'
+import type { TargetSheetOpen } from './phone-target.js'
 
 /** `style.css` のスマートフォンの並べ方の境目と同じ。食い違うと、並べ方と部品の出入りがずれる。 */
 export const PHONE_WIDTH_QUERY = '(max-width: 768px)'
@@ -90,6 +91,10 @@ export interface PhoneState {
    * 答えを 2 通送れてしまう。`areaSheet` が無いときは偽。
    */
   readonly areaSheetSent: boolean
+  /** 対戦画面で、選ぶのを待たれている間に押せる表向きのカードを押して開いた「選択する」のシート（`phone-target.ts`）。 */
+  readonly targetSheet: TargetSheetOpen | undefined
+  /** カードのシートで「選択する」を押して答えを送り、返事を待っているか。`areaSheetSent` と同じく描き直しをまたいで持つ。 */
+  readonly targetSheetSent: boolean
   /** 開いているシートを開いた押せるものの印。閉じたとき、手をここへ戻す。 */
   readonly opener: string | undefined
   readonly pending: PhonePending | undefined
@@ -111,6 +116,8 @@ export function initialPhone(): PhoneState {
     viewedCard: undefined,
     areaSheet: undefined,
     areaSheetSent: false,
+    targetSheet: undefined,
+    targetSheetSent: false,
     opener: undefined,
     pending: undefined,
   }
@@ -147,6 +154,13 @@ export type PhoneAction =
   | { readonly kind: 'エリアの答えを送った' }
   /** サーバが答えを断った。送ったあとのシートを閉じて捨てる（送っていないシートには関係しない）。 */
   | { readonly kind: 'エリアの答えが断られた' }
+  /** 選ぶのを待たれている間、押せる表向きのカードを押した。答えは送らず、そのカードのシートを開く。 */
+  | ({ readonly kind: '選ぶカードのシートを開く' } & TargetSheetOpen)
+  | { readonly kind: '選ぶカードのシートを閉じる' }
+  /** 「選択する」を押して答えを送った。返事が届くまで、シートは押せず閉じられない。 */
+  | { readonly kind: '選ぶカードの答えを送った' }
+  /** サーバが答えを断った。送ったあとのシートを閉じて捨てる（送っていないシートには関係しない）。 */
+  | { readonly kind: '選ぶカードの答えが断られた' }
 
 /** 状態を進める。シートを開けば手は中へ、閉じれば開いた元へ戻す。 */
 export function reducePhone(state: PhoneState, action: PhoneAction): PhoneState {
@@ -197,6 +211,16 @@ export function reducePhone(state: PhoneState, action: PhoneAction): PhoneState 
       return state.areaSheet === undefined || state.areaSheetSent ? state : { ...state, areaSheetSent: true }
     case 'エリアの答えが断られた':
       return state.areaSheet === undefined || !state.areaSheetSent ? state : { ...state, areaSheet: undefined, areaSheetSent: false }
+    case '選ぶカードのシートを開く':
+      // 手を置き直すのは、層（`.dialog`）の手の置き直し（`dialog-focus.ts`）が受け持つ。
+      return { ...state, targetSheet: { card: action.card, choice: action.choice }, targetSheetSent: false }
+    case '選ぶカードのシートを閉じる':
+      // 送ったあとに閉じられないのは、シートの部品の側で止める。ここへ来るのは、返事で表示してよくなくなったとき。
+      return state.targetSheet === undefined ? state : { ...state, targetSheet: undefined, targetSheetSent: false }
+    case '選ぶカードの答えを送った':
+      return state.targetSheet === undefined || state.targetSheetSent ? state : { ...state, targetSheetSent: true }
+    case '選ぶカードの答えが断られた':
+      return state.targetSheet === undefined || !state.targetSheetSent ? state : { ...state, targetSheet: undefined, targetSheetSent: false }
   }
 }
 
@@ -276,8 +300,11 @@ export function settlePhone(state: PhoneState, shown: ShownScreens): PhoneState 
       builderSettings: false,
     }
   }
-  if (!shown.duel && (next.duelSheet !== undefined || next.viewedCard !== undefined || next.areaSheet !== undefined)) {
-    next = { ...next, duelSheet: undefined, viewedCard: undefined, areaSheet: undefined, areaSheetSent: false }
+  if (
+    !shown.duel &&
+    (next.duelSheet !== undefined || next.viewedCard !== undefined || next.areaSheet !== undefined || next.targetSheet !== undefined)
+  ) {
+    next = { ...next, duelSheet: undefined, viewedCard: undefined, areaSheet: undefined, areaSheetSent: false, targetSheet: undefined, targetSheetSent: false }
   }
   if (next !== state && !next.deckSheet && next.sheetCard === undefined && next.duelSheet === undefined) {
     next = { ...next, opener: undefined, pending: undefined }
