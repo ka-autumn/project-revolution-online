@@ -392,6 +392,7 @@ describe('スマートフォンで、選ぶのを待たれている間に表向�
     const send = vi.spyOn(FakeSocket.prototype, 'send')
     startWith(seated, { kind: '盤面', perspective: withUnit(), actions: [] }, target)
     unit().click()
+    expect(root.querySelector('.dialog--カード選択')).not.toBeNull()
 
     pressEscape()
 
@@ -418,6 +419,8 @@ describe('スマートフォンで、選ぶのを待たれている間に表向�
     buttonOf('選択する').click()
 
     socket.receive({ kind: '相手の繋がり', connected: false } as unknown as ToClient)
+    // 知らせを受けて描き直したことは、操作パネルの切断の 1 行で分かる。
+    expect(root.querySelector('.controls__offline')).not.toBeNull()
     buttonOf('選択する').click()
 
     expect(root.querySelector('.dialog--カード選択')).not.toBeNull()
@@ -430,6 +433,7 @@ describe('スマートフォンで、選ぶのを待たれている間に表向�
     const send = vi.spyOn(FakeSocket.prototype, 'send')
     const socket = startWith(seated, { kind: '盤面', perspective: withUnit(), actions: [] }, target)
     unit().click()
+    expect(root.querySelector('.dialog--カード選択')).not.toBeNull()
 
     socket.receive({
       ...target,
