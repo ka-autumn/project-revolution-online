@@ -205,3 +205,37 @@ test('操作ログを途中までスクロールしている時に、演出で�
   // 演出の間にログの行が増えると、ブラウザが見えている行を保つために位置を送るので、同じ値ではなく、戻っていないことを確認する。
   expect(await list.evaluate((node) => node.scrollTop)).toBeGreaterThanOrEqual(40)
 })
+
+test('CPU 戦では、S キーで始まりの演出を飛ばせ、ロビーで「演出を表示しない」を有効にすると演出が表示されない（ADR-0083）', async ({ browser }) => {
+  const page = await join(browser, SCENARIO_SERVER, { viewport: { width: 1280, height: 800 } })
+  const option = page.getByRole('checkbox', { name: '演出を表示しない' })
+  await expect(option).not.toBeChecked()
+
+  // その場で飛ばす。時計を止めてあるので、始まりの演出は飛ばさない限り消えない。
+  await freezeClock(page)
+  await startCpuDuel(page)
+  await expect(page.locator('.transition-banner')).toHaveText(['デュエル開始'])
+  await expect(page.getByRole('button', { name: '演出を飛ばす ▸▸' })).toBeVisible()
+  await page.keyboard.press('s')
+  await expect(page.locator('.transition-banner')).toHaveCount(0)
+  await expect(page.locator('.skip-animation')).toHaveCount(0)
+  await page.getByRole('button', { name: 'やめてロビーに戻る' }).click()
+
+  // 設定は参加者ごとにサーバが覚え、ほかの筋書きも同じ人を使うので、最後に必ず戻す。
+  try {
+    await option.click()
+    await expect(option).toBeChecked()
+    await expect(option).not.toHaveAttribute('aria-disabled', 'true')
+
+    await startCpuDuel(page)
+    await expect(page.getByRole('button', { name: 'やめてロビーに戻る' })).toBeVisible()
+    await expect(page.locator('.transition-banner')).toHaveCount(0)
+    await expect(page.locator('.skip-animation')).toHaveCount(0)
+    await page.getByRole('button', { name: 'やめてロビーに戻る' }).click()
+  } finally {
+    await expect(option).toBeVisible()
+    if (await option.isChecked()) await option.click()
+    await expect(option).not.toBeChecked()
+    await expect(option).not.toHaveAttribute('aria-disabled', 'true')
+  }
+})

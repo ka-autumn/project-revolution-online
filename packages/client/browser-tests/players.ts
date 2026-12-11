@@ -110,7 +110,9 @@ export async function join(browser: Browser, server: GameServer, options: Player
     }
   })
   await page.goto(`/?server=${encodeURIComponent(serverUrl(server))}`)
-  await expect(page.locator('.lobby__rooms')).toBeVisible()
+  // ロビーが表示されるまで待つ。対戦部屋一覧ではなく見出しで待つのは、低い画面（高さ 520px）では、一覧が CPU戦の欄に
+  // 押されて高さ 0 になり、見えないものとして扱われるため。
+  await expect(page.getByRole('heading', { name: '対戦ロビー' })).toBeVisible()
 
   return page
 }
