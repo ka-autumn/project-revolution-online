@@ -466,7 +466,7 @@ describe('ロビーの「演出を表示しない」（ADR-0083）', () => {
     expect(root.querySelector(`#${checkbox()!.getAttribute('aria-describedby')}`)?.textContent).toBe('CPU戦で、フェイズの切り替わりなどの演出を表示せずに進めます')
   })
 
-  it('切り替えるとすぐ保存を頼み、返事が届くまでは押せない形にし、返事の値で表示する', () => {
+  it('切り替えるとすぐ保存を頼み、返事が届くまでは押せない状態にし、返事の値で表示する', () => {
     const socket = startWith({ kind: '画面の好み', preferences: { skipAnimations: false } }, ...lobbyMessages)
     const send = vi.spyOn(socket, 'send')
 

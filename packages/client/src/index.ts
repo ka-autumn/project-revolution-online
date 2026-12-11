@@ -2544,7 +2544,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
     },
     preferencesSaving,
     onSkipAnimations: (skip) => {
-      // 返事を待っている間は、押せない形で表示している（`lobby-screen.tsx`）。重ねて送らない。
+      // 返事を待っている間は、押せない状態で表示している（`lobby-screen.tsx`）。重ねて送らない。
       if (preferencesSaving !== undefined) return
       preferencesSaving = { ...screenPreferencesOf(session), skipAnimations: skip }
       connection.send({ kind: '画面の好みを保存する', preferences: preferencesSaving })

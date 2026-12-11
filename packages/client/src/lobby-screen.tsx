@@ -63,7 +63,7 @@ export interface LobbyHandlers {
 /** CPU戦の「演出を表示しない」のチェック（ADR-0083）。 */
 export interface SkipAnimationsChoice {
   readonly checked: boolean
-  /** 保存の返事を待っているか。待っている間は押せない形にする。 */
+  /** 保存の返事を待っているか。待っている間は押せない状態にする。 */
   readonly waiting: boolean
 }
 
@@ -284,7 +284,7 @@ function CurrentDeck({ deck, makerCatalog }: { readonly deck: LobbyDeck; readonl
 }
 
 /**
- * CPU戦の「演出を表示しない」（ADR-0083）。切り替えたらすぐ保存を頼み、返事が届くまでは押せない形
+ * CPU戦の「演出を表示しない」（ADR-0083）。切り替えたらすぐ保存を頼み、返事が届くまでは押せない状態
  * （`aria-disabled`）にする。`disabled` にしないのは、手（フォーカス）がチェックから外れないようにするため。
  * 押せない間に押された時は、ブラウザがチェックを切り替える前に止める。
  */
