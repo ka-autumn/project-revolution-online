@@ -314,6 +314,8 @@ const PRESSABLE_BUTTON = 'button:not([disabled]):not([aria-disabled="true"])'
  * 演出を飛ばすボタン（ADR-0083）に手があった時の、飛ばして描き直したあとの手の置き場所。ボタンは消えるので、
  * 仕様書の「手の置き場所の覚え方」のとおり、押せるものの先頭へ移す。直前の操作がキーボードのときだけ行う。
  *
+ * - 飛ばした先で決着していたら、決着の帯の「ロビーに戻る」へ。決着した後は行える手が無く、押すのはこれだけなので、
+ *   ほかの候補より先にする（描き直しが盤面の入れ物に置いていても移す）。
  * - 描き直しで、もう手の置き場所が決まっている（選択の問いの層の中へ移った、盤面の区画へ戻した）なら動かさない。
  * - スマートフォンで「行える手」のシートが開き直したら、シートの外は操作できないので、シートの中の押せる手の先頭へ。
  * - クリックのモードは、区画の順で押せるものの先頭へ（`focusFirstPressable`）。
@@ -325,6 +327,11 @@ export function settleFocusAfterSkip(root: HTMLElement): void {
   const duel = root.querySelector<HTMLElement>('.duel')
   if (duel === null) return
 
+  const leave = duel.querySelector<HTMLElement>(`.result__leave ${PRESSABLE_BUTTON}`)
+  if (leave !== null) {
+    leave.focus(NO_SCROLL)
+    return
+  }
   const active = document.activeElement
   const sheet = duel.querySelector<HTMLElement>('.phone-sheet--open')
   if (sheet !== null) {

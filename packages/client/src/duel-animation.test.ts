@@ -592,6 +592,18 @@ describe('その場で飛ばす（CPU とのデュエルだけ。ADR-0083）', (
     expect(document.activeElement?.closest('.controls__actions')).not.toBeNull()
   })
 
+  it.each(['クリック', 'ボタン'] as const)('%sのモードで、飛ばした先が決着なら、決着の帯の「ロビーに戻る」へ手を置く', (mode) => {
+    const socket = seated()
+    if (mode === 'ボタン') root.querySelector<HTMLButtonElement>('.mode button:not([aria-pressed="true"])')!.click()
+    const decided: WirePerspective = { ...LATEST, result: { kind: '勝利', winner: '先攻' } }
+    socket.receive(boardMessage(decided, { phaseBreaks: [SMASH, RECOVERY], animateFrom: OPENING.length, actions: [] }))
+
+    pressSkipByKeyboard()
+
+    expect(skipButton()).toBeNull()
+    expect(document.activeElement).toBe(root.querySelector('.result__leave button'))
+  })
+
   it('マウスで押した時は、手を置き直さない', () => {
     const socket = seated({ opening: withHand(boardOf(OPENING)) })
     receiveWithHand(socket, [PASS, PLAY])
