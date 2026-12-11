@@ -96,10 +96,7 @@ export function receiveBoards(timeline: AnimationTimeline, arrival: BoardArrival
   const previous = latestBoardOf(timeline)
   const { animateFrom } = arrival
   if (animateFrom === undefined || (previous !== undefined && board.log.length < previous.log.length)) {
-    return {
-      scenes: [{ board, durationMs: 0, headings: [], cutIns: [], serial: timeline.nextSerial, startsAt: now }],
-      nextSerial: timeline.nextSerial + 1,
-    }
+    return shownAtOnce(timeline, board, now)
   }
 
   let seen = Math.max(previous?.log.length ?? 0, animateFrom)
@@ -124,6 +121,28 @@ export function receiveBoards(timeline: AnimationTimeline, arrival: BoardArrival
   })
 
   return { scenes: [...kept, ...timed], nextSerial: serial }
+}
+
+/**
+ * 演出をその場で飛ばした並び（CPU とのデュエルだけ。ADR-0083）。流れている場面も、まだ始まっていない場面も
+ * 打ち切り、最後に届いた盤面をすぐに表示する場面 1 つに置き換える。見出しとカットインは全部消える。
+ *
+ * 打ち切った場面が終わらせるはずだった変化は、最後の盤面に済んだ状態で含まれている。カードの動きを付けた時も、
+ * 動きかけの状態は残さず、ここで最後の盤面に揃える（対戦画面の仕様書の「その場で飛ばす」）。
+ *
+ * 並びに盤面がまだ無ければ、そのまま返す。次に届いた盤面は、`receiveBoards` がいつもどおり場面に割る。
+ */
+export function skipAnimations(timeline: AnimationTimeline, now: number): AnimationTimeline {
+  const latest = latestBoardOf(timeline)
+  return latest === undefined ? timeline : shownAtOnce(timeline, latest, now)
+}
+
+/** `board` をすぐに表示する場面 1 つだけの並び。演出を打ち切る時に使う。 */
+function shownAtOnce(timeline: AnimationTimeline, board: WirePerspective, now: number): AnimationTimeline {
+  return {
+    scenes: [{ board, durationMs: 0, headings: [], cutIns: [], serial: timeline.nextSerial, startsAt: now }],
+    nextSerial: timeline.nextSerial + 1,
+  }
 }
 
 /** 終わった場面を捨てる。今表示している盤面の場面（終わった場面のうち最後のもの）は残す。 */

@@ -102,8 +102,8 @@ import { DuelScreen } from './duel-screen.js'
 import type { ListZone } from './duel-board.js'
 import type { PeekProps } from './duel-side.js'
 import { ReplyEpochContext } from './picker.js'
-import { applyMessage, connecting, roomOf, sessionAfterLinkChange } from './session.js'
-import type { Session } from './session.js'
+import { applyMessage, connecting, roomOf, screenPreferencesOf, sessionAfterLinkChange } from './session.js'
+import type { ScreenPreferences, Session } from './session.js'
 import {
   DECKS_PER_PAGE,
   boardView,
@@ -117,7 +117,7 @@ import {
   zoneOf,
 } from './view-model.js'
 import type { HandRefusal, RoomTab } from './view-model.js'
-import { NO_TIMELINE, animationAt, receiveBoards } from './animation-clock.js'
+import { NO_TIMELINE, animationAt, receiveBoards, skipAnimations } from './animation-clock.js'
 import type { AnimationFrame, AnimationTimeline } from './animation-clock.js'
 import { closedByCancel, escapeTopLayer, focusBefore, identityOf, settleFocus } from './dialog-focus.js'
 import { PHONE_WIDTH_QUERY, initialPhone, isPhoneWidth, reducePhone, returnedToPhone, settlePhone, takePending, takeScroll } from './phone.js'
@@ -354,6 +354,8 @@ interface DuelInteraction {
    * 作り直して閉じてしまう。
    */
   readonly move: (message: DuelMove, redrawNow: boolean) => boolean
+  /** 流れている演出をその場で飛ばす（CPU とのデュエルだけ。ADR-0083）。飛ばせない時は何もしない。 */
+  readonly onSkipAnimation: () => void
 }
 
 /**
@@ -400,6 +402,13 @@ interface Lobby {
   readonly onJoin: (code: RoomCode) => void
   /** 部屋を出てロビーに戻る。断るのはサーバである（`server` の `room.ts` の `canLeave`）。 */
   readonly onLeave: () => void
+  /**
+   * 保存を頼んで、返事を待っている画面の好み（ADR-0083）。待っていなければ `undefined`。返事（`画面の好み`）か
+   * 断り（`行えなかった`）が届いたら捨てる。
+   */
+  readonly preferencesSaving: ScreenPreferences | undefined
+  /** CPU戦の「演出を表示しない」を切り替えた。すぐ保存を頼む。 */
+  readonly onSkipAnimations: (skip: boolean) => void
 }
 
 /**
@@ -724,6 +733,15 @@ function lobbyPropsOf(session: Session, link: Link, lobby: Lobby, building: Deck
       waiting: builder.waiting.kind !== '無し',
       phone,
       notices: { state: lobby.notices, pending: lobby.noticesPending, send: lobby.onNotices },
+      // 画面の好みが届くまでは表示しない（ログインの無い立て方と古いサーバからは届かない、ADR-0083）。返事を
+      // 待っている間は、頼んだ値で表示する。断られたら頼んだ値を捨てるので、届いている値に戻る。
+      skipAnimations:
+        session.screenPreferences === undefined
+          ? undefined
+          : {
+              checked: (lobby.preferencesSaving ?? session.screenPreferences).skipAnimations,
+              waiting: lobby.preferencesSaving !== undefined,
+            },
     },
     handlers: {
       onCreate: lobby.onCreate,
@@ -738,6 +756,7 @@ function lobbyPropsOf(session: Session, link: Link, lobby: Lobby, building: Deck
       onRoomTab: lobby.onRoomTab,
       onRoomQuery: lobby.onRoomQuery,
       onRoomPage: lobby.onRoomPage,
+      onSkipAnimations: lobby.onSkipAnimations,
       ...(building.onBuild === undefined ? {} : { onBuild: building.onBuild }),
       // 「…」のメニューは、デッキ一覧の各デッキの操作と同じもの（ADR-0029）。組めない立て方では表示しない。
       ...(building.onBuild === undefined
@@ -787,6 +806,27 @@ function screensOf(
     awaiting ? h(AwaitingScreen, { onLeave: lobby.onLeave }) : undefined,
     duel,
   )
+}
+
+/**
+ * 演出を飛ばすキー（`S`）か（ADR-0083）。Ctrl・Alt・⌘ と一緒に押した時は、ブラウザや OS の操作（Ctrl+S など）
+ * なので取らない。Shift は、大文字を打つ時と同じ押し方なので取る。かな入力の途中で押した `S` も取らない。
+ */
+function isSkipKey(event: KeyboardEvent): boolean {
+  return (event.key === 's' || event.key === 'S') && !event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing
+}
+
+/** 演出をその場で飛ばせるデュエルか。CPU とのデュエルだけ（ADR-0083）。 */
+function animationsSkippable(session: Session): boolean {
+  return session.stage.kind === '打っている' && session.stage.opponent.kind === 'CPU'
+}
+
+/**
+ * 演出を表示しないデュエルか。CPU とのデュエルで、ロビーの「演出を表示しない」を有効にしている時（ADR-0083）。
+ * 画面の好みが届く前は、既定の「表示する」で扱う。
+ */
+function animationsHidden(session: Session): boolean {
+  return animationsSkippable(session) && screenPreferencesOf(session).skipAnimations
 }
 
 /**
@@ -1460,6 +1500,8 @@ function duelOf(
         controls,
         actionCount,
         animating,
+        // 演出を飛ばすボタンは、CPU とのデュエルの演出の間だけ表示する（ADR-0083）。
+        onSkipAnimation: animating && animationsSkippable(session) ? duel.onSkipAnimation : undefined,
         picking: boardPicking,
         clickMode,
         phone,
@@ -1548,6 +1590,8 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   let chosenDeck: DeckId | undefined
   /** ロビーで選んでいる、CPU の席に座らせるデッキ（#195）。`chosenDeck` と同じ扱い。 */
   let chosenCpuDeck: DeckId | undefined
+  /** 保存を頼んで返事を待っている画面の好み（ADR-0083、`Lobby` の `preferencesSaving`）。 */
+  let preferencesSaving: ScreenPreferences | undefined
   /**
    * ロビーで選んでいる、作る部屋のルール（ADR-0021）。まだ選んでいなければ `undefined`。
    *
@@ -1724,6 +1768,14 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
     },
   })
 
+  /** 流れている演出をその場で飛ばす（ADR-0083）。CPU とのデュエルの演出の間でなければ、何もしない。 */
+  const skipAnimationNow = (): void => {
+    const now = clock()
+    if (!animationsSkippable(session) || animationAt(timeline, now).caughtUp) return
+    timeline = skipAnimations(timeline, now)
+    redraw()
+  }
+
   const duelInteraction = (): DuelInteraction => ({
     viewingPile,
     onOpenPile: (player, zone) => {
@@ -1796,6 +1848,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       if (redrawNow) redraw()
       return true
     },
+    onSkipAnimation: skipAnimationNow,
   })
 
   const naming = (): Naming => ({
@@ -2489,6 +2542,14 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       pendingRoom = undefined
       connection.send({ kind: 'ロビーに戻る' })
     },
+    preferencesSaving,
+    onSkipAnimations: (skip) => {
+      // 返事を待っている間は、押せない形で表示している（`lobby-screen.tsx`）。重ねて送らない。
+      if (preferencesSaving !== undefined) return
+      preferencesSaving = { ...screenPreferencesOf(session), skipAnimations: skip }
+      connection.send({ kind: '画面の好みを保存する', preferences: preferencesSaving })
+      redraw()
+    },
   })
 
   /**
@@ -2708,7 +2769,15 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       // 席についた時（入り直しを含む）は、前の盤面の並びを持ち越さない。続いて届く盤面の演出の起点
       // （`animateFrom`）で、デュエルの始まりから見せるか、すぐに最新の盤面を表示するかが決まる（ADR-0080）。
       if (message.kind === '席についた' || message.kind === 'ロビー') timeline = NO_TIMELINE
-      if (message.kind === '盤面' && session.stage.kind === '打っている') timeline = receiveBoards(timeline, message, clock())
+      if (message.kind === '盤面' && session.stage.kind === '打っている') {
+        const now = clock()
+        timeline = receiveBoards(timeline, message, now)
+        // 演出を表示しない設定なら、届いた盤面の演出をそのまま飛ばす。飛ばした時と同じ扱いにして、表示しない時に
+        // だけ通る道を作らない（ADR-0083）。
+        if (animationsHidden(session)) timeline = skipAnimations(timeline, now)
+      }
+      // 保存を頼んだ画面の好みは、返事か断りが届いたら捨てる。断られた時は、届いている値に戻る（ADR-0083）。
+      if (message.kind === '画面の好み' || message.kind === '行えなかった') preferencesSaving = undefined
 
       // 放棄しか行えない場面は押させずに送る。描いてから送るので、進む前の盤面が一度は
       // 画面に出る。送った結果は次の盤面として届き、そこでまた同じ判断をする。
@@ -2731,6 +2800,8 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       link = value
       // 画面の好みは、繋がるたびに消して、届くのを待つ（ADR-0083）。
       session = sessionAfterLinkChange(session, value)
+      // 保存を頼んでいた分も、繋がりが変化したら返事は来ない。届いた値で表示し直す。
+      preferencesSaving = undefined
       // 切れたら返事を待つのをやめ、繋ぎ直して入り直す部屋があれば、入り直しの返事が届くまで待つ
       // （#253、`reply-wait.ts` の `afterLinkChange`）。入り直す先は `connection.ts` が送るものと同じに決める。
       settleReplyWait(afterLinkChange(value, rejoiningRoom() !== undefined))
@@ -2754,6 +2825,15 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   // Esc は、ダイアログ・一覧が開いていれば、手がどこにあっても一番上の層の動きに回す（ADR-0033）。
   // 開いていなければ、選びかけを外す（#249）。何も選んでいなければ何もしない。
   const onKeyDown = (event: KeyboardEvent): void => {
+    if (isSkipKey(event)) {
+      // CPU とのデュエルの演出の間だけ効く。手がどこにあっても効かせる（対戦画面に文字の入力欄は無い）。
+      // それ以外の時は、押したキーを奪わない。
+      if (animationsSkippable(session) && !animationAt(timeline, clock()).caughtUp) {
+        event.preventDefault()
+        skipAnimationNow()
+      }
+      return
+    }
     if (event.key !== 'Escape') return
     // お知らせの窓は、手が窓の外（`body` など）にあっても閉じる。
     if (noticesFeed.state().window !== undefined) {

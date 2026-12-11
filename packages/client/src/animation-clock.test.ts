@@ -1,7 +1,7 @@
 import type { DuelEvent, Player, Progress, WirePerspective } from '@revolution/engine'
 import { describe, expect, it } from 'vitest'
 
-import { NO_TIMELINE, animationAt, receiveBoards } from './animation-clock.js'
+import { NO_TIMELINE, animationAt, receiveBoards, skipAnimations } from './animation-clock.js'
 import type { AnimationTimeline, BoardArrival } from './animation-clock.js'
 import { emptyBoard, instance, logged, withZone } from './test-support.js'
 
@@ -239,6 +239,35 @@ describe('演出を見せない盤面', () => {
 
     expect(animationAt(timeline, 999)).toMatchObject({ board: later, caughtUp: false })
     expect(animationAt(timeline, 1000)).toMatchObject({ board: quiet, caughtUp: true })
+  })
+})
+
+describe('その場で飛ばす（ADR-0083）', () => {
+  const { arrival, before } = oppositeTurnArrival()
+
+  it('流れている演出を打ち切り、見出しを全部消して、最後に届いた盤面をすぐに表示する', () => {
+    const playing = arriveAfter(before, arrival, 0)
+    expect(animationAt(playing, 1200).caughtUp).toBe(false)
+
+    const skipped = skipAnimations(playing, 1200)
+
+    expect(animationAt(skipped, 1200)).toMatchObject({ board: arrival.perspective, headings: [], cutIns: [], caughtUp: true, nextChangeAt: undefined })
+  })
+
+  it('飛ばした後に届いた盤面は、その盤面の演出をいつもどおり流す', () => {
+    const skipped = skipAnimations(arriveAfter(before, arrival, 0), 1200)
+    const last = arrival.perspective
+    const next = { ...last, log: [...last.log, ...logged([moved(at(2, '先攻', 'メインフェイズ'), at(2, '先攻', 'スマッシュフェイズ'))])] }
+
+    const timeline = receiveBoards(skipped, { perspective: next, phaseBreaks: [], animateFrom: last.log.length }, 1500)
+
+    expect(headingsAt(timeline, 1500)).toEqual(['スマッシュフェイズ'])
+    expect(animationAt(timeline, 1500).caughtUp).toBe(false)
+    expect(animationAt(timeline, 2500).caughtUp).toBe(true)
+  })
+
+  it('盤面がまだ届いていなければ、何も変化しない', () => {
+    expect(skipAnimations(NO_TIMELINE, 0)).toBe(NO_TIMELINE)
   })
 })
 

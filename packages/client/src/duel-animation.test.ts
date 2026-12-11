@@ -391,3 +391,202 @@ describe('演出を見せない盤面', () => {
     expect(logTitle()).toBe(`操作ログ（${logLines(rewound).length}）`)
   })
 })
+
+describe('その場で飛ばす（CPU とのデュエルだけ。ADR-0083）', () => {
+  const skipButton = (): HTMLButtonElement | null => root.querySelector<HTMLButtonElement>('.skip-animation')
+  const pressKey = (init: KeyboardEventInit): KeyboardEvent => {
+    const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
+    window.dispatchEvent(event)
+    return event
+  }
+
+  /** 人とのデュエルで席について、演出なしで `OPENING` の盤面まで表示した所から始める。 */
+  function seatedAgainstHuman(): FakeSocket {
+    close = mount(root, { url: 'ws://localhost:1', signInUrl: 'http://localhost:1/sign-in', participant: 'じぶん' })
+    const socket = FakeSocket.latest!
+    socket.opened()
+    socket.receive({ kind: '席についた', seat: '先攻', room: 'あいことば', opponent: { kind: '人間', name: 'あいて' }, own: 'わたし' })
+    const opening = boardOf(OPENING)
+    socket.receive(boardMessage(opening, { animateFrom: opening.log.length }))
+    return socket
+  }
+
+  it('CPU とのデュエルでは、演出の間だけ飛ばすボタンを表示し、演出が終わると消す', () => {
+    const socket = seated()
+    expect(skipButton()).toBeNull()
+
+    socket.receive(TWO_BREAKS)
+    expect(skipButton()).not.toBeNull()
+    expect(skipButton()!.getAttribute('aria-keyshortcuts')).toBe('S')
+
+    advance(2000)
+    expect(skipButton()).toBeNull()
+  })
+
+  it('人とのデュエルでは、演出の間も飛ばすボタンを表示せず、S を押しても演出は流れ続ける', () => {
+    const socket = seatedAgainstHuman()
+    socket.receive(TWO_BREAKS)
+    expect(skipButton()).toBeNull()
+
+    const event = pressKey({ key: 's' })
+
+    expect(event.defaultPrevented).toBe(false)
+    expect(banners()).toEqual(['スマッシュフェイズ'])
+    expect(waiting()).toBe(true)
+  })
+
+  it('ボタンを押すと、見出しを全部消して最新の盤面を表示し、行える手を表示する', () => {
+    const socket = seated()
+    socket.receive(TWO_BREAKS)
+
+    skipButton()!.click()
+
+    expect(banners()).toEqual([])
+    expect(waiting()).toBe(false)
+    expect(logTitle()).toBe(`操作ログ（${logLines(LATEST).length}）`)
+    expect(skipButton()).toBeNull()
+  })
+
+  it.each(['s', 'S'])('%s のキーを押すと、手がどこにあっても演出を飛ばす', (key) => {
+    const socket = seated()
+    socket.receive(TWO_BREAKS)
+
+    const event = pressKey({ key })
+
+    expect(event.defaultPrevented).toBe(true)
+    expect(banners()).toEqual([])
+    expect(waiting()).toBe(false)
+    expect(logTitle()).toBe(`操作ログ（${logLines(LATEST).length}）`)
+  })
+
+  it.each([{ ctrlKey: true }, { altKey: true }, { metaKey: true }])('Ctrl・Alt・⌘ と一緒に押した S では飛ばさない（%o）', (modifier) => {
+    const socket = seated()
+    socket.receive(TWO_BREAKS)
+
+    const event = pressKey({ key: 's', ...modifier })
+
+    expect(event.defaultPrevented).toBe(false)
+    expect(banners()).toEqual(['スマッシュフェイズ'])
+  })
+
+  it('演出の間でない時に S を押しても、何も起きず、キーも奪わない', () => {
+    seated()
+    const before = root.querySelector('.controls__actions')!.textContent
+
+    const event = pressKey({ key: 's' })
+
+    expect(event.defaultPrevented).toBe(false)
+    expect(root.querySelector('.controls__actions')!.textContent).toBe(before)
+  })
+
+  it('決着した盤面まで飛ばすと、決着の帯を表示する', () => {
+    const socket = seated()
+    const decided: WirePerspective = { ...LATEST, result: { kind: '勝利', winner: '先攻' } }
+    socket.receive(boardMessage(decided, { phaseBreaks: [SMASH, RECOVERY], animateFrom: OPENING.length, actions: [] }))
+    expect(root.querySelector('.result')).toBeNull()
+
+    pressKey({ key: 's' })
+
+    expect(banners()).toEqual([])
+    expect(root.querySelector('.result--勝利')).not.toBeNull()
+  })
+
+  it('飛ばした後に次の盤面が届いたら、その盤面の演出はいつもどおり流れる', () => {
+    const socket = seated()
+    socket.receive(TWO_BREAKS)
+    pressKey({ key: 's' })
+
+    const next = boardOf([...OPENING, TO_SMASH, TO_RECOVERY, DAMAGED, moved(at(1, '先攻', 'リカバリーフェイズ'), at(2, '後攻', 'リリースフェイズ'))], 2)
+    socket.receive(boardMessage(next, { phaseBreaks: [], animateFrom: LATEST.log.length }))
+
+    expect(banners()).toEqual(['第2ターン：相手のターン'])
+    expect(skipButton()).not.toBeNull()
+    advance(1500)
+    expect(banners()).toEqual([])
+    expect(waiting()).toBe(false)
+  })
+
+  it('演出の間に選択が届いていたら、飛ばした時に選択の問いを表示する', () => {
+    const socket = seated()
+    socket.receive(TWO_BREAKS)
+    socket.receive({ kind: '選んでほしい', choice: TARGET_CHOICE })
+    expect(root.querySelector('.picker, .choice')).toBeNull()
+
+    pressKey({ key: 's' })
+
+    expect(root.querySelector('.picker, .choice')).not.toBeNull()
+  })
+
+  it('ボタンは左の列の先頭（盤面の次、相手のプレイヤーの枠の前）に置き、PC ではキーの札を添える', () => {
+    const socket = seated()
+    socket.receive(TWO_BREAKS)
+
+    const left = root.querySelector('.duel__left')!
+    expect(left.firstElementChild).toBe(skipButton())
+    expect(skipButton()!.nextElementSibling?.matches('.player--相手')).toBe(true)
+    // DOM の順は、盤面 → 左の列（ADR-0033）。Tab では盤面の区画の次に止まる。
+    expect(root.querySelector('.duel__center')!.compareDocumentPosition(skipButton()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(skipButton()!.querySelector('kbd')?.textContent).toBe('S')
+  })
+
+  it('スマートフォンでは、キーの札を添えない', () => {
+    asPhone()
+    const socket = seated()
+    socket.receive(TWO_BREAKS)
+
+    expect(skipButton()).not.toBeNull()
+    expect(skipButton()!.querySelector('kbd')).toBeNull()
+  })
+
+  it('キーボードでボタンを押すと、ボタンが消えた後、押せるものの先頭へ手を置き直す', () => {
+    const socket = seated({ opening: withHand(boardOf(OPENING)) })
+    socket.receive(boardMessage(withHand(LATEST), { phaseBreaks: [withHand(SMASH), withHand(RECOVERY)], animateFrom: OPENING.length, actions: [PASS] }))
+    skipButton()!.focus()
+
+    // Enter で押す。キーボードで操作したことは、窓が `keydown` で覚える（`dialog-focus.ts`）。
+    pressKey({ key: 'Enter' })
+    skipButton()!.click()
+
+    // 区画に押せるものが無い（行える手は放棄だけ）ので、盤面の入れ物に置く（`board-keyboard.ts` の `focusFirstPressable`）。
+    expect(skipButton()).toBeNull()
+    expect(document.activeElement).toBe(root.querySelector('.duel__center'))
+  })
+})
+
+describe('演出を表示しない設定（ADR-0083）', () => {
+  it('有効な時、CPU とのデュエルでは、盤面が届いてすぐ最新の盤面を表示し、見出しも飛ばすボタンも表示しない', () => {
+    const socket = seated()
+    socket.receive({ kind: '画面の好み', preferences: { skipAnimations: true } })
+
+    socket.receive(TWO_BREAKS)
+
+    expect(banners()).toEqual([])
+    expect(waiting()).toBe(false)
+    expect(root.querySelector('.skip-animation')).toBeNull()
+    expect(logTitle()).toBe(`操作ログ（${logLines(LATEST).length}）`)
+  })
+
+  it('有効な時も、決着の帯は表示する', () => {
+    const socket = seated()
+    socket.receive({ kind: '画面の好み', preferences: { skipAnimations: true } })
+    const decided: WirePerspective = { ...LATEST, result: { kind: '勝利', winner: '先攻' } }
+
+    socket.receive(boardMessage(decided, { phaseBreaks: [SMASH, RECOVERY], animateFrom: OPENING.length, actions: [] }))
+
+    expect(root.querySelector('.result--勝利')).not.toBeNull()
+  })
+
+  it('人とのデュエルでは、有効でも演出が流れる', () => {
+    close = mount(root, { url: 'ws://localhost:1', signInUrl: 'http://localhost:1/sign-in', participant: 'じぶん' })
+    const socket = FakeSocket.latest!
+    socket.opened()
+    socket.receive({ kind: '画面の好み', preferences: { skipAnimations: true } })
+    socket.receive({ kind: '席についた', seat: '先攻', room: 'あいことば', opponent: { kind: '人間', name: 'あいて' }, own: 'わたし' })
+    socket.receive(boardMessage(boardOf(OPENING), { animateFrom: OPENING.length }))
+
+    socket.receive(TWO_BREAKS)
+
+    expect(banners()).toEqual(['スマッシュフェイズ'])
+    expect(waiting()).toBe(true)
+  })
+})

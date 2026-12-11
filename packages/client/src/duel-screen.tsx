@@ -9,6 +9,7 @@ import type { ListZone } from './duel-board.js'
 import { DetailPanel, LogPanel, Peek, Phases, newDetailStore, phoneTurnLine } from './duel-side.js'
 import type { DetailStore, PeekProps } from './duel-side.js'
 import { markDialog } from './dialog-focus.js'
+import { SkipAnimationButton } from './duel-overlay.js'
 import { PhoneBackdrop, PhoneClose, PhoneOpen, phoneSheetAttributes } from './phone-parts.js'
 import type { DuelSheet, PhoneControl } from './phone.js'
 import { zoneOf } from './view-model.js'
@@ -65,6 +66,11 @@ export interface DuelScreenProps {
    * 帯には、優先権の 1 行と、`controls` の待つ文だけが残る。
    */
   readonly animating?: boolean | undefined
+  /**
+   * 流れている演出を飛ばす（ADR-0083）。渡した時だけ、左の列の先頭に「演出を飛ばす」のボタンを置く（画面では
+   * 右下に浮かぶ）。CPU とのデュエルの演出の間だけ渡す。
+   */
+  readonly onSkipAnimation?: (() => void) | undefined
   readonly picking?: BoardPicking | undefined
   /**
    * 操作のしかたがクリックか（演出・繋がっていない間も含む）。キーボードの配線（盤面の区画・矢印キー・
@@ -311,6 +317,7 @@ export function DuelScreen(props: DuelScreenProps) {
   const phoneMode = phone !== undefined
   const left = (
     <aside key="left" class="duel__left">
+      {props.onSkipAnimation !== undefined && <SkipAnimationButton key="skip" onSkip={props.onSkipAnimation} keyHint={!phoneMode} />}
       <PlayerPanel side={view.opponent} name={props.opponentName} picking={props.picking} />
       <section class={sheet === '行える手' ? 'panel controls phone-sheet--open' : 'panel controls'} {...(sheet === '行える手' ? phoneSheetAttributes('行える手') : {})}>
         <p class="controls__turn">{view.turnNumber}</p>

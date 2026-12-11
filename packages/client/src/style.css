@@ -792,6 +792,38 @@ body {
   flex: 1;
 }
 
+/* CPU戦の「演出を表示しない」。「CPUと対戦する」のすぐ上に置く（ADR-0083）。 */
+.lobby .lobby__cpu-option {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 0.45rem;
+  align-items: center;
+  color: var(--ink);
+  font-size: 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.lobby .lobby__cpu-option input {
+  width: 1.05rem;
+  height: 1.05rem;
+  margin: 0;
+  accent-color: var(--accent-own);
+}
+
+.lobby .lobby__cpu-option input[aria-disabled='true'] {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+.lobby .lobby__cpu-option-note {
+  grid-column: 2;
+  color: var(--ink-dim);
+  font-size: 0.78rem;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
 .lobby .lobby__go {
   width: 100%;
   padding: 0.45rem;
@@ -4256,6 +4288,47 @@ body {
 
 .duel .result--引き分け .result__label {
   text-shadow: 0 0 2px #1c1c1c, 0 4px 0 #3a3a3a, 0 8px 18px rgb(0 0 0 / 0.7);
+}
+
+/*
+ * 演出を飛ばすボタン（CPU とのデュエルの演出の間だけ、ADR-0083）。DOM では左の列の先頭に置き（Tab の順）、
+ * 画面では盤面の右下、自分の手札の上に浮かべる。演出の層（80）より奥でも押せる（層は `pointer-events: none`）。
+ * 一覧・ダイアログ（70）より奥にする。開いている間は外が操作できない（`dialog-focus.ts`）ので、上に出さない。
+ */
+.duel .skip-animation {
+  position: fixed;
+  right: calc(var(--right-column) + var(--gap-lg) * 2 + 1rem);
+  bottom: 11rem;
+  z-index: 65;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.55rem 0.8rem 0.55rem 1.1rem;
+  border: 2px solid #fff;
+  border-radius: 999px;
+  color: #fff;
+  background: rgb(60 40 10 / 0.78);
+  font: inherit;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.35);
+  cursor: pointer;
+}
+
+.duel .skip-animation:hover,
+.duel .skip-animation:focus-visible {
+  background: rgb(60 40 10 / 0.92);
+}
+
+.duel .skip-animation kbd {
+  min-width: 1.4em;
+  padding: 0.05rem 0.35rem;
+  border: 1px solid rgb(255 255 255 / 0.8);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  font: inherit;
+  font-size: 0.8em;
+  text-align: center;
 }
 
 /*
@@ -7753,5 +7826,13 @@ body {
   .duel .result__leave .choice__button {
     padding: 0.75rem 2rem;
     font-size: 1.1rem;
+  }
+
+  /* 飛ばすボタンは、操作の帯と自分の札の段のすぐ上の右端に浮かべる（帯の文とパートナーのカードを塞がない）。 */
+  .duel .skip-animation {
+    right: 0.5rem;
+    bottom: 10.5rem;
+    padding: 0.45rem 0.9rem;
+    font-size: 0.85rem;
   }
 }
