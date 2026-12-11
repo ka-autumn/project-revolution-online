@@ -324,6 +324,10 @@ body { margin: 0; font-family: system-ui, sans-serif; font-size: 14px; color: va
 /* ラベルの中に入れた入力欄は、ラベルの小さい字を受け継がず、ほかの入力欄と同じ大きさにする */
 .lobby .mode__label > input { margin-top: 0.2rem; font-size: 14px; font-weight: 400; }
 .lobby .mode__spacer { flex: 1; }
+/* CPU戦の「演出を表示しない」。「CPUと対戦する」のすぐ上に置く（ADR-0083） */
+.lobby .cpu-option { display: grid; grid-template-columns: auto 1fr; column-gap: 0.45rem; align-items: center; color: var(--ink); font-size: 0.9rem; font-weight: 700; cursor: pointer; }
+.lobby .cpu-option input { width: 1.05rem; height: 1.05rem; margin: 0; accent-color: var(--accent-own); }
+.lobby .cpu-option .mode__note { grid-column: 2; font-weight: 400; }
 .lobby .mode__go { width: 100%; padding: 0.6rem; font-size: 1.05rem; font-weight: 800; letter-spacing: 0.05em; color: #fff; text-shadow: 0 1px 1px rgb(0 0 0 / 0.3); }
 .lobby .mode--cpu .mode__go { border-color: #1b54a8; background: linear-gradient(180deg, #4a8ff0, var(--accent-own)); }
 .lobby .mode--human .mode__go { border-color: #a8182a; background: linear-gradient(180deg, #ea5a6c, var(--accent-opponent)); }
@@ -697,6 +701,7 @@ const state = {
   newsView: undefined, // お知らせの窓。{ kind: '一覧', filter } | { kind: '詳細', index, from, filter }
   picked: 'd1', // 使用するデッキ。undefined = 選んでいない（#194）
   cpuPicked: 'd2',
+  skipAnimations: false, // CPU戦の「演出を表示しない」（サーバから届く画面の好み）
   deckPage: 0,
   unusable: true, // 確認用：使えないカード入りのデッキを並べるか
   fit: 'B', // 確認用：狭い幅の詰め方（A：席の幅を縮める／B：「1/2」を畳む／なし：今のまま）
@@ -1084,6 +1089,17 @@ function cpuMode() {
   const body = el('div', 'mode__body')
   body.append(deckCarousel('CPUが使用するデッキ', 'cpuPicked'))
   body.append(el('span', 'mode__spacer'))
+  // 演出を表示しない（アカウントごとにサーバが覚える。切り替えたらすぐ保存する）
+  const option = el('label', 'cpu-option')
+  const box = document.createElement('input')
+  box.type = 'checkbox'
+  box.checked = state.skipAnimations
+  box.setAttribute('aria-describedby', 'cpu-option-note')
+  box.addEventListener('change', () => { state.skipAnimations = box.checked })
+  const note = el('span', 'mode__note', 'CPU戦で、フェイズの切り替わりなどの演出を表示せずに進めます')
+  note.id = 'cpu-option-note'
+  option.append(box, el('span', '', '演出を表示しない'), note)
+  body.append(option)
   body.append(...[].concat(refuse(btn('CPUと対戦する', () => { if (!noDeck()) go('duel') }, 'mode__go'), noDeck(), 'refusal-cpu')))
   n.append(body)
   return n

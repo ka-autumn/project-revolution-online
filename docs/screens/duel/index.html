@@ -384,9 +384,9 @@ body {
 
 /* 演出の間は、行える手を表示せず、待つ文だけを表示する（モックではターンの境目・ドローの時） */
 .actions__none--演出中 { display: none; }
-:is(.show-turn-change, .show-draw) .actions__none--演出中 { display: block; }
-:is(.show-turn-change, .show-draw) .controls__list,
-:is(.show-turn-change, .show-draw) .controls__reason { display: none; }
+:is(.show-skip, .show-turn-change, .show-draw) .actions__none--演出中 { display: block; }
+:is(.show-skip, .show-turn-change, .show-draw) .controls__list,
+:is(.show-skip, .show-turn-change, .show-draw) .controls__reason { display: none; }
 
 /* 選ばせている問いの行と、盤面から押す案内（実装の `choice__title`・`choice__none`） */
 .choice__title {
@@ -1592,6 +1592,39 @@ body {
 }
 
 /*
+ * その場で飛ばす（CPU とのデュエルの演出の間だけ）。DOM では左の列の先頭に置き（Tab の順）、
+ * 画面では盤面の右下、自分の手札の上に浮かべる。スマートフォンでは操作の帯のすぐ上の右端。
+ */
+.skip-animation {
+  position: fixed;
+  right: calc(18rem + 2rem);
+  bottom: 11rem;
+  z-index: 85;
+  display: none;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.55rem 0.8rem 0.55rem 1.1rem;
+  border: 2px solid #fff;
+  border-radius: 999px;
+  color: #fff;
+  background: rgb(60 40 10 / 0.78);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.35);
+}
+.show-skip .skip-animation { display: inline-flex; }
+.skip-animation kbd {
+  min-width: 1.4em;
+  padding: 0.05rem 0.35rem;
+  border: 1px solid rgb(255 255 255 / 0.8);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  font: inherit;
+  font-size: 0.8em;
+  text-align: center;
+}
+
+/*
  * 決着。画面全体を暗くし、光条を背負った大きな文字と帯で出す。
  */
 .show-result .overlay-layer { background: radial-gradient(ellipse at center, rgb(40 20 0 / 0.25), rgb(40 20 0 / 0.65)); }
@@ -2388,11 +2421,17 @@ body {
 
   /* モックの切り替えは、畳んだ帯にする */
   .mock-switch { top: auto; bottom: 0; left: 0; transform: none; max-height: 1.6rem; overflow: hidden; }
+  /*
+   * 飛ばすボタンは、操作の帯と自分の札の段の上、右端に浮かべる（帯の文と札のパートナーを塞がない）。
+   * キーの札は添えない
+   */
+  .skip-animation { right: 0.5rem; bottom: 10.5rem; padding: 0.45rem 0.9rem; font-size: 0.85rem; }
+  .skip-animation kbd { display: none; }
   /* 見出しは 1 行に収める（「第3ターン：自分のターン」が折り返さない大きさ） */
   .transition-banner { padding: 0.6rem 0; font-size: 1.35rem; letter-spacing: 0.08em; }
   .transition-banner--後 { padding: 0.4rem 0; font-size: 1rem; }
   /* 演出の間は、操作の帯の「行える手」のボタンも表示しない */
-  :is(.show-turn-change, .show-draw) .controls .phone-actions-open { display: none; }
+  :is(.show-skip, .show-turn-change, .show-draw) .controls .phone-actions-open { display: none; }
   .mock-switch:hover, .mock-switch:focus-within { max-height: 60vh; overflow-y: auto; }
 }
 .block-logos { display: inline-flex; align-items: center; justify-content: center; gap: 0.1em; flex: 1; }
@@ -2438,6 +2477,8 @@ body {
 
   <!-- 左：相手・操作・自分 -->
   <aside class="duel__left">
+    <!-- CPU とのデュエルの演出の間だけ。Tab では左の列の先頭で止まり、画面では右下に浮かぶ -->
+    <button type="button" class="skip-animation" aria-keyshortcuts="S">演出を飛ばす ▸▸<kbd aria-hidden="true">S</kbd></button>
     <section class="panel player player--相手" aria-label="相手・後攻">
       <div class="player__portrait" aria-hidden="true"><svg fill="#8a4a52"><use href="#silhouette"/></svg></div>
       <div class="player__body">
@@ -2635,6 +2676,7 @@ body {
   <label><input type="checkbox" data-show="show-result-draw">決着（引き分け）</label>
   <label><input type="checkbox" data-show="show-turn-change">ターンの境目（「第3ターン：自分のターン」と、0.5 秒遅れの「リリースフェイズ」）</label>
   <label><input type="checkbox" data-show="show-draw">ドロー（「ドローフェイズ」と、0.5 秒遅れの「〈名前〉を引いた」）</label>
+  <label><input type="checkbox" data-show="show-skip">CPU 戦の演出中（右下に「演出を飛ばす」）</label>
   <label><input type="checkbox" data-show="show-picker-view">一覧（捨札を見る）</label>
   <label><input type="checkbox" data-show="show-picker-choose">一覧（候補から選ぶ）</label>
   <label><input type="checkbox" data-show="show-picker-series">一覧（N 枚をまとめて選ぶ・手札から 2 枚）</label>
