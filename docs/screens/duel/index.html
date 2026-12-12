@@ -4033,7 +4033,10 @@ function setFrozen(node, frozen, turning) {
   else delete node.dataset.freeze
   // 開いている一覧のカードは、回さずに向きだけを合わせる
   for (const copy of document.querySelectorAll('#zone-list .card')) {
-    if (copy.boardCard === node) copy.classList.toggle('card--フリーズ', frozen)
+    if (copy.boardCard !== node) continue
+    copy.classList.toggle('card--フリーズ', frozen)
+    if (frozen) copy.dataset.freeze = '1'
+    else delete copy.dataset.freeze
   }
   clearTimeout(turningTimers.get(node))
   node.classList.remove('card--回転中')
