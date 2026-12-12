@@ -1339,6 +1339,12 @@ body {
 }
 
 .log__item--区切り::before { display: none; }
+/* 決着の行。モックで決着を選んでいる間だけ表示する */
+.log__item--決着 { display: none; }
+.show-result .log__item--勝利,
+.show-result-lose .log__item--敗北,
+.show-result-draw .log__item--引き分け { display: flex; }
+.show-result .log__item--敗北 { display: none; }
 
 /*
  * カードの詳細。カードをそのまま拡大し、テキストの枠を足したもの。高さは固定し、
@@ -1658,14 +1664,17 @@ body {
 
 .result {
   position: relative;
+  isolation: isolate;
   display: none;
   width: 100%;
   padding: 2.5rem 0 2rem;
   text-align: center;
 }
 
+/* 帯の中に置いて、文の行数が変化しても、中心を帯に合わせる。帯の地より奥に表示する。 */
 .result__burst {
   position: absolute;
+  z-index: -1;
   left: 50%;
   top: 50%;
   width: 46rem;
@@ -1727,6 +1736,31 @@ body {
 
 .show-result-draw .overlay-layer { display: flex; background: radial-gradient(ellipse at center, rgb(20 20 20 / 0.3), rgb(20 20 20 / 0.7)); }
 .show-result-draw .result--引き分け { display: block; }
+
+/*
+ * 敗北の条件（ADR-0082）。帯の下に、起きたことの文で添える。光条の明るい筋が後ろに来ても
+ * 読めるよう、決着ごとの色の、角の丸い半透明の暗い下地に載せる。2 行の時も 1 枚の下地にまとめる。
+ */
+.result__reasons {
+  position: relative;
+  width: fit-content;
+  margin: 1rem auto 0;
+  padding: 0.5rem 1.6rem;
+  border-radius: 1.6rem;
+  list-style: none;
+  background: rgb(40 20 0 / 0.55);
+}
+.result--敗北 .result__reasons { background: rgb(0 10 40 / 0.55); }
+.result--引き分け .result__reasons { background: rgb(0 0 0 / 0.5); }
+.result__reason {
+  margin: 0.15rem 0;
+  color: #fff;
+  font-family: var(--heading-font);
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-shadow: 0 2px 4px rgb(0 0 0 / 0.8);
+}
 
 /*
  * 決着した後の「ロビーに戻る」。決着の帯の下、画面の中央下部に置く。演出の層は押せない作り
@@ -2457,6 +2491,11 @@ body {
   /* 見出しは 1 行に収める（「第3ターン：自分のターン」が折り返さない大きさ） */
   .transition-banner { padding: 0.6rem 0; font-size: 1.35rem; letter-spacing: 0.08em; }
   .transition-banner--後 { padding: 0.4rem 0; font-size: 1rem; }
+  .result__burst { width: min(46rem, 120vw); height: min(46rem, 120vw); }
+  .result__label { font-size: clamp(2.6rem, 17vw, 5.5rem); letter-spacing: 0.2em; text-indent: 0.2em; }
+  .result__reasons { max-width: calc(100% - 1.5rem); padding: 0.5rem 1.2rem; }
+  .result__reason { font-size: 1rem; text-wrap: balance; word-break: auto-phrase; }
+  .result__reason + .result__reason { margin-top: 0.6rem; }
   /* 演出の間は、操作の帯の「行える手」のボタンも表示しない */
   :is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal, .show-draw-effect) .controls .phone-actions-open { display: none; }
   .mock-switch:hover, .mock-switch:focus-within { max-height: 60vh; overflow-y: auto; }
@@ -2594,6 +2633,9 @@ body {
       <button type="button" class="phone-only sheet__close" data-close>閉じる</button>
       <h2 class="panel__title">操作ログ（13）</h2>
       <ol class="log__list" reversed>
+        <li class="log__item log__item--決着 log__item--勝利"><span class="log__text">決着：勝利（相手のスマッシュが7枚以上になった）</span></li>
+        <li class="log__item log__item--決着 log__item--敗北"><span class="log__text">決着：敗北（自分の山札が0枚になった）</span></li>
+        <li class="log__item log__item--決着 log__item--引き分け"><span class="log__text">決着：引き分け（自分のスマッシュが7枚以上になった／相手のスマッシュが7枚以上になり、山札も0枚になった）</span></li>
         <li class="log__item log__item--相手"><span class="log__whose">相手</span><span>相手は、自身のターンの終わりに、見本・メカナイトをエネルギーゾーンにフリーズして置く</span></li>
         <li class="log__item log__item--相手"><span class="log__whose">相手</span><span>相手は、こちらのターンの終わりまで、自身のカードがスマッシュゾーンに置かれるたびに、山札をシャッフルしてもよい</span></li>
         <li class="log__item log__item--自分"><span class="log__whose">自分</span><span>相手のターンの終わりまで、自分のカードがスマッシュゾーンに置かれるたびに、山札をシャッフルしてもよい</span></li>
@@ -2651,22 +2693,32 @@ body {
       </div>
     </div>
     <div class="result result--勝利">
-      <div class="result__burst" aria-hidden="true"></div>
       <div class="result__ribbon">
+        <div class="result__burst" aria-hidden="true"></div>
         <p class="result__label">勝利</p>
       </div>
+      <ul class="result__reasons">
+        <li class="result__reason">相手のスマッシュが 7 枚以上になった</li>
+      </ul>
     </div>
     <div class="result result--敗北">
-      <div class="result__burst" aria-hidden="true"></div>
       <div class="result__ribbon">
+        <div class="result__burst" aria-hidden="true"></div>
         <p class="result__label">敗北</p>
       </div>
+      <ul class="result__reasons">
+        <li class="result__reason">自分の山札が 0 枚になった</li>
+      </ul>
     </div>
     <div class="result result--引き分け">
-      <div class="result__burst" aria-hidden="true"></div>
       <div class="result__ribbon">
+        <div class="result__burst" aria-hidden="true"></div>
         <p class="result__label">引き分け</p>
       </div>
+      <ul class="result__reasons">
+        <li class="result__reason">自分のスマッシュが 7 枚以上になった</li>
+        <li class="result__reason">相手のスマッシュが 7 枚以上になり、山札も 0 枚になった</li>
+      </ul>
     </div>
     <div class="result__leave">
       <button type="button" onclick="location.href = '../lobby/index.html'">ロビーに戻る</button>
@@ -4122,6 +4174,8 @@ function apply() {
   for (const box of document.querySelectorAll('.mock-switch input')) duel.classList.toggle(box.dataset.show, box.checked)
   if (wasDrawing === '') applyMany(duel.classList.contains('show-many'))
   applyCutInText()
+  // 決着の行は、選んでいる間だけ件数に含める。
+  document.querySelector('#log .panel__title').textContent = `操作ログ（${[...document.querySelectorAll('#log .log__item')].filter((line) => getComputedStyle(line).display !== 'none').length}）`
   applyTurning()
   const battle = duel.classList.contains('show-battle')
   for (const sq of document.querySelectorAll('.mock-battle')) {

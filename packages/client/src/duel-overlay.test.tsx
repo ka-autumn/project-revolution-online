@@ -63,7 +63,7 @@ describe('演出と決着の層', () => {
 
   it('決着の帯の下の「ロビーに戻る」を押すと、ロビーに戻る', () => {
     const onLeave = vi.fn()
-    const { container } = render(<DuelOverlay headings={[]} cutIns={[]} result={{ kind: '勝利', label: '勝利' }} onLeave={onLeave} />)
+    const { container } = render(<DuelOverlay headings={[]} cutIns={[]} result={{ kind: '勝利', label: '勝利', reasons: [] }} onLeave={onLeave} />)
 
     fireEvent.click(container.querySelector('.result__leave button')!)
 
@@ -72,13 +72,26 @@ describe('演出と決着の層', () => {
   })
 
   it('負けた決着は、敗北の帯を表示する', () => {
-    const { container } = render(<DuelOverlay headings={[]} cutIns={[]} result={{ kind: '敗北', label: '負け' }} />)
+    const { container } = render(<DuelOverlay headings={[]} cutIns={[]} result={{ kind: '敗北', label: '敗北', reasons: [] }} />)
 
-    expect(container.querySelector('.overlay-layer--結果-敗北 .result__label')?.textContent).toBe('負け')
+    expect(container.querySelector('.overlay-layer--結果-敗北 .result__label')?.textContent).toBe('敗北')
+  })
+
+  it('敗北の条件の文を、帯の下に 1 つの一覧で並べる', () => {
+    const { container } = render(<DuelOverlay headings={[]} cutIns={[]} result={{ kind: '引き分け', label: '引き分け', reasons: ['1 人目', '2 人目'] }} />)
+
+    expect(container.querySelector('.result__ribbon')?.nextElementSibling).toBe(container.querySelector('.result__reasons'))
+    expect([...container.querySelectorAll('.result__reasons > .result__reason')].map((each) => each.textContent)).toEqual(['1 人目', '2 人目'])
+  })
+
+  it('敗北の条件の文が無ければ、空の下地を残さない', () => {
+    const { container } = render(<DuelOverlay headings={[]} cutIns={[]} result={{ kind: '勝利', label: '勝利', reasons: [] }} />)
+
+    expect(container.querySelector('.result__reasons')).toBeNull()
   })
 
   it('戻る先を渡さなければ、「ロビーに戻る」を置かない', () => {
-    const { container } = render(<DuelOverlay headings={[]} cutIns={[]} result={{ kind: '引き分け', label: '引き分け' }} />)
+    const { container } = render(<DuelOverlay headings={[]} cutIns={[]} result={{ kind: '引き分け', label: '引き分け', reasons: [] }} />)
 
     expect(container.querySelector('.result__leave')).toBeNull()
   })

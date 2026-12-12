@@ -439,6 +439,8 @@ function phaseViews(current: Phase): readonly PhaseView[] {
 export interface ResultView {
   readonly label: string
   readonly kind: '勝利' | '敗北' | '引き分け'
+  /** 敗北の条件の文。敗北した 1 人につき 1 つで、自分が先。条件が届かなければ空（ADR-0082）。 */
+  readonly reasons: readonly string[]
 }
 
 /** 画面に出す盤面ひととおり。 */
@@ -1232,7 +1234,8 @@ function abilityViews(
 function resultLine(board: WirePerspective): ResultView | undefined {
   if (board.result === undefined) return undefined
 
-  return { label: resultLabel(board.result, board.viewer), kind: resultKindOf(board.result, board.viewer) }
+  const kind = resultKindOf(board.result, board.viewer)
+  return { label: kind, kind, reasons: defeatReasons(board.result, board.viewer) }
 }
 
 /** 決着した勝敗の種類を、見る人から見た言い方にする。勝利は金、敗北は寒色、引き分けは灰色の配色になる（ADR-0027）。 */
@@ -1492,7 +1495,7 @@ export function logLines(board: WirePerspective, choosing = false): readonly Log
         return { whose: undefined, text: `ルールで捨札：${cards.join('、')}` }
       }
       case '決着した':
-        return { whose: undefined, text: `決着：${resultLabel(event.result, board.viewer)}` }
+        return { whose: undefined, text: resultLogText(event.result, board.viewer) }
       case 'コストを支払った': {
         // スマッシュは裏向きで、持ち主からも見られない（総合ルール 第2部 第21章 7-3）ので
         // 名前を出しようが無い。かわりにゾーンの名前で言う。
@@ -2291,11 +2294,32 @@ export function cutInViews(board: WirePerspective, fresh: readonly WireLoggedEve
     .map(({ whose: owner, heading, lines }) => ({ whose: owner, heading, lines }))
 }
 
-/** 決着した勝敗を、見る人から見た言い方にする。 */
-function resultLabel(result: WireDuelResult, viewer: Player): string {
-  if (result.kind === '引き分け') return '引き分け'
+/**
+ * 敗北した 1 人につき 1 つの、敗北の条件の文（総合ルール 第3部 第3章 1・2）。見る人自身を先にする。
+ *
+ * 届いた条件を文にするだけで、枚数から敗北を判定しない（ADR-0010・ADR-0082）。`defeats` は先攻・後攻の順で
+ * 届くので、並べ替える。知らない条件だけが届いた時（新しいサーバ）は、その人の文を作成しない。
+ */
+function defeatReasons(result: WireDuelResult, viewer: Player): readonly string[] {
+  const defeats = result.defeats ?? []
+  const ownFirst = [...defeats.filter(({ player }) => player === viewer), ...defeats.filter(({ player }) => player !== viewer)]
 
-  return result.winner === viewer ? '勝ち' : '負け'
+  return ownFirst.flatMap(({ player, conditions }) => {
+    const owner = whoseLabel(viewer, player)
+    const smash = conditions.includes('スマッシュ')
+    const deck = conditions.includes('山札')
+    if (smash && deck) return [`${owner}のスマッシュが 7 枚以上になり、山札も 0 枚になった`]
+    if (smash) return [`${owner}のスマッシュが 7 枚以上になった`]
+    if (deck) return [`${owner}の山札が 0 枚になった`]
+    return []
+  })
+}
+
+/** 操作ログの決着の行。ログの行は数字の前後に空白を入れない（対戦画面の仕様書「操作ログの効果の行」）。 */
+function resultLogText(result: WireDuelResult, viewer: Player): string {
+  const reasons = defeatReasons(result, viewer).map((reason) => reason.replaceAll(' ', ''))
+
+  return `決着：${resultKindOf(result, viewer)}${reasons.length === 0 ? '' : `（${reasons.join('／')}）`}`
 }
 
 /** 対戦部屋一覧の状態の札に出す文言（ADR-0029）。通信の値（`相手を待っている`）は変えず、出す文言だけ変える。 */

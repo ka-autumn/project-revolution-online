@@ -498,6 +498,17 @@ describe('その場で飛ばす（CPU とのデュエルだけ。ADR-0083）', (
     expect(root.querySelector('.result--勝利')).not.toBeNull()
   })
 
+  it('決着した盤面まで飛ばすと、敗北の条件も一緒に表示する', () => {
+    const socket = seated()
+    const decided: WirePerspective = { ...LATEST, result: { kind: '勝利', winner: '後攻', defeats: [{ player: '先攻', conditions: ['スマッシュ'] }] } }
+    socket.receive(boardMessage(decided, { phaseBreaks: [SMASH, RECOVERY], animateFrom: OPENING.length, actions: [] }))
+    expect(root.querySelector('.result__reasons')).toBeNull()
+
+    pressKey({ key: 's' })
+
+    expect(root.querySelector('.result--敗北 .result__reasons')?.textContent).toBe('自分のスマッシュが 7 枚以上になった')
+  })
+
   it('飛ばした後に次の盤面が届いたら、その盤面の演出はいつもどおり流れる', () => {
     const socket = seated()
     socket.receive(TWO_BREAKS)
@@ -688,14 +699,14 @@ describe('演出を表示しない設定（ADR-0083）', () => {
     expect(logTitle()).toBe(`操作ログ（${logLines(LATEST).length}）`)
   })
 
-  it('有効な時も、決着の帯は表示する', () => {
+  it('有効な時も、決着の帯と敗北の条件は表示する', () => {
     const socket = seated()
     socket.receive({ kind: '画面の好み', preferences: { skipAnimations: true } })
-    const decided: WirePerspective = { ...LATEST, result: { kind: '勝利', winner: '先攻' } }
+    const decided: WirePerspective = { ...LATEST, result: { kind: '勝利', winner: '先攻', defeats: [{ player: '後攻', conditions: ['山札'] }] } }
 
     socket.receive(boardMessage(decided, { phaseBreaks: [SMASH, RECOVERY], animateFrom: OPENING.length, actions: [] }))
 
-    expect(root.querySelector('.result--勝利')).not.toBeNull()
+    expect(root.querySelector('.result--勝利 .result__reasons')?.textContent).toBe('相手の山札が 0 枚になった')
   })
 
   it('人とのデュエルでは、有効でも演出が流れる', () => {

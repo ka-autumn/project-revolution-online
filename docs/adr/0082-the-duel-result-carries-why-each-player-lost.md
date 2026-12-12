@@ -56,3 +56,5 @@
 - `rule-effect.ts` の `isDefeated` は `defeatConditionsOf` に置き換えた。満たしている条件の並びを返し、空なら敗北していない。条件の中身と判定の順番は変更していない。
 - 画面が受け取る型は、`packages/engine/src/wire.ts` の `WireDuelResult`。`DuelResult` の `defeats` だけを省略できる（古いサーバからは届かないため）。盤面の `result` と、ログの `決着した`（`WireDuelEvent`・`WireLoggedEvent`）の両方がこの型になる。`toWire` の戻り値の型では、`defeats` を省略できないままにしている。
 - 画面の表示は変更していない。
+- 画面の表示は、後の PR で追加した（#165 の 6 本目）。`packages/client/src/view-model.ts` の `ResultView` に、敗北の条件の文の並び `reasons` を追加した。文は `defeatReasons` が作成し、見る人自身の分を先に並べ替える。`defeats` が届かない時は空になり、帯だけを表示する。
+- 帯の下の文は `packages/client/src/duel-overlay.tsx` の `Result` が表示する（`.result__reasons`）。操作ログの `決着した` の行にも、同じ文を括弧で添える（`resultLogText`）。言い回しと見た目は、対戦画面の仕様書の「決着」と「操作ログの効果の行」に書いた。
