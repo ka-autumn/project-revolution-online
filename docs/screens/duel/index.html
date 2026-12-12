@@ -588,24 +588,20 @@ body {
 .zone .card { --card-width: 3.2rem; }
 
 /*
- * エネルギー・スマッシュは重ねて並べる。フリーズしたカードは横にはみ出すぶん空く。
- * 重なり幅は、枚数が多くてゾーンの幅に収まらないときだけ詰める（ADR-0027）。`--fit` は送り幅の
- * 基準で、収まるうちは `--card-width` のまま。`--n`（枚数）と `--nf`（フリーズしている枚数）は
- * 下の zone() が渡す。
+ * エネルギー・スマッシュは、カードの幅と同じ間隔で並べる。置き場所は横向きの状態を基準に決定するので、向きが
+ * 変化しても位置は動かない。縦なら隣と接し、横なら隣と重なる。横向きの面は、枠の左右へカードの幅の 0.25 倍ずつ
+ * はみ出すので、並びの両端にその分を残す。枚数（`--n`、下の zone() が渡す）がゾーンの幅に収まらない時だけ、
+ * 間隔（`--card-step`）を詰める。幅が足りずに負になると並びが左右逆になるので、0 で止める。
  */
 .zone--エネルギー .zone__cards,
 .zone--スマッシュ .zone__cards { gap: 0; container-type: inline-size; }
 .zone--エネルギー .zone__cards .card,
 .zone--スマッシュ .zone__cards .card {
-  --fit: min(
-    var(--card-width),
-    calc((100cqw - var(--card-width) * 1.3) / (0.5 * (var(--n, 2) + var(--nf, 0) - 1)))
-  );
+  --card-step: clamp(0px, calc((100cqw - var(--card-width) * 1.5) / max(var(--n, 2) - 1, 1)), var(--card-width));
+  margin: 0;
 }
 .zone--エネルギー .zone__cards .card + .card,
-.zone--スマッシュ .zone__cards .card + .card { margin-left: calc(var(--fit) * 0.5 - var(--card-width)); }
-.zone--エネルギー .zone__cards .card--フリーズ + .card,
-.zone--スマッシュ .zone__cards .card--フリーズ + .card { margin-left: calc(var(--fit) - var(--card-width) * 1.25); }
+.zone--スマッシュ .zone__cards .card + .card { margin-left: calc(var(--card-step) - var(--card-width)); }
 
 /*
  * 中のカードから選ぶ間の枠（コストの選択。ADR-0027）。盤面のほかを暗くし、この枠だけを明るく、
@@ -1239,6 +1235,27 @@ body {
 
 .card--フリーズ { margin: 0 calc(var(--card-width) / 4); }
 .card--フリーズ .card__face { transform: rotate(90deg); }
+
+/*
+ * 向きが変化したカードの回転。面を 0.4 秒で回し、バトルスペースの札も面の右肩に合わせて動かす。クラスは回って
+ * いる間だけ付ける。`.card__face` の `transition` にしないのは、演出を飛ばした時・巻き戻した時にも回るため。
+ */
+.card--回転中 .card__face,
+.card--回転中 .card__whose {
+  animation: card-release 0.4s cubic-bezier(0.333, 1, 0.667, 1) both;
+}
+.card--回転中 .card__whose { animation-name: whose-release; }
+.card--回転中.card--フリーズ .card__face { animation-name: card-freeze; }
+.card--回転中.card--フリーズ .card__whose { animation-name: whose-freeze; }
+@keyframes card-release { from { transform: rotate(90deg); } }
+@keyframes card-freeze { from { transform: rotate(0deg); } }
+@keyframes whose-release {
+  from {
+    top: calc(var(--card-width) * 0.25 - 0.55em);
+    right: calc(var(--card-width) * -0.25 - 0.45em);
+  }
+}
+@keyframes whose-freeze { from { top: -0.55em; right: -0.45em; } }
 
 .card--押せる { cursor: pointer; }
 
@@ -2675,7 +2692,8 @@ body {
   <label><input type="checkbox" data-show="show-result">決着（勝利）</label>
   <label><input type="checkbox" data-show="show-result-lose">決着（敗北）</label>
   <label><input type="checkbox" data-show="show-result-draw">決着（引き分け）</label>
-  <label><input type="checkbox" data-show="show-turn-change">ターンの境目（「第3ターン：自分のターン」と、0.5 秒遅れの「リリースフェイズ」）</label>
+  <label><input type="checkbox" data-show="show-turn-change">ターンの境目（「第3ターン：自分のターン」と、0.5 秒遅れの「リリースフェイズ」。自分のフリーズしたカードが 1 枚ずつ順に回る。スマホのエネルギー・スマッシュは枚数が順に切り替わる）</label>
+  <label><input type="checkbox" data-show="show-turn-card">1 枚だけ向きが変化する（自分のエネルギーの見本・もちぬいがフリーズする。外すとリリースする）</label>
   <label><input type="checkbox" data-show="show-draw">ドロー（「ドローフェイズ」と、0.5 秒遅れの「〈名前〉を引いた」）</label>
   <label><input type="checkbox" data-show="show-skip">CPU 戦の演出中（右下に「演出を飛ばす」）</label>
   <label><input type="checkbox" data-show="show-picker-view">一覧（捨札を見る）</label>
@@ -2968,6 +2986,15 @@ function summaryLabel(title, items) {
   return `${title}ゾーン（${items.length}、うちフリーズ ${frozen}${parts.length > 0 ? `。${parts.join('、')}` : ''}）の一覧を開く`
 }
 
+function fillSummary(summary, title, content) {
+  const items = content.map((c) => ({
+    frozen: c.classList.contains('card--フリーズ'),
+    color: [...c.classList].find((k) => k.startsWith('card--色-'))?.slice('card--色-'.length),
+  }))
+  summary.setAttribute('aria-label', summaryLabel(title, items))
+  summary.innerHTML = summaryHtml(title, items)
+}
+
 function zone(title, count, content) {
   const node = document.createElement('div')
   node.className = `zone zone--${title}`
@@ -2980,9 +3007,8 @@ function zone(title, count, content) {
   cardsNode.className = 'zone__cards'
   if (content.length === 0) cardsNode.append(empty())
   for (const c of content) cardsNode.append(c)
-  // 重なり幅を詰めるかを CSS が割り出すための枚数（`--n`）と、フリーズしている枚数（`--nf`）
+  // 間隔を詰めるかを CSS が割り出すための枚数（`--n`）
   cardsNode.style.setProperty('--n', String(content.length))
-  cardsNode.style.setProperty('--nf', String(content.filter((c) => c.classList.contains('card--フリーズ')).length))
   node.append(cardsNode)
   // スマホでは、エネルギー・スマッシュをカードの並びのかわりに名前と枚数のボタンにする。中身は、
   // 種類ごとの枚数で出す（`summaryHtml`）。押すと中身の一覧が開く
@@ -2990,12 +3016,7 @@ function zone(title, count, content) {
     const summary = document.createElement('button')
     summary.type = 'button'
     summary.className = 'phone-only zone__summary'
-    const items = content.map((c) => ({
-      frozen: c.classList.contains('card--フリーズ'),
-      color: [...c.classList].find((k) => k.startsWith('card--色-'))?.slice('card--色-'.length),
-    }))
-    summary.setAttribute('aria-label', summaryLabel(title, items))
-    summary.innerHTML = summaryHtml(title, items)
+    fillSummary(summary, title, content)
     // 0 枚なら押せない（捨札・リムーブのつまみと同じ）
     summary.disabled = content.length === 0
     summary.addEventListener('click', () => openZoneList(node, title))
@@ -3999,9 +4020,57 @@ function applyMany(many) {
     summary.setAttribute('aria-label', many ? summaryLabel(zone, manyItems[zone]) : summary.dataset.baseLabel)
   }
 }
+
+// ---- 見本：カードの向きの回転 ----
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+// 向きを切り替える。`turning` が真なら 0.4 秒で回す。スマホのボタンの枚数は、回り始める時に切り替える
+function setFrozen(node, frozen, turning) {
+  node.classList.toggle('card--フリーズ', frozen)
+  if (frozen) node.dataset.freeze = '1'
+  else delete node.dataset.freeze
+  node.classList.remove('card--回転中')
+  if (turning && !reducedMotion.matches) {
+    // 前の回転が残っていても、最初から回し直す
+    void node.offsetWidth
+    node.classList.add('card--回転中')
+    setTimeout(() => node.classList.remove('card--回転中'), 400)
+  }
+  const zoneNode = node.closest('.zone')
+  const summary = zoneNode?.querySelector('.zone__summary')
+  if (summary && !duel.classList.contains('show-many')) {
+    delete summary.dataset.base
+    delete summary.dataset.baseLabel
+    fillSummary(summary, zoneNode.classList.contains('zone--スマッシュ') ? 'スマッシュ' : 'エネルギー', [...zoneNode.querySelectorAll('.zone__cards .card')])
+  }
+}
+// リリースフェイズで回るカード。盤面の並び順（スクエア → トラップ → エネルギー → スマッシュ）。見本のトラップは縦なので入らない
+const releasing = ['.square .card--自分', '.group--自分 .zone--エネルギー .card', '.group--自分 .zone--スマッシュ .card']
+  .flatMap((selector) => [...board.querySelectorAll(selector)])
+  .filter((node) => node.classList.contains('card--フリーズ'))
+const turningCard = board.querySelector('.group--自分 .zone--エネルギー .card[data-name="見本・もちぬい"]')
+let releaseTimers = []
+let wasTurnChange = false
+let wasTurnCard = false
+function applyTurning() {
+  const turnChange = duel.classList.contains('show-turn-change')
+  if (turnChange !== wasTurnChange) {
+    for (const timer of releaseTimers) clearTimeout(timer)
+    for (const node of releasing) setFrozen(node, true, false)
+    // 1 枚目は「リリースフェイズ」の見出しと同じ 0.5 秒。0.15 秒ずつずらし、多い時は 0.6 秒の中に詰める
+    releaseTimers = !turnChange ? [] : releasing.map((node, at) => {
+      const wait = reducedMotion.matches ? 0 : Math.min(150 * at, (600 * at) / Math.max(releasing.length - 1, 1))
+      return setTimeout(() => setFrozen(node, false, true), 500 + wait)
+    })
+  }
+  wasTurnChange = turnChange
+  const turnCard = duel.classList.contains('show-turn-card')
+  if (turnCard !== wasTurnCard) setFrozen(turningCard, turnCard, true)
+  wasTurnCard = turnCard
+}
 function apply() {
   for (const box of document.querySelectorAll('.mock-switch input')) duel.classList.toggle(box.dataset.show, box.checked)
   applyMany(duel.classList.contains('show-many'))
+  applyTurning()
   const battle = duel.classList.contains('show-battle')
   for (const sq of document.querySelectorAll('.mock-battle')) {
     sq.classList.toggle('square--バトル中', battle)
