@@ -1,5 +1,6 @@
 import { PLAYERS } from '@revolution/engine'
 import type { CardId, Player, TrackingId, WireCardInstance, WireLoggedEvent, WirePerspective, WireVisibleCard } from '@revolution/engine'
+import { visibleInstances } from './view-model.js'
 
 /*
  * カードを引いた時の移動と光の、時刻と値の計算（ADR-0080、対戦画面の仕様書の「カードを引いた時の移動と光」）。
@@ -99,7 +100,8 @@ export const handOf = (board: WirePerspective, player: Player): readonly (DrawnC
  *   `beforeDealing` が無ければ（古いサーバ）動かさない。
  * - それ以外: ドローフェイズに引いたカード（同 第3部 第6章 1-1）と、効果で引いたカード。
  *
- * 切り替えた後の手札にあるカードだけを動かす。相手の引いたカードはどれか届かないので、手札の右端から枚数だけ動かす。
+ * 切り替えた後の手札にあるカードだけを動かす。相手の引いたカードはどれか届かないので、新しく手札に入ったカードの右端
+ * から、引いた枚数だけ動かす。前の盤面からずっと手札にあるカードは、追跡の識別子が同じなので見分けられる（ADR-0079）。
  */
 export function drawsOf(
   before: WirePerspective | undefined,
@@ -131,14 +133,28 @@ function drawnBy(
 
   const hand = handOf(scene.board, player)
   const own = player === scene.board.viewer
-  const arriving = own ? cards.filter((card) => card !== undefined && hand.includes(card)) : hand.slice(-count)
-  const step = Math.min(DRAW_STEP_MS, DRAW_SPREAD_MS / Math.max(arriving.length - 1, 1))
+  const kept = new Set(before === undefined ? [] : handOf(before, player))
+  // 引いて山札へ戻したカードを引き直した時は、同じカードの名指しが 2 つ並ぶ。
+  const arriving = own
+    ? [...new Set(cards)].filter((card) => card !== undefined && hand.includes(card))
+    : hand.filter((card) => card === undefined || !kept.has(card)).slice(-count)
+  const step = Math.min(DRAW_STEP_MS, DRAW_SPREAD_MS / Math.max(count - 1, 1))
   const draws = timed(player, arriving, scene, step, own)
   const plan = planDrawnBy(player, before, segment)
-  // 相手の手札のどれがプランのカードかは、引いたほかに手札が増減していない時だけ言える。自分なら、識別子で分かる。
+  // 相手の手札のどれがプランのカードかは、引いたほかに手札が増減していない時だけ言える。引く以外に手札へ入っておらず、
+  // 引いた枚数だけ増えていれば、出ていったカードも無い。自分なら、識別子で分かる。
   const first = draws[0]
-  const planArrives = own ? first?.card === plan?.id : before !== undefined && hand.length === before.zones[player].手札.length + count
+  const planArrives = own
+    ? first?.card === plan?.id
+    : before !== undefined && hand.length === before.zones[player].手札.length + count && !segment.some((each) => isPutIntoHand(each, player))
   return plan === undefined || first === undefined || !planArrives ? draws : [{ ...first, faceUp: plan }, ...draws.slice(1)]
+}
+
+/** 引く以外で、`player` の手札にカードが入ったログか。 */
+function isPutIntoHand({ event }: WireLoggedEvent, player: Player): boolean {
+  if (event.kind !== '命令を実行した') return false
+  const { instruction } = event
+  return (instruction.kind === 'ゾーンへ置く' || instruction.kind === '山札の1番上をゾーンへ置く') && instruction.to === '手札' && instruction.player === player
 }
 
 /** `player` がログの中で引いた枚数と、引いたカード（届いていなければ `undefined`）。 */
@@ -205,29 +221,40 @@ function timed(
  *
  * カードが手札から無くなったら、その場面でやめる。ただし、相手の手札から 1 枚でも出ていくと、残った手札の追跡の
  * 識別子が全部振り直され（ADR-0079）、引いたカードが出ていったかは判断できない。その時は、まだ着いていない分を、
- * 残った手札の右端のカードへ付け替える。
+ * 残った手札の右端のカードへ付け替える。付け替えた先がプランゾーンにあったカードかは言えないので、裏向きにする。
+ * そのカードが手札の外で見えている時は、出ていったと分かるので、付け替えずにやめる。
+ *
+ * 自分が同じカードを引き直した時は、新しい移動だけを残す。手札の 1 枚に、移動は 1 つである。
  */
 export function continuedDraws(draws: readonly TimedDraw[], scene: DrawingScene, started: readonly TimedDraw[]): readonly TimedDraw[] {
   return PLAYERS.flatMap((player) => {
     const hand = handOf(scene.board, player)
     const mine = draws.filter((draw) => draw.player === player)
-    const lost = mine.filter((draw) => draw.endsAtScene === undefined && !hand.includes(draw.card))
+    const restarted = started.filter((draw) => draw.player === player).map(({ card }) => card)
+    const lost = mine.filter((draw) => draw.endsAtScene === undefined && (!hand.includes(draw.card) || restarted.includes(draw.card)))
     if (lost.length === 0) return mine
 
     const ended = mine.map((draw) => (lost.includes(draw) ? { ...draw, endsAtScene: scene.serial } : draw))
     if (player === scene.board.viewer) return ended
 
     const taken = new Set<DrawnCard | undefined>([
-      ...started.filter((draw) => draw.player === player).map(({ card }) => card),
+      ...restarted,
       ...ended.filter((draw) => draw.endsAtScene === undefined).map(({ card }) => card),
     ])
     const free = hand.filter((card): card is DrawnCard => card !== undefined && !taken.has(card))
-    const pending = lost.filter((draw) => drawEndsAt(draw) > scene.startsAt)
+    const pending = lost.filter((draw) => drawEndsAt(draw) > scene.startsAt && !isSeenOutsideHand(scene.board, player, draw.faceUp))
     // 残った手札が足りなければ、先に動き始めた分からやめる。
     const moving = pending.slice(Math.max(pending.length - free.length, 0))
     const targets = free.slice(free.length - moving.length)
-    return [...ended, ...moving.map((draw, at) => ({ ...draw, card: targets[at]!, scene: scene.serial }))]
+    return [...ended, ...moving.map((draw, at) => ({ ...draw, card: targets[at]!, scene: scene.serial, faceUp: undefined }))]
   })
+}
+
+/** `card` が、`player` の手札の外で見えているか。 */
+function isSeenOutsideHand(board: WirePerspective, player: Player, card: WireCardInstance | undefined): boolean {
+  if (card === undefined) return false
+  const inHand = board.zones[player].手札.some((each) => each.kind === '見えている' && each.instance.id === card.id)
+  return !inHand && visibleInstances(board).some(({ id }) => id === card.id)
 }
 
 /** 表示している、引いたカード 1 枚。 */

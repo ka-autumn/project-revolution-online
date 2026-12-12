@@ -193,6 +193,73 @@ test('スマートフォンで、光っている間に指で動かした段は�
   await expect(page.locator(unsettled)).toHaveCount(0)
 })
 
+test('スマートフォンで、段を送っている途中に指で動かした段も、その位置のままになる', async ({ browser }) => {
+  const { page, board } = await openDuel(browser, 375, 740)
+  await draw(page, withHands(board, 12, 5), withHands(board, 13, 5, drawPhase(board, board.viewer, 12)))
+  const row = page.locator('.hand--自分')
+  await page.clock.runFor(150)
+
+  await row.evaluate((node) => (node.scrollLeft = 5))
+  await page.clock.runFor(2000)
+  expect(await row.evaluate((node) => node.scrollLeft)).toBe(5)
+  await expect(page.locator(unsettled)).toHaveCount(0)
+})
+
+test('スマートフォンで、段を送っている途中に指で動かしてすぐ S を押しても、その位置のままになる', async ({ browser }) => {
+  const { page, board } = await openDuel(browser, 375, 740)
+  await draw(page, withHands(board, 12, 5), withHands(board, 13, 5, drawPhase(board, board.viewer, 12)))
+  const row = page.locator('.hand--自分')
+  await page.clock.runFor(150)
+
+  await row.evaluate((node) => {
+    node.scrollLeft = 5
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', bubbles: true }))
+  })
+  await expect(page.locator(unsettled)).toHaveCount(0)
+  expect(await row.evaluate((node) => node.scrollLeft)).toBe(5)
+})
+
+test('スマートフォンで 12 枚の左端を表示している時に効果で 5 枚引くと、どのカードも、着いた時に段の中に見える', async ({ browser }) => {
+  const { page, board } = await openDuel(browser, 375, 740)
+  await draw(page, withHands(board, 12, 5), withHands(board, 17, 5, drawnByEffect(board, 12, 5)))
+  const row = page.locator('.hand--自分')
+  await page.clock.runFor(500)
+
+  for (let at = 12; at < 17; at += 1) {
+    const frame = (await row.boundingBox())!
+    const { x } = (await handOf(page, '自分'))[at]!
+    expect(x).toBeGreaterThan(frame.x)
+    expect(x).toBeLessThan(frame.x + frame.width)
+    await page.clock.runFor(150)
+  }
+})
+
+for (const [from, to] of [[1280, 375], [375, 1280]] as const) {
+  for (const ms of [200, 900]) {
+    test(`引いて ${ms} ミリ秒に幅を ${from}px から ${to}px へ変更しても、最後まで進んで、変更後の幅の並びになる`, async ({ browser }) => {
+      const { page, board } = await openDuel(browser, from, 800)
+      await draw(page, withHands(board, 4, 5), withHands(board, 5, 5, drawPhase(board, board.viewer, 4)))
+      await page.clock.runFor(ms)
+      await page.setViewportSize({ width: to, height: 800 })
+      await page.clock.runFor(2000 - ms)
+
+      await expect(page.locator(unsettled)).toHaveCount(0)
+      await page.waitForTimeout(300)
+      const drawn = await handOf(page, '自分')
+      // 演出なしで同じ幅に並べた手札と比べる。
+      await show(page, withHands(board, 4, 5))
+      await show(page, withHands(board, 5, 5))
+      await page.waitForTimeout(300)
+      const plain = await handOf(page, '自分')
+      expect(drawn).toHaveLength(5)
+      drawn.forEach((card, at) => {
+        expect(card.x).toBeCloseTo(plain[at]!.x, 0)
+        expect(card.tilt).toBeCloseTo(plain[at]!.tilt, 1)
+      })
+    })
+  }
+}
+
 for (const width of [1280, 375]) {
   test(`幅 ${width}px で、効果の 5 枚が動いている途中に画面の大きさを変更して S を押しても、並べ終わった手札だけが残る`, async ({ browser }) => {
     const { page, board } = await openDuel(browser, width, 800)

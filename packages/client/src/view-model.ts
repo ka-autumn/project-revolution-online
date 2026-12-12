@@ -516,7 +516,7 @@ function namableInstances(board: WirePerspective): readonly WireCardInstance[] {
 }
 
 /** 表側が見えているカードすべて。盤面のどこかに載っているものだけである。 */
-function visibleInstances(board: WirePerspective): readonly WireCardInstance[] {
+export function visibleInstances(board: WirePerspective): readonly WireCardInstance[] {
   return [
     ...board.squares.flat(),
     ...board.resolveZone,

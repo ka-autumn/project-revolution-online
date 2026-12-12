@@ -384,9 +384,9 @@ body {
 
 /* 演出の間は、行える手を表示せず、待つ文だけを表示する（モックではターンの境目・ドローの時） */
 .actions__none--演出中 { display: none; }
-:is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal) .actions__none--演出中 { display: block; }
-:is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal) .controls__list,
-:is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal) .controls__reason { display: none; }
+:is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal, .show-draw-effect) .actions__none--演出中 { display: block; }
+:is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal, .show-draw-effect) .controls__list,
+:is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal, .show-draw-effect) .controls__reason { display: none; }
 
 /* 選ばせている問いの行と、盤面から押す案内（実装の `choice__title`・`choice__none`） */
 .choice__title {
@@ -2458,7 +2458,7 @@ body {
   .transition-banner { padding: 0.6rem 0; font-size: 1.35rem; letter-spacing: 0.08em; }
   .transition-banner--後 { padding: 0.4rem 0; font-size: 1rem; }
   /* 演出の間は、操作の帯の「行える手」のボタンも表示しない */
-  :is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal) .controls .phone-actions-open { display: none; }
+  :is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal, .show-draw-effect) .controls .phone-actions-open { display: none; }
   .mock-switch:hover, .mock-switch:focus-within { max-height: 60vh; overflow-y: auto; }
 }
 .block-logos { display: inline-flex; align-items: center; justify-content: center; gap: 0.1em; flex: 1; }
@@ -2707,7 +2707,7 @@ body {
   <label><input type="checkbox" data-show="show-draw">自分のドロー（「ドローフェイズ」と、0.5 秒遅れの「〈名前〉を引いた」。山札から 1 枚が動き、着くと光る。「プランにカードあり」なら表向きのまま動く）</label>
   <label><input type="checkbox" data-show="show-draw-opponent">相手のドロー（光らない。「プランにカードあり」なら表向きのまま動き、着くと裏向きになる）</label>
   <label><input type="checkbox" data-show="show-deal">デュエル開始の初手 5 枚（両者同時。光らない）</label>
-  <label><input type="checkbox" data-show="show-draw-effect">効果で 2 枚引く（カットインと一緒に動き、着くと光る）</label>
+  <label><input type="checkbox" data-show="show-draw-effect">効果で 2 枚引く（カットインと一緒に動き、着くと光る。「プランにカードあり」なら 1 枚目だけ表向きのまま動く）</label>
   <label><input type="checkbox" data-show="show-skip">CPU 戦の演出中（右下に「演出を飛ばす」）</label>
   <label><input type="checkbox" data-show="show-picker-view">一覧（捨札を見る）</label>
   <label><input type="checkbox" data-show="show-picker-choose">一覧（候補から選ぶ）</label>
@@ -4099,7 +4099,11 @@ let wasDrawing = ''
 function applyDrawing() {
   const show = Object.keys(DRAW_SCENES).find((each) => duel.classList.contains(each))
   const drawing = show === undefined ? '' : `${show}:${duel.classList.contains('show-many')}:${duel.classList.contains('show-plan')}`
-  if (drawing === wasDrawing) return
+  if (drawing === wasDrawing) {
+    // 別の見本の切り替えで戻った山札を、引いた後の状態にし直す
+    if (drawing !== '') paintDraw()
+    return
+  }
   stopDraw()
   applyMany(duel.classList.contains('show-many'))
   wasDrawing = drawing

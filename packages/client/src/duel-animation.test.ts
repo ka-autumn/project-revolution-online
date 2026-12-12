@@ -1052,6 +1052,24 @@ describe('カードを引いた時の移動と光', () => {
     expectSettled()
   })
 
+  it('効果で引いたカードが選択の候補になった時は、着くまで押せず、着いた時から押して答えられる', () => {
+    const drew: DuelEvent = { kind: '命令を実行した', controller: '先攻', instruction: { kind: 'カードを引く', player: '先攻', count: 1, cards: ['う'] } }
+    const socket = seated({ opening: BEFORE })
+    root.querySelectorAll<HTMLButtonElement>('.mode button').forEach((each) => each.textContent === 'クリック' && each.click())
+    socket.receive(boardMessage(handed(boardOf([...OPENING, drew]), ['あ', 'い', 'う'], [1, 2], 9), { phaseBreaks: [], animateFrom: OPENING.length, actions: [] }))
+    socket.receive({
+      kind: '選んでほしい',
+      choice: { ...TARGET_CHOICE, candidates: [{ kind: '見えている', card: 'い' }, { kind: '見えている', card: 'う' }] },
+    })
+    socket.sent.length = 0
+    cards('自分')[2]!.click()
+    expect(socket.sent).toEqual([])
+
+    advance(500)
+    cards('自分')[2]!.click()
+    expect(socket.sent).toEqual([{ kind: '選ぶ', answer: 1 }])
+  })
+
   it('途中の無関係な描き直しでも、タブが裏に回っていた時も、時計どおりの続きになる', () => {
     const socket = seated({ opening: BEFORE })
     socket.receive(drawn(OWN_DRAW))
@@ -1081,7 +1099,7 @@ describe('カードを引いた時の移動と光', () => {
         const socket = seated({ opening: BEFORE })
         socket.receive(drawn(OWN_DRAW))
         advance(after)
-        expect(root.querySelector('.hand--動いている')).not.toBeNull()
+        expect(root.querySelector('.card--着く前, .card--引いた')).not.toBeNull()
 
         stop(socket)
         expectSettled()

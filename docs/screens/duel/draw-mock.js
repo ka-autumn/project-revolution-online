@@ -7,8 +7,9 @@
 const DRAW_SCENES = {
   'show-draw': { own: 1, glows: true, plan: true },
   'show-draw-opponent': { opponent: 1, plan: true },
+  // プランを置く前に配るので、プランの見本は表示しない
   'show-deal': { own: 5, opponent: 5, opening: true },
-  'show-draw-effect': { own: 2, glows: true },
+  'show-draw-effect': { own: 2, glows: true, plan: true },
 }
 const DRAW_OWN_NAMES = ['見本・竜の飛翔', '見本・メカナイト']
 const DRAW_MOVE_MS = 500
@@ -61,10 +62,11 @@ function stopDraw() {
 function prepareDraw({ hand, deck: deckZone, step, count, own }, scene, layer) {
   const before = [...hand.querySelectorAll('.card')]
   const pile = deckZone.querySelector('.mock-deck')
-  const planCard = scene.plan && duel.classList.contains('show-plan') ? pile.querySelector('.card.mock-deck-plan') : null
+  const shownPlan = duel.classList.contains('show-plan') ? pile.querySelector('.card.mock-deck-plan') : null
+  const planCard = scene.plan ? shownPlan : null
   const drawn = Array.from({ length: count }, (_, at) => {
     if (!own) return back()
-    const node = card(scene.opening ? before[at].dataset.name : planCard?.dataset.name ?? DRAW_OWN_NAMES[at], '自分')
+    const node = card(scene.opening ? before[at].dataset.name : (at === 0 && planCard?.dataset.name) || DRAW_OWN_NAMES[at], '自分')
     node.addEventListener('click', () => { if (phone.matches) openCardSheet(node) })
     return node
   })
@@ -74,22 +76,23 @@ function prepareDraw({ hand, deck: deckZone, step, count, own }, scene, layer) {
   const spacing = scene.opening
     ? DRAW_DEAL_STEP_MS
     : Math.min(DRAW_EFFECT_STEP_MS, DRAW_EFFECT_SPREAD_MS / Math.max(count - 1, 1))
-  const source = (planCard ?? pile.querySelector('.mock-deck-back')).getBoundingClientRect()
   const flights = drawn.map((node, at) => {
     const flight = Object.assign(document.createElement('div'), { className: 'draw-flights__card', hidden: true })
-    // プランのカードは、相手のものでも表向きのまま動かす
-    const face = planCard === null ? back() : card(planCard.dataset.name, own ? '自分' : '相手')
+    // プランのカードは、相手のものでも表向きのまま動かす。複数枚なら 1 枚目だけである
+    const face = planCard === null || at > 0 ? back() : card(planCard.dataset.name, own ? '自分' : '相手')
     face.removeAttribute('tabindex')
     flight.append(face)
     layer.append(flight)
     return { node, flight, startsAt: at * spacing }
   })
   return {
-    hand, step, own, before, nodes, flights, source, planCard, pile, deckZone,
+    hand, step, own, before, nodes, flights, shownPlan, pile, deckZone,
+    opening: scene.opening === true,
     glows: scene.glows === true && own,
     deckCount: Number(deckZone.querySelector('.zone__title').textContent.match(/\d+/)[0]),
     lefts: new Map(),
     scrollFrom: hand.scrollLeft,
+    scrollAt: hand.scrollLeft,
   }
 }
 
@@ -117,19 +120,20 @@ function drawLeftAt(side, at, count) {
   return drawMix(drawLefts(side, fewer)[at], drawLefts(side, more)[at], shown - fewer)
 }
 
-function paintDrawCounts({ hand, deckZone, planCard, pile }, handCount, deckCount, taken) {
+function paintDrawCounts({ hand, deckZone, shownPlan, pile }, handCount, deckCount, taken) {
   const label = hand.querySelector('.hand__label')
   label.textContent = label.textContent.replace(/（\d+）/, `（${handCount}）`)
   const title = deckZone.querySelector('.zone__title')
   for (const text of title.childNodes) {
     if (/\d/.test(text.textContent)) text.textContent = text.textContent.replace(/\d+/, deckCount)
   }
-  if (planCard === null) return
+  if (shownPlan === null) return
   for (const node of pile.querySelectorAll('.mock-deck-plan')) node.hidden = taken || !duel.classList.contains('show-plan')
   pile.querySelector('.mock-deck-back').hidden = !taken && duel.classList.contains('show-plan')
 }
 
 function paintDraw() {
+  cancelAnimationFrame(drawing.frame)
   const elapsed = reducedMotion.matches ? Infinity : performance.now() - drawing.startedAt
   let moving = false
   for (const side of drawing.sides) {
@@ -147,9 +151,9 @@ function paintDrawSide(side, elapsed) {
   const arrived = flights.filter(({ startsAt }) => elapsed >= startsAt + DRAW_MOVE_MS).length
   const left = flights.filter(({ startsAt }) => elapsed >= startsAt).length
   const glowing = side.glows && elapsed < DRAW_END_MS
-  paintDrawCounts(side, total - flights.length + arrived, side.deckCount - left, left > 0)
+  paintDrawCounts(side, total - flights.length + arrived, side.deckCount - left, side.opening || left > 0)
 
-  hand.classList.toggle('hand--動いている', arrived < flights.length || glowing)
+  hand.classList.toggle('hand--動いている', arrived < flights.length)
   const settled = drawLefts(side, total)
   nodes.forEach((node, at) => {
     const shown = Math.max(count, at + 1)
@@ -159,11 +163,13 @@ function paintDrawSide(side, elapsed) {
     node.style.setProperty('--y', `${offset * offset * 0.12}rem`)
     node.style.translate = `${drawLeftAt(side, at, count) - settled[at]}px 0`
   })
-  // スマホ：引いた 1 枚が入る右端が段の外にある時は、動く間に右端まで送る
+  // スマホ：引いたカードが入る右端が段の外にある時は、1 枚目が動く間に右端まで送る。途中で指で動かしたら、やめる
   const end = hand.scrollWidth - hand.clientWidth
-  if (own && phone.matches && end > side.scrollFrom && !side.scrolled) {
-    hand.scrollLeft = drawMix(side.scrollFrom, end, progress.at(-1))
-    side.scrolled = arrived === flights.length
+  if (!side.scrolled && Math.abs(hand.scrollLeft - Math.min(side.scrollAt, end)) > 1) side.released = true
+  if (own && phone.matches && end > side.scrollFrom && !side.scrolled && !side.released) {
+    hand.scrollLeft = drawMix(side.scrollFrom, end, progress[0])
+    side.scrollAt = hand.scrollLeft
+    side.scrolled = progress[0] === 1
   } else if (side.scrolled && Math.abs(hand.scrollLeft - Math.min(side.end, end)) <= 1) {
     // 光っている間は傾きが戻って段の幅が縮むので、右端にある間は右端に留める
     hand.scrollLeft = end
@@ -171,6 +177,8 @@ function paintDrawSide(side, elapsed) {
   side.end = end
 
   const row = hand.getBoundingClientRect()
+  // 山札の位置は、操作の帯の高さなどで変化するので、塗るたびに測る
+  const source = [...side.pile.querySelectorAll('.card')].find((node) => !node.hidden).getBoundingClientRect()
   flights.forEach(({ node, flight, startsAt }, at) => {
     const landed = elapsed >= startsAt + DRAW_MOVE_MS
     node.classList.toggle('card--着く前', !landed)
@@ -188,9 +196,9 @@ function paintDrawSide(side, elapsed) {
     const angle = (Math.atan2(matrix.b, matrix.a) * 180) / Math.PI
     const reached = progress[at]
     const inRow = Math.min(Math.max(target.left + target.width / 2, row.left), row.right)
-    const x = drawMix(side.source.left + side.source.width / 2, phone.matches ? inRow : target.left + target.width / 2, reached)
-    const y = drawMix(side.source.top + side.source.height / 2, target.top + target.height / 2, reached)
-    const scale = drawMix(side.source.width / width, 1, reached)
+    const x = drawMix(source.left + source.width / 2, phone.matches ? inRow : target.left + target.width / 2, reached)
+    const y = drawMix(source.top + source.height / 2, target.top + target.height / 2, reached)
+    const scale = drawMix(source.width / width, 1, reached)
     flight.style.transform = `translate(${x}px, ${y}px) rotate(${angle * reached}deg) scale(${scale}) translate(${-width / 2}px, ${-height / 2}px)`
   })
 }

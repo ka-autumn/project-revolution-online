@@ -130,6 +130,12 @@ describe('プランゾーンのカードを引いた時（総合ルール 第2�
     }
   })
 
+  it('相手が引いたプランのカードを捨て、別のカードを手札に加えた時は、枚数が引いた分だけ増えていても、裏向きで動かす', () => {
+    const added = ordered({ kind: 'ゾーンへ置く', card: 'エ', action: '手札に加える', to: '手札', player: '後攻' }, '後攻')
+    const drewPlan = ordered({ kind: 'カードを引く', player: '後攻', count: 1, cards: ['ウ'] }, '後攻')
+    expect(faceUpOf(arrives({ opponentPlan: 'ウ' }, { opponent: [5] }, [drewPlan, added]))).toEqual([undefined])
+  })
+
   it('相手の手札がほかにも増減していて、どれがプランのカードか言えない時は、裏向きで動かす', () => {
     const timeline = arrives({ opponent: [1, 2], opponentPlan: 'ウ' }, { opponent: [5, 6] }, [
       drawPhase('後攻'),
@@ -172,6 +178,14 @@ describe('効果で引いた時', () => {
     expect(startsOf(drawing(2)).map(([, , start]) => start)).toEqual([0, 200])
     expect(startsOf(drawing(5)).map(([, , start]) => start)).toEqual([0, 150, 300, 450, 600])
     expect(statesAt(drawing(5), 1100).map(([, state]) => state)).toEqual(Array(5).fill('光'))
+  })
+
+  it('引いたうちの何枚かが同じ盤面のうちに手札から出ていても、引いた枚数の合計で間隔を計算する', () => {
+    expect(startsOf(arrives({}, { own: hand(3) }, [drew('先攻', hand(5))])).map(([, , start]) => start)).toEqual([0, 150, 300])
+  })
+
+  it('引いて山札へ戻したカードを同じ盤面のうちに引き直しても、1 枚だけを動かす', () => {
+    expect(startsOf(arrives({}, { own: ['う'] }, [drew('先攻', ['う']), drew('先攻', ['う'])]))).toEqual([['先攻', 'う', 0]])
   })
 
   it('何枚でも、1 枚目の動き始めから 2 秒に、全部が光り終わる', () => {
@@ -238,6 +252,32 @@ describe('動いている間に次の盤面が届いた時', () => {
       [1, first.draws[1]!.key, 200],
       [2, first.draws[2]!.key, 400],
     ])
+  })
+
+  it('相手が続けて引いたカードが手札に残っていない時は、動いている途中のカードに、もう 1 つの移動を重ねない', () => {
+    const drewOne = ordered({ kind: 'カードを引く', player: '後攻', count: 1, cards: [] }, '後攻')
+    const timeline = then(arrives({}, { opponent: [1] }, [drewOne]), { opponent: [1] }, [drewOne], 100)
+
+    expect(startsOf(timeline)).toEqual([['後攻', 1, 0]])
+  })
+
+  it('自分が動いている途中のカードを引き直した時は、新しい移動だけを表示する', () => {
+    const timeline = then(arrives({}, { own: ['う'] }, [drew('先攻', ['う'])]), { own: ['う'] }, [drew('先攻', ['う'])], 100)
+
+    expect(animationAt(timeline, 100).draws.map(({ startsAt }) => startsAt)).toEqual([100])
+  })
+
+  it('相手のプランゾーンにあったカードが動いている途中に、手札の識別子が振り直されたら、裏向きで動かし続ける。手札の外で見えていたら、やめる', () => {
+    const first = arrives({ opponent: [1], opponentPlan: 'ウ' }, { opponent: [1, 2] }, [{ kind: 'カードを引いた', player: '後攻', card: 'ウ' }])
+    expect(faceUpOf(first)).toEqual(['ウ'])
+
+    const renumbered = then(first, { opponent: [11, 12] }, [DAMAGED], 100)
+    expect(animationAt(renumbered, 100).draws.map(({ index, faceUp }) => [index, faceUp])).toEqual([[1, undefined]])
+
+    const log = first.scenes.at(-1)!.board.log.map(({ event }) => event as DuelEvent)
+    const discarded = withZone(boardOf({ opponent: [11] }, [...log, DAMAGED]), '後攻', '捨札', [seen('ウ', '後攻')])
+    const left = receiveBoards(first, { perspective: discarded, phaseBreaks: [], animateFrom: log.length }, 100)
+    expect(statesAt(left, 100)).toEqual([])
   })
 
   it('残った相手の手札が足りなければ、入る分だけを動かし続ける', () => {
