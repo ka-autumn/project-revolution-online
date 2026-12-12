@@ -1339,6 +1339,11 @@ body {
 }
 
 .log__item--区切り::before { display: none; }
+/* 決着の行。モックで決着を選んでいる間だけ表示する */
+.log__item--決着 { display: none; }
+.show-result .log__item--勝利,
+.show-result-lose .log__item--敗北,
+.show-result-draw .log__item--引き分け { display: flex; }
 
 /*
  * カードの詳細。カードをそのまま拡大し、テキストの枠を足したもの。高さは固定し、
@@ -2627,6 +2632,9 @@ body {
       <button type="button" class="phone-only sheet__close" data-close>閉じる</button>
       <h2 class="panel__title">操作ログ（13）</h2>
       <ol class="log__list" reversed>
+        <li class="log__item log__item--決着 log__item--勝利"><span class="log__text">決着：勝利（相手のスマッシュが7枚以上になった）</span></li>
+        <li class="log__item log__item--決着 log__item--敗北"><span class="log__text">決着：敗北（自分の山札が0枚になった）</span></li>
+        <li class="log__item log__item--決着 log__item--引き分け"><span class="log__text">決着：引き分け（自分のスマッシュが7枚以上になった／相手のスマッシュが7枚以上になり、山札も0枚になった）</span></li>
         <li class="log__item log__item--相手"><span class="log__whose">相手</span><span>相手は、自身のターンの終わりに、見本・メカナイトをエネルギーゾーンにフリーズして置く</span></li>
         <li class="log__item log__item--相手"><span class="log__whose">相手</span><span>相手は、こちらのターンの終わりまで、自身のカードがスマッシュゾーンに置かれるたびに、山札をシャッフルしてもよい</span></li>
         <li class="log__item log__item--自分"><span class="log__whose">自分</span><span>相手のターンの終わりまで、自分のカードがスマッシュゾーンに置かれるたびに、山札をシャッフルしてもよい</span></li>
@@ -4165,6 +4173,8 @@ function apply() {
   for (const box of document.querySelectorAll('.mock-switch input')) duel.classList.toggle(box.dataset.show, box.checked)
   if (wasDrawing === '') applyMany(duel.classList.contains('show-many'))
   applyCutInText()
+  // 決着の行は、選んでいる間だけ件数に含める。
+  document.querySelector('#log .panel__title').textContent = `操作ログ（${[...document.querySelectorAll('#log .log__item')].filter((line) => getComputedStyle(line).display !== 'none').length}）`
   applyTurning()
   const battle = duel.classList.contains('show-battle')
   for (const sq of document.querySelectorAll('.mock-battle')) {
