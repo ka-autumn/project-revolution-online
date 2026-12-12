@@ -1,6 +1,6 @@
 import type { Player } from '@revolution/engine'
 
-import { drawEndsAt, drawGlow, drawProgress, fanOf, isOnTheWay } from './card-draw.js'
+import { drawEndsAt, drawGlow, drawLift, drawProgress, fanOf, isOnTheWay } from './card-draw.js'
 import type { ShownDraw } from './card-draw.js'
 
 /*
@@ -57,7 +57,7 @@ export function createDrawMotion({ root, clock, isPhone }: {
       if (hand === null) continue
       const cards = cardsIn(hand)
       const draws = shown.filter(({ player }) => (player === viewer) === (whose === '自分'))
-      paintHand(hand, whose, cards, draws.filter(({ state }) => state !== '着いた'), now, lefts)
+      paintHand(hand, whose, cards, draws.filter(({ state }) => state !== '着いた'), now, lefts, isPhone())
       if (whose === '自分') scroll = isPhone() ? scrolledRow(hand, draws, scroll, now) : undefined
       paintFlights(root, hand, whose, cards, draws, now, isPhone())
     }
@@ -101,11 +101,17 @@ function paintHand(
   draws: readonly ShownDraw[],
   now: number,
   lefts: Map<string, readonly number[]>,
+  phone: boolean,
 ): void {
   const lit = cards.some((card) => card.style.getPropertyValue('--draw-glow') !== '')
   if (draws.some(isOnTheWay)) slideHand(hand, whose, cards, draws, now, lefts)
   else if (hand.classList.contains(MOVING_HAND) || (draws.length === 0 && lit)) settleHand(hand, whose, cards)
-  for (const draw of draws) cards[draw.index]?.style.setProperty('--draw-glow', String(drawGlow(draw, now)))
+  for (const draw of draws) {
+    const glow = drawGlow(draw, now)
+    cards[draw.index]?.style.setProperty('--draw-glow', String(glow))
+    // スマートフォンの段は上下を切り、持ち上げるのも少しだけなので、着いてから光と一緒に持ち上げる。
+    cards[draw.index]?.style.setProperty('--draw-lift', String(phone ? glow : drawLift(draw, now)))
+  }
 }
 
 /** 動いているカードが進んだ分だけ、ほかの手札を寄せる。 */
@@ -142,7 +148,7 @@ function settleHand(hand: HTMLElement, whose: Whose, cards: readonly HTMLElement
   hand.classList.add(MOVING_HAND)
   cards.forEach((card, at) => {
     setFan(card, whose, at, cards.length)
-    for (const name of ['translate', '--fan-n', '--draw-glow']) card.style.removeProperty(name)
+    for (const name of ['translate', '--fan-n', '--draw-glow', '--draw-lift']) card.style.removeProperty(name)
   })
   // ここで並べ直させないと、ブラウザは途中の値から `transition` を始める。
   void hand.offsetWidth
@@ -243,9 +249,10 @@ function paintFlights(
     // スマートフォンの段は左右を切るので、段の外の行き先へは、段の端まで動かす。
     const x = mix(deck.left + deck.width / 2, phone ? Math.min(Math.max(middle, row.left), row.right) : middle, progress)
     const y = mix(deck.top + deck.height / 2, box.top + box.height / 2, progress)
-    const scale = mix(deck.width / (width || 1), 1, progress)
+    const pose = poseOf(target)
+    const scale = mix(deck.width / (width || 1), pose.scale, progress)
     const transform =
-      `translate(${x}px, ${y}px) rotate(${tiltOf(target) * progress}deg) scale(${scale}) ` +
+      `translate(${x}px, ${y}px) rotate(${pose.tilt * progress}deg) scale(${scale}) ` +
       `translate(${-width / 2}px, ${-target.offsetHeight / 2}px)`
     return { flight, width, transform }
   })
@@ -255,8 +262,11 @@ function paintFlights(
   }
 }
 
-/** 手札に並ぶカードの、今の傾き（度）。傾きの上限は `style.css` が決定するので、並べた結果から取得する。 */
-function tiltOf(card: HTMLElement): number {
+/** 手札に並ぶカードの、今の傾き（度）と大きさの倍率。どちらも CSS が決定するので、並べた結果から取得する。 */
+function poseOf(card: HTMLElement): { readonly tilt: number; readonly scale: number } {
   const matrix = /^matrix\(([^,]+),([^,]+)/.exec(getComputedStyle(card).transform)
-  return matrix === null ? 0 : (Math.atan2(Number(matrix[2]), Number(matrix[1])) * 180) / Math.PI
+  if (matrix === null) return { tilt: 0, scale: 1 }
+
+  const [across, along] = [Number(matrix[1]), Number(matrix[2])]
+  return { tilt: (Math.atan2(along, across) * 180) / Math.PI, scale: Math.hypot(across, along) }
 }

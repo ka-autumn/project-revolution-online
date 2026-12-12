@@ -68,12 +68,21 @@ const eased = (value: number): number => 1 - (1 - clamp(value)) ** 3
 /** その 1 枚が手札までどこまで進んだか（0〜1）。 */
 export const drawProgress = ({ startsAt }: Pick<TimedDraw, 'startsAt'>, now: number): number => eased((now - startsAt) / DRAW_MOVE_MS)
 
+/** 並びへ戻る分だけ弱くなる強さ（0〜1）。一緒に引いたカードは、同じ時刻に戻る。 */
+const fallingAt = ({ begunAt }: Pick<TimedDraw, 'begunAt'>, now: number): number =>
+  1 - eased((now - begunAt - DRAW_GLOW_UNTIL_MS) / (DRAW_GLOW_END_MS - DRAW_GLOW_UNTIL_MS))
+
+/**
+ * 光る 1 枚の、PC での持ち上がり方（0〜1）。山札から持ち上がった位置へ直接動くので、着く前から 1 で、光が引く時に
+ * 手札の並びへ戻る。
+ */
+export const drawLift = (draw: Pick<TimedDraw, 'begunAt' | 'glows'>, now: number): number => (draw.glows ? fallingAt(draw, now) : 0)
+
 /** 着いた 1 枚の光の強さ（0〜1）。 */
 export function drawGlow({ begunAt, startsAt, glows }: Pick<TimedDraw, 'begunAt' | 'startsAt' | 'glows'>, now: number): number {
   if (!glows || now < startsAt + DRAW_MOVE_MS) return 0
   const rising = eased((now - startsAt - DRAW_MOVE_MS) / DRAW_GLOW_RISE_MS)
-  const falling = 1 - eased((now - begunAt - DRAW_GLOW_UNTIL_MS) / (DRAW_GLOW_END_MS - DRAW_GLOW_UNTIL_MS))
-  return Math.min(rising, falling)
+  return Math.min(rising, fallingAt({ begunAt }, now))
 }
 
 /**

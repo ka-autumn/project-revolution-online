@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import { NO_TIMELINE, animationAt, receiveBoards, skipAnimations } from './animation-clock.js'
 import type { AnimationTimeline } from './animation-clock.js'
-import { drawGlow, drawProgress, fanOf } from './card-draw.js'
+import { drawGlow, drawLift, drawProgress, fanOf } from './card-draw.js'
 import { emptyBoard, instance, logged, withZone } from './test-support.js'
 
 /*
@@ -317,6 +317,11 @@ describe('途中の値', () => {
     expect(drawGlow(draw, 1600)).toBeGreaterThan(0)
     expect(drawGlow(draw, 1600)).toBeLessThan(1)
     expect(drawGlow({ ...draw, glows: false }, 1000)).toBe(0)
+  })
+
+  it('光るカードは、着く前から持ち上がっていて、1.4 秒から 2 秒に並びへ戻る。光らないカードは持ち上がらない', () => {
+    expect([0, 500, 1400, 2000].map((now) => drawLift(draw, now))).toEqual([1, 1, 1, 0])
+    expect(drawLift({ ...draw, glows: false }, 300)).toBe(0)
   })
 
   it('手札の扇は、真ん中で傾かず、枚数が増えるほど端が傾いて下がる。相手の手札は逆へ傾く', () => {

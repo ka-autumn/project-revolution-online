@@ -52,6 +52,7 @@ function stopDraw() {
     for (const node of side.before) {
       node.style.translate = ''
       node.style.removeProperty('--draw-glow')
+      node.style.removeProperty('--draw-lift')
     }
     fan(side.hand, side.before, side.step)
     paintDrawCounts(side, side.before.length, side.deckCount, false)
@@ -182,10 +183,13 @@ function paintDrawSide(side, elapsed) {
   flights.forEach(({ node, flight, startsAt }, at) => {
     const landed = elapsed >= startsAt + DRAW_MOVE_MS
     node.classList.toggle('card--着く前', !landed)
-    node.classList.toggle('card--引いた', glowing && landed)
+    node.classList.toggle('card--引いた', glowing)
     const rising = drawEase((elapsed - startsAt - DRAW_MOVE_MS) / 150)
     const falling = 1 - drawEase((elapsed - DRAW_GLOW_UNTIL_MS) / (DRAW_END_MS - DRAW_GLOW_UNTIL_MS))
-    node.style.setProperty('--draw-glow', String(glowing && landed ? Math.min(rising, falling) : 0))
+    const glow = glowing && landed ? Math.min(rising, falling) : 0
+    node.style.setProperty('--draw-glow', String(glow))
+    // PC では持ち上がった位置へ直接動かす。スマホでは着いてから光と一緒に持ち上げる
+    node.style.setProperty('--draw-lift', String(phone.matches ? glow : glowing ? falling : 0))
     flight.hidden = elapsed < startsAt || landed
     if (flight.hidden) return
     const width = node.offsetWidth
@@ -198,7 +202,7 @@ function paintDrawSide(side, elapsed) {
     const inRow = Math.min(Math.max(target.left + target.width / 2, row.left), row.right)
     const x = drawMix(source.left + source.width / 2, phone.matches ? inRow : target.left + target.width / 2, reached)
     const y = drawMix(source.top + source.height / 2, target.top + target.height / 2, reached)
-    const scale = drawMix(source.width / width, 1, reached)
+    const scale = drawMix(source.width / width, Math.hypot(matrix.a, matrix.b), reached)
     flight.style.transform = `translate(${x}px, ${y}px) rotate(${angle * reached}deg) scale(${scale}) translate(${-width / 2}px, ${-height / 2}px)`
   })
 }

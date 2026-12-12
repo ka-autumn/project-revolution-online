@@ -35,7 +35,9 @@
  * 引いたカードの移動と光（対戦画面の仕様書の「カードを引いた時の移動と光」）。時刻に合わせた値は、画面の部品と
  * モックが、描くたびに計算して置く。
  * - `--r`・`--y`: 扇の傾きと下がり方。移動の間は、前の枚数と後の枚数の間の値になる。
- * - `--draw-glow`: 光の強さ（0〜1）。0 なら手札の並びのまま、1 なら持ち上がりきっている。
+ * - `--draw-lift`: 持ち上がり方（0〜1）。0 なら手札の並びのまま、1 なら持ち上がりきっている。PC では、山札から
+ *   持ち上がった位置へ動いてくるので、着く前から 1 である。スマートフォンでは、着いてから光と一緒に持ち上がる。
+ * - `--draw-glow`: 光の強さ（0〜1）。
  * 光は面の影ではなく、枠の後ろの要素に付ける。押せるカードの縁の光（面の影）と両方を表示するためである。
  */
 /* 光っている 1 枚は毎回塗り直すので、動き終わった後も止める。ほかのカードは、乗せた時に滑らかに浮き上がる。 */
@@ -70,9 +72,9 @@
   .duel .duel__center > .hand--自分 .card--引いた:not(:hover):not(:focus-within):not(.card--選択中) {
     z-index: 29;
     transform:
-      rotate(calc(clamp(-10deg, var(--r, 0deg), 10deg) * (1 - var(--draw-glow, 0))))
-      translateY(calc(min(var(--y, 0rem), .75rem) * (1 - var(--draw-glow, 0)) - 48% * var(--draw-glow, 0)))
-      scale(calc(1 + 0.1 * var(--draw-glow, 0)));
+      rotate(calc(clamp(-10deg, var(--r, 0deg), 10deg) * (1 - var(--draw-lift, 0))))
+      translateY(calc(min(var(--y, 0rem), .75rem) * (1 - var(--draw-lift, 0)) - 48% * var(--draw-lift, 0)))
+      scale(calc(1 + 0.1 * var(--draw-lift, 0)));
   }
 }
 
@@ -82,9 +84,9 @@
     --draw-ring: 2px;
     z-index: 29;
     transform:
-      rotate(calc(var(--r, 0deg) * var(--fan-scale, 1) * (1 - var(--draw-glow, 0))))
-      translateY(calc(var(--y, 0rem) * var(--fan-scale, 1) * var(--fan-scale, 1) * (1 - var(--draw-glow, 0)) + (10% - 0.4rem) * var(--draw-glow, 0)))
-      scale(calc(1 + 0.1 * var(--draw-glow, 0)));
+      rotate(calc(var(--r, 0deg) * var(--fan-scale, 1) * (1 - var(--draw-lift, 0))))
+      translateY(calc(var(--y, 0rem) * var(--fan-scale, 1) * var(--fan-scale, 1) * (1 - var(--draw-lift, 0)) + (10% - 0.4rem) * var(--draw-lift, 0)))
+      scale(calc(1 + 0.1 * var(--draw-lift, 0)));
   }
 
   .duel .hand .card--引いた::before {

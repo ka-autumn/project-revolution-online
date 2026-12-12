@@ -858,7 +858,7 @@ export function Hand({ whose, hand, draws, picking, phone }: {
             card={card}
             picking={hidden ? undefined : picking}
             style={{ '--r': `${tilt}deg`, '--y': `${drop}rem` }}
-            extraClasses={[hidden && 'card--着く前', drawn?.state === '光' && 'card--引いた']}
+            extraClasses={[hidden && 'card--着く前', drawn?.glows === true && drawn.state !== '着いた' && 'card--引いた']}
             decorative={hidden}
           />
         )
