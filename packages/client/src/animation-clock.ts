@@ -82,6 +82,11 @@ export interface TimedRotation extends OrientedCard {
   readonly startsAt: number
   /** 動きを減らす設定の端末で、回さずに向きを切り替える時刻。 */
   readonly switchesAt: number
+  /**
+   * この回転をやめる場面の通し番号。回り終わるより前に、カードの場所・支配者・向きのどれかが変化する場面である。
+   * 後の場面で元の場所と向きに戻っても、やめた回転を再開しないために持つ。
+   */
+  readonly endsAtScene?: number | undefined
 }
 
 /**
@@ -145,10 +150,11 @@ export function receiveBoards(timeline: AnimationTimeline, arrival: BoardArrival
   let startsAt = last === undefined ? now : Math.max(now, last.startsAt + last.durationMs)
   let serial = timeline.nextSerial
   const timed: TimedScene[] = [...kept]
-  const rotations = timeline.rotations.filter((rotation) => rotation.startsAt + ROTATION_MS > now)
+  let rotations = timeline.rotations.filter((rotation) => rotation.startsAt + ROTATION_MS > now)
   for (const scene of scenes) {
     const each: TimedScene = { ...scene, serial, startsAt }
     const before = shownBefore(timed, each, now)
+    rotations = endedBy(rotations, each)
     if (before !== undefined) rotations.push(...rotationsOf(before, each))
     timed.push(each)
     serial += 1
@@ -168,9 +174,22 @@ function shownBefore(scenes: readonly TimedScene[], scene: TimedScene, now: numb
   return scenes.filter((each) => each.startsAt <= now || each.startsAt < scene.startsAt).at(-1)?.board
 }
 
+/** 場面に切り替えた時に、場所・支配者・向きのどれかが変化しているカードの回転を、その場面でやめる。 */
+function endedBy(rotations: readonly TimedRotation[], { board, serial }: TimedScene): TimedRotation[] {
+  if (rotations.length === 0) return []
+
+  const shown = orientedCardsOf(board)
+  return rotations.map((rotation) => {
+    const current = shown.get(rotation.card)
+    const continues =
+      current?.place === rotation.place && current.controller === rotation.controller && current.orientation === rotation.orientation
+    return continues || rotation.endsAtScene !== undefined ? rotation : { ...rotation, endsAtScene: serial }
+  })
+}
+
 /**
  * 場面に切り替えた時に始まる回転。`before` は直前に表示している盤面で、両方の盤面にあり、同じ場所で向きだけが
- * 変化したカードが回る。
+ * 変化したカードが回る（支配者も変化したカードは回らない）。
  *
  * リリースフェイズにリリースしたカード（総合ルール 第3部 第5章 1）だけは、場面の `releases` の時刻から 1 枚ずつ
  * ずらす。どのカードがリリースしたかをログの `リリースした` の名指しから決定しないのは、見る人に見えないカード
@@ -180,9 +199,9 @@ function rotationsOf(before: WirePerspective, { board, releases, serial, startsA
   if (before === board) return []
 
   const previous = orientedCardsOf(before)
-  const turned = [...orientedCardsOf(board)].filter(([card, { place, orientation }]) => {
+  const turned = [...orientedCardsOf(board)].filter(([card, { place, controller, orientation }]) => {
     const was = previous.get(card)
-    return was !== undefined && was.place === place && was.orientation !== orientation
+    return was !== undefined && was.place === place && was.controller === controller && was.orientation !== orientation
   })
   const released = turned.filter(([, { controller, orientation }]) => controller === releases?.player && orientation === 'リリース')
   const others = turned.filter((each) => !released.includes(each))
@@ -457,14 +476,8 @@ function turningAt(
   const waiting = new Set<TrackingId>()
   const rotations = new Map<TrackingId, CardRotation>()
   const changesAt: number[] = []
-  const begun = timeline.rotations.filter((rotation) => rotation.scene <= scene.serial)
-  if (begun.length === 0) return { waiting, rotations, changesAt }
-
-  const shown = orientedCardsOf(scene.board)
-  for (const { card, place, orientation, startsAt, switchesAt } of begun) {
-    // 後の盤面で場所か向きがまた変化したカードは、この回転を続けない。
-    const current = shown.get(card)
-    if (current?.place !== place || current.orientation !== orientation) continue
+  for (const { card, scene: begunIn, startsAt, switchesAt, endsAtScene } of timeline.rotations) {
+    if (begunIn > scene.serial || (endsAtScene !== undefined && endsAtScene <= scene.serial)) continue
     const from = reducedMotion ? switchesAt : startsAt
     if (now < from) {
       waiting.add(card)

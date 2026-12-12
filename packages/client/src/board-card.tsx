@@ -113,7 +113,9 @@ export function BoardCard(props: BoardCardProps) {
         {...press}
         aria-disabled={disabled}
       >
-        <CardFace card={card} makerCatalog={makerCatalog} />
+        {/* 枠の key は置き場所なので、並びが詰まると、隣にあったカードがこの要素を使う。別の回転になったら面を
+            作成し直し、前のカードの animation を残さない。 */}
+        <CardFace key={props.rotation?.startedAt} card={card} makerCatalog={makerCatalog} />
       </div>
     )
   }

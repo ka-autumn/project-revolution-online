@@ -108,6 +108,21 @@ describe('リリースフェイズに回るカード', () => {
     expect(startsOf(turnStarts(EVERYWHERE, '後攻')).map(([card]) => card)).toEqual([11, 13, 15, 17])
   })
 
+  it('非アクティブプレイヤーのカードの向きも変化した時、順番にずらすのはアクティブプレイヤーのカードだけになる（総合ルール 第3部 第5章 1）', () => {
+    const before = boardWith(EVERYWHERE, [DAMAGED])
+    const after = boardWith(
+      EVERYWHERE.map((card) => ({ ...card, orientation: 'リリース' })),
+      [
+        DAMAGED,
+        moved(at(1, '後攻', 'リカバリーフェイズ'), at(2, '先攻', 'リリースフェイズ')),
+        { kind: 'リリースした', player: '先攻', released: [{ zone: 'スマッシュゾーン', count: 1, cards: [] }] },
+      ],
+    )
+    const timeline = receiveBoards(shown(before), { perspective: after, phaseBreaks: [], animateFrom: 1 }, 0)
+
+    expect(new Map(startsOf(timeline))).toEqual(new Map([[11, 0], [13, 0], [15, 0], [17, 0], [1, 500], [3, 650], [5, 800], [7, 950]]))
+  })
+
   const CORNERS: readonly Placed[] = ([0, 1, 2] as const).flatMap((row) =>
     ([0, 1, 2] as const).map((column) => frozen(row * 3 + column, 'スクエア', '先攻', { square: { row, column } })),
   )
@@ -248,6 +263,21 @@ describe('リリースフェイズ以外の向きの変化', () => {
     const timeline = receiveBoards(first, { perspective: boardWith(next, [DAMAGED, DAMAGED, DAMAGED]), phaseBreaks: [], animateFrom: 2 }, 100)
 
     expect(animationAt(timeline, 100).rotations).toEqual(new Map([[1, { startedAt: 100, elapsed: 0 }]]))
+  })
+
+  it('回っている間に場所を離れたカードは、元の場所に同じ向きで戻っても、やめた回転を再開しない', () => {
+    const turned = turnedTo(CARDS, [1], 'フリーズ')
+    const away = [{ ...turned[0]!, zone: 'トラップゾーン' } as const, ...turned.slice(1)]
+    const left = receiveBoards(boardChanges(CARDS, turned), { perspective: boardWith(away, [DAMAGED, DAMAGED, DAMAGED]), animateFrom: 2 }, 100)
+    const back = receiveBoards(left, { perspective: boardWith(turned, [DAMAGED, DAMAGED, DAMAGED, DAMAGED]), animateFrom: 3 }, 200)
+
+    expect(turningAt(back, 200)).toEqual([])
+  })
+
+  it('同じスクエアで支配者と向きが同時に変化したカードは回らない', () => {
+    const next = [CARDS[0]!, CARDS[1]!, { ...CARDS[2]!, player: '先攻', orientation: 'リリース' } as const]
+
+    expect(turningAt(boardChanges(CARDS, next), 0)).toEqual([])
   })
 
   it('演出の間に届いた分は、その盤面に切り替えた時に回り始める', () => {

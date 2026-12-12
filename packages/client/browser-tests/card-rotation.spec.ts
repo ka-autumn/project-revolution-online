@@ -177,6 +177,10 @@ test('向きが変化したカードの面は、フリーズなら 0 度から 9
   await show(page, withOriented(board, ['フリーズ', 'リリース'], []))
   await expect(page.locator('.strip--自分 .card--回転中')).toHaveCount(2)
 
+  const durations = await page
+    .locator('.strip--自分 .card--回転中 .card__face')
+    .evaluateAll((faces) => faces.map((face) => getComputedStyle(face).animationDuration))
+  expect(durations).toEqual(['0.4s', '0.4s'])
   await holdRotationsAt(page, 0)
   expect(await anglesOf(page)).toEqual([0, 90])
   await holdRotationsAt(page, 100)
@@ -227,9 +231,13 @@ test('コストの 1 枚目が回っている間に、2 枚目のエネルギー
     window.sent.length = 0
   }, { kind: '選んでほしい', choice })
 
+  // 画面の時計も CSS の animation も止めて、1 枚目が回っている途中で押す。
+  await holdRotationsAt(page, 100)
+  const [turning] = await anglesOf(page)
+  expect(turning).toBeGreaterThan(0)
+  expect(turning).toBeLessThan(90)
   await page.locator('.strip--自分 .zone--エネルギーゾーン .card').nth(1).click()
 
-  // 画面の時計を進めていないので、押した時も 1 枚目は回っている途中である。
   await expect(page.locator('.strip--自分 .card--回転中')).toHaveCount(1)
   expect(await page.evaluate(() => window.sent.map((data) => JSON.parse(data) as unknown))).toEqual([{ kind: '選ぶ', answer: 0 }])
 })
@@ -254,14 +262,19 @@ for (const width of [1280, 375]) {
     // 7 枚なので 0.1 秒ずつずれる。0.7 秒には 3 枚目が回り始めている。
     await page.clock.runFor(700)
 
-    const energy = page.locator('.strip--自分 .zone--エネルギーゾーン')
-    if (width === 375) await expect(energy.locator('.zone__summary')).toHaveAttribute('aria-label', /うちフリーズ 2/)
-    else await expect(energy.locator('.card--フリーズ')).toHaveCount(2)
+    const zones = ['エネルギーゾーン', 'スマッシュゾーン'].map((zone) => page.locator(`.strip--自分 .zone--${zone}`))
+    for (const zone of zones) {
+      if (width === 375) await expect(zone.locator('.zone__summary')).toHaveAttribute('aria-label', /うちフリーズ 2/)
+      else await expect(zone.locator('.card--フリーズ')).toHaveCount(2)
+    }
 
     await page.keyboard.press('s')
 
     await expect(page.locator('.card--回転中')).toHaveCount(0)
-    if (width === 375) await expect(energy.locator('.zone__summary')).toHaveAttribute('aria-label', /うちフリーズ 0/)
-    else expect(await anglesOf(page)).toEqual([0, 0, 0, 0, 0])
+    for (const zone of zones) {
+      if (width === 375) await expect(zone.locator('.zone__summary')).toHaveAttribute('aria-label', /うちフリーズ 0/)
+      else await expect(zone.locator('.card--フリーズ')).toHaveCount(0)
+    }
+    if (width !== 375) expect(await anglesOf(page)).toEqual([0, 0, 0, 0, 0])
   })
 }

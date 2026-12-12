@@ -3879,7 +3879,9 @@ function openZoneList(zoneNode, title) {
   const choosing = group.classList.contains('group--候補あり')
   const copiesOf = (zone, onTap) => [...zone.querySelectorAll('.zone__cards > .card')].map((c) => {
     const copy = c.cloneNode(true)
-    copy.classList.remove('card--選択中')
+    copy.classList.remove('card--選択中', 'card--回転中')
+    // 盤面のカードの向きが変化した時に、開いている一覧の向きも合わせるために覚えておく（setFrozen）
+    copy.boardCard = c
     if (copy.dataset.name || copy.classList.contains('card--押せる')) copy.addEventListener('click', () => onTap(copy))
     return copy
   })
@@ -4024,16 +4026,22 @@ function applyMany(many) {
 // ---- 見本：カードの向きの回転 ----
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 // 向きを切り替える。`turning` が真なら 0.4 秒で回す。スマホのボタンの枚数は、回り始める時に切り替える
+const turningTimers = new Map()
 function setFrozen(node, frozen, turning) {
   node.classList.toggle('card--フリーズ', frozen)
   if (frozen) node.dataset.freeze = '1'
   else delete node.dataset.freeze
+  // 開いている一覧のカードは、回さずに向きだけを合わせる
+  for (const copy of document.querySelectorAll('#zone-list .card')) {
+    if (copy.boardCard === node) copy.classList.toggle('card--フリーズ', frozen)
+  }
+  clearTimeout(turningTimers.get(node))
   node.classList.remove('card--回転中')
   if (turning && !reducedMotion.matches) {
     // 前の回転が残っていても、最初から回し直す
     void node.offsetWidth
     node.classList.add('card--回転中')
-    setTimeout(() => node.classList.remove('card--回転中'), 400)
+    turningTimers.set(node, setTimeout(() => node.classList.remove('card--回転中'), 400))
   }
   const zoneNode = node.closest('.zone')
   const summary = zoneNode?.querySelector('.zone__summary')
