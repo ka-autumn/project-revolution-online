@@ -2917,16 +2917,11 @@ body {
 }
 
 /*
- * エネルギー・スマッシュは重ねて並べる。フリーズしたカードは横にはみ出すぶん空く。
- *
- * 重なり幅は、枚数が多くてゾーンの幅に収まらないときだけ詰める。`--fit` は送り幅の基準で、収まる
- * うちは `--card-width` のまま（今までの重ね方と同じ）。収まらないと、ゾーンの幅（`100cqw`）から
- * 割り出して小さくする。送り幅は、立っているカードの次が `--fit` の 0.5 倍、フリーズした
- * カードの次が 1 倍（`--fit` が `--card-width` のとき、今までの値）。フリーズしたカードの次は、
- * 横向きの面が右の余白（`--card-width` の 0.25 倍）を使うぶん、左の余白を詰めて合わせる。
- * 割り出しは、最後のカードがフリーズ（面の右端が 1.25 倍）でも収まるよう、1.3 倍を除いた幅を、
- * 送り幅の最大の合計（枚数とフリーズ枚数から出す）で割る。`--n`（枚数）と `--nf`（フリーズして
- * いる枚数）は `duel-board.tsx` の `Zone` が渡す。
+ * エネルギー・スマッシュは、カードの幅と同じ間隔で並べる。置き場所は横向きの状態を基準に決定するので、向きが
+ * 変化しても位置は動かない。縦なら隣と接し、横なら隣と重なる。横向きの面は、枠の左右へカードの幅の 0.25 倍ずつ
+ * はみ出すので、並びの両端にその分を残す。枚数（`--n`。`duel-board.tsx` の `Zone` が渡す）がゾーンの幅
+ * （`100cqw`）に収まらない時だけ、間隔（`--card-step`）を詰める。幅が足りずに負になると並びが左右逆になるので、
+ * 0 で止める。
  */
 .duel .zone--エネルギーゾーン .zone__cards,
 .duel .zone--スマッシュゾーン .zone__cards {
@@ -2936,20 +2931,14 @@ body {
 
 .duel .zone--エネルギーゾーン .zone__cards .card,
 .duel .zone--スマッシュゾーン .zone__cards .card {
-  --fit: min(
-    var(--card-width),
-    calc((100cqw - var(--card-width) * 1.3) / (0.5 * (var(--n, 2) + var(--nf, 0) - 1)))
-  );
+  --card-step: clamp(0px, calc((100cqw - var(--card-width) * 1.5) / max(var(--n, 2) - 1, 1)), var(--card-width));
+
+  margin: 0;
 }
 
 .duel .zone--エネルギーゾーン .zone__cards .card + .card,
 .duel .zone--スマッシュゾーン .zone__cards .card + .card {
-  margin-left: calc(var(--fit) * 0.5 - var(--card-width));
-}
-
-.duel .zone--エネルギーゾーン .zone__cards .card--フリーズ + .card,
-.duel .zone--スマッシュゾーン .zone__cards .card--フリーズ + .card {
-  margin-left: calc(var(--fit) - var(--card-width) * 1.25);
+  margin-left: calc(var(--card-step) - var(--card-width));
 }
 
 /*
@@ -3715,6 +3704,55 @@ body {
 
 .card--フリーズ .card__face {
   transform: rotate(90deg);
+}
+
+/*
+ * 向きが変化したカードの回転（ADR-0080）。面を 0.4 秒で回し、バトルスペースの札も面の右肩に合わせて動かす。
+ * クラスは回っている間だけ、部品が付ける。遅れ（`--rotation-delay`）は、時計に合わせて部品が決定する
+ * （`board-card.tsx` の `useRotationDelay`）。`.card__face` の `transition` にしないのは、演出を飛ばした時・
+ * 巻き戻した時・入り直した時にも回ってしまうためである。
+ */
+.card--回転中 .card__face,
+.card--回転中 .card__whose {
+  animation: card-release 0.4s cubic-bezier(0.333, 1, 0.667, 1) var(--rotation-delay, 0s) both;
+}
+
+.card--回転中 .card__whose {
+  animation-name: whose-release;
+}
+
+.card--回転中.card--フリーズ .card__face {
+  animation-name: card-freeze;
+}
+
+.card--回転中.card--フリーズ .card__whose {
+  animation-name: whose-freeze;
+}
+
+@keyframes card-release {
+  from {
+    transform: rotate(90deg);
+  }
+}
+
+@keyframes card-freeze {
+  from {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes whose-release {
+  from {
+    top: calc(var(--card-width) * 0.25 - 0.55em);
+    right: calc(var(--card-width) * -0.25 - 0.45em);
+  }
+}
+
+@keyframes whose-freeze {
+  from {
+    top: -0.55em;
+    right: -0.45em;
+  }
 }
 
 /* 裏面：金・橙の光条（実物の裏面の雰囲気。ロゴは使わない） */

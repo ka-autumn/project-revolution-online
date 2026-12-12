@@ -1,10 +1,12 @@
 import type { MakerCatalog } from '@revolution/engine'
+import { useRef } from 'preact/hooks'
 
 import { FOCUS_KEY_ATTRIBUTE } from './board-keyboard.js'
 import { hasPressable, isPickable } from './board-picking.js'
 import type { BoardPicking } from './board-picking.js'
 import { CardFace } from './card-face.js'
 import type { FaceOptions } from './card-face.js'
+import type { CardRotation } from './card-orientation.js'
 import { dataAttributeNameOf } from './phone.js'
 import { keyOfPosition, primaryColorOf } from './view-model.js'
 import type { CardView } from './view-model.js'
@@ -50,6 +52,8 @@ export interface BoardCardProps {
   readonly style?: Readonly<Record<string, string>> | undefined
   /** 絵だけの飾りにする。識別子・読み上げの名前・フォーカスの止まる先を持たない（スマートフォンの帯の絵）。 */
   readonly decorative?: boolean | undefined
+  /** 向きが回っている途中なら、その回転（ADR-0080）。盤面のカードにだけ渡す。 */
+  readonly rotation?: CardRotation | undefined
 }
 
 /** 読み上げの名前を、返事を待つ間のものにする。選びかけの「（選択中）」は残す。 */
@@ -60,7 +64,27 @@ export function labelWhileLocked(label: string | undefined, locked: boolean | un
 const classesOf = (base: string, extra: BoardCardProps['extraClasses']): string =>
   [base, ...(extra ?? []).filter((each): each is string => typeof each === 'string')].join(' ')
 
-export function BoardCard({ card, makerCatalog, picking, options, extraClasses, label, onPress, locked, style, decorative }: BoardCardProps) {
+/**
+ * 回転の `animation` の遅れ（`animation-delay`）。回っていなければ `undefined`。
+ *
+ * 回る状態になった時に 1 度だけ決定する。描き直すたびに計算し直すと、動いている途中の `animation` の時刻が飛ぶ
+ * （`duel-overlay.tsx` の `Banner` と同じ）。見出しと違い、カードの要素は回り始める前からあるので、要素を作成した
+ * 時ではなく、別の回転になった時に決定し直す。
+ */
+function useRotationDelay(rotation: CardRotation | undefined): string | undefined {
+  const decided = useRef<{ readonly startedAt: number; readonly delay: string } | undefined>(undefined)
+  if (decided.current?.startedAt !== rotation?.startedAt) {
+    decided.current = rotation === undefined ? undefined : { startedAt: rotation.startedAt, delay: `${-rotation.elapsed}ms` }
+  }
+
+  return decided.current?.delay
+}
+
+export function BoardCard(props: BoardCardProps) {
+  const { card, makerCatalog, picking, options, label, onPress, locked, decorative } = props
+  const rotationDelay = useRotationDelay(props.rotation)
+  const extraClasses = [...(props.extraClasses ?? []), rotationDelay !== undefined && 'card--回転中']
+  const style = rotationDelay === undefined ? props.style : { ...props.style, '--rotation-delay': rotationDelay }
   const pickable = isPickable(card, picking)
   const press = onPress === undefined ? undefined : pressableAttributes(onPress)
   const disabled = locked === true && press !== undefined ? 'true' : undefined
@@ -89,7 +113,9 @@ export function BoardCard({ card, makerCatalog, picking, options, extraClasses, 
         {...press}
         aria-disabled={disabled}
       >
-        <CardFace card={card} makerCatalog={makerCatalog} />
+        {/* 枠の key は置き場所なので、並びが詰まると、隣にあったカードがこの要素を使う。別の回転になったら面を
+            作成し直し、前のカードの animation を残さない。 */}
+        <CardFace key={props.rotation?.startedAt} card={card} makerCatalog={makerCatalog} />
       </div>
     )
   }

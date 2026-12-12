@@ -816,6 +816,11 @@ function isSkipKey(event: KeyboardEvent): boolean {
   return (event.key === 's' || event.key === 'S') && !event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing
 }
 
+/** 端末が動きを減らす設定か。描く環境に画面が無ければ（テスト）偽。 */
+function prefersReducedMotion(): boolean {
+  return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
 /** 演出をその場で飛ばせるデュエルか。CPU とのデュエルだけ（ADR-0083）。 */
 function animationsSkippable(session: Session): boolean {
   return session.stage.kind === '打っている' && session.stage.opponent.kind === 'CPU'
@@ -903,8 +908,9 @@ function duelOf(
     found !== undefined && duel.move({ kind: '選ぶ', answer: found }, redrawNow)
   // 答えを待っている間は、選んだ行をログに表示しない（戻すと消えるため。`view-model.ts` の `foldedInstructions`）。
   // 演出の間でも、最新の盤面を表示している（最後の場面が流れている）なら、届いた選択に合わせて畳む。
-  // 畳まないと、選んだ行を表示して、追いついた時に消すことになる（ADR-0064）。
-  const foldingChoice = board === stage.board ? stage.choice : undefined
+  // 畳まないと、選んだ行を表示して、追いついた時に消すことになる（ADR-0064）。リリースフェイズの間は、順番を
+  // 待つカードの向きを戻した別の盤面を表示しているので、届いたままの盤面で比べる。
+  const foldingChoice = !animating || animation.arrivedBoard === stage.board ? stage.choice : undefined
   const boardData = boardView(board, foldingChoice !== undefined && isEffectChoice(foldingChoice))
   // 選択の要求が見せる一覧（相手の手札など）は盤面のどこにも含まれていないので、詳細の取得元に追加する。
   const shownCards = liveChoice?.shown === undefined ? [] : shownCardViewsIn(board, liveChoice)
@@ -1500,6 +1506,7 @@ function duelOf(
         controls,
         actionCount,
         animating,
+        rotations: animation.rotations,
         // 演出を飛ばすボタンは、CPU とのデュエルの演出の間だけ表示する（ADR-0083）。
         onSkipAnimation: animating && animationsSkippable(session) ? duel.onSkipAnimation : undefined,
         picking: boardPicking,
@@ -2569,7 +2576,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
     try {
       settleLobbyView()
       const now = clock()
-      const animation = animationAt(timeline, now)
+      const animation = animationAt(timeline, now, { reducedMotion: prefersReducedMotion(), zonesAsCounts: isPhoneWidth() })
       settleDuelView(animation)
       settlePhoneView(animation)
       // 手の置き直しは 1 度だけ。幅が PC のときは、状態を持っていても渡さず、使いもしない——取り出して捨てることもしない。
