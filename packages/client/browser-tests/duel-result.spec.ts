@@ -12,6 +12,9 @@ test.afterEach(releasePlayers)
 
 const BOTH: Defeat['conditions'] = ['スマッシュ', '山札']
 
+/** 横向きで高さ 500px 以下の画面は、縦に戻すよう求める覆いが全面を塞ぐ（`rotate-cover.ts`）ので、測る大きさに含めない。 */
+const SIZES = [{ width: 1280, height: 900 }, { width: 1280, height: 510 }, { width: 375, height: 667 }, { width: 320, height: 568 }]
+
 /** 見る人から見た決着の種類ごとの、一番長い文になる決着。 */
 function longestResults({ viewer }: WirePerspective): Readonly<Record<string, WireDuelResult>> {
   const rival = viewer === '先攻' ? '後攻' : '先攻'
@@ -22,7 +25,7 @@ function longestResults({ viewer }: WirePerspective): Readonly<Record<string, Wi
   }
 }
 
-for (const { width, height } of [{ width: 1280, height: 900 }, { width: 1280, height: 600 }, { width: 375, height: 667 }]) {
+for (const { width, height } of SIZES) {
   test(`${width}×${height} で、敗北の条件の文は下地に収まり、「ロビーに戻る」と重ならない`, async ({ browser }) => {
     const { page, board } = await openDuel(browser, width, height)
 
@@ -39,6 +42,7 @@ for (const { width, height } of [{ width: 1280, height: 900 }, { width: 1280, he
           return range.getBoundingClientRect()
         })
         return {
+          top: ribbon.top,
           gapAbove: reasons.top - ribbon.bottom,
           gapBelow: leave.top - reasons.bottom,
           offScreen: Math.max(-reasons.left, reasons.right - innerWidth),
@@ -46,6 +50,7 @@ for (const { width, height } of [{ width: 1280, height: 900 }, { width: 1280, he
           burstOffset: Math.abs(burst.top + burst.height / 2 - (ribbon.top + ribbon.height / 2)),
         }
       })
+      expect(measured.top, kind).toBeGreaterThanOrEqual(0)
       expect(measured.gapAbove, kind).toBeGreaterThan(0)
       expect(measured.gapBelow, kind).toBeGreaterThan(0)
       expect(measured.offScreen, kind).toBeLessThanOrEqual(0)

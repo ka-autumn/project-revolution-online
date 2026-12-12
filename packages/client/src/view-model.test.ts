@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ZONE_PLACE_ACTIONS, ZONE_PLACE_SPECS, indexOfSquare } from '@revolution/engine'
 import type {
+  DefeatCondition,
   DuelEvent,
   LoggedEvent,
   LoggedContinuousChange,
@@ -15,6 +16,7 @@ import type {
   TriggerFilter,
   Turn,
   WireCardInstance,
+  WireDuelResult,
   WirePerspective,
   WireRoom,
   WireRoomRules,
@@ -852,6 +854,23 @@ describe('プレイヤーの様子', () => {
       kind: '勝利',
       reasons: [],
     })
+  })
+
+  // 画面より先にサーバが新しくなると、画面の知らない条件が届きうる。
+  it.each([
+    ['敗北の条件が空', [], []],
+    ['知らない条件だけ', ['知らない条件'], []],
+    ['知らない条件と山札', ['知らない条件', '山札'], ['自分の山札が 0 枚になった']],
+  ] as const)('%sが届いたら、知っている条件の文だけになり、ログに空の括弧を残さない', (_, conditions, reasons) => {
+    const result: WireDuelResult = {
+      kind: '勝利',
+      winner: '後攻',
+      defeats: conditions.length === 0 ? [] : [{ player: '先攻', conditions: conditions as readonly string[] as readonly DefeatCondition[] }],
+    }
+    const board: WirePerspective = { ...emptyBoard('先攻'), result, log: [{ during: [], event: { kind: '決着した', result } }] }
+
+    expect(boardView(board).result?.reasons).toEqual(reasons)
+    expect(logLines(board).map(({ text }) => text)).toEqual([reasons.length === 0 ? '決着：敗北' : '決着：敗北（自分の山札が0枚になった）'])
   })
 
   it('決着していなければ、結果は出ない', () => {

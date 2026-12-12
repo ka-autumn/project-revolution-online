@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import type { WireLoggedEvent, WirePerspective, WireVisibleCard } from '@revolution/engine'
+import type { WireDuelResult, WireLoggedEvent, WirePerspective, WireVisibleCard } from '@revolution/engine'
 import { openDuel, show } from './delivered-board.js'
 import { releasePlayers } from './players.js'
 
@@ -306,15 +306,18 @@ for (const width of [1280, 375]) {
 // 総合ルール 第3部 第3章 2。最後の 1 枚を引いて敗北する時は、カードの移動と決着の帯が重なる。
 test('最後の 1 枚を引いて決着しても、決着の帯の下に、動きかけのカードと光が残らない', async ({ browser }) => {
   const { page, board } = await openDuel(browser, 1280, 900)
-  const drawn = withHands(board, 5, 5, drawPhase(board, board.viewer, 4))
-  await draw(page, withHands(board, 4, 5), {
-    ...drawn,
-    result: { kind: '勝利', winner: rivalOf(board), defeats: [{ player: board.viewer, conditions: ['山札'] }] },
-  })
+  const result: WireDuelResult = { kind: '勝利', winner: rivalOf(board), defeats: [{ player: board.viewer, conditions: ['山札'] }] }
+  const withDeck = (hands: WirePerspective, count: number): WirePerspective => {
+    const own = hands.zones[board.viewer]
+    return { ...hands, zones: { ...hands.zones, [board.viewer]: { ...own, 山札: own.山札.slice(0, count) } } }
+  }
+  const drawn = withHands(board, 5, 5, [...drawPhase(board, board.viewer, 4), { kind: '決着した', result }])
+  await draw(page, withDeck(withHands(board, 4, 5), 1), { ...withDeck(drawn, 0), result })
   await expect(page.locator('.draw-flights .card')).toHaveCount(1)
+  await expect(page.locator('.result--敗北 .result__reason')).toHaveText('自分の山札が 0 枚になった')
   await page.clock.runFor(3000)
 
-  await expect(page.locator('.result--敗北 .result__reason')).toHaveText('自分の山札が 0 枚になった')
+  await expect(page.locator('.result--敗北')).toBeVisible()
   await expect(page.locator(unsettled)).toHaveCount(0)
   await expect(page.locator('.hand--自分 > .card')).toHaveCount(5)
 })
