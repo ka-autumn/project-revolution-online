@@ -73,7 +73,7 @@ const fallingAt = ({ begunAt }: Pick<TimedDraw, 'begunAt'>, now: number): number
   1 - eased((now - begunAt - DRAW_GLOW_UNTIL_MS) / (DRAW_GLOW_END_MS - DRAW_GLOW_UNTIL_MS))
 
 /**
- * 光る 1 枚の、PC での持ち上がり方（0〜1）。山札から持ち上がった位置へ直接動くので、着く前から 1 で、光が引く時に
+ * 光る 1 枚の持ち上がり方（0〜1）。山札から持ち上がった位置へ直接動くので、着く前から 1 で、光が引く時に
  * 手札の並びへ戻る。
  */
 export const drawLift = (draw: Pick<TimedDraw, 'begunAt' | 'glows'>, now: number): number => (draw.glows ? fallingAt(draw, now) : 0)

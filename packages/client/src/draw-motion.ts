@@ -57,7 +57,7 @@ export function createDrawMotion({ root, clock, isPhone }: {
       if (hand === null) continue
       const cards = cardsIn(hand)
       const draws = shown.filter(({ player }) => (player === viewer) === (whose === '自分'))
-      paintHand(hand, whose, cards, draws.filter(({ state }) => state !== '着いた'), now, lefts, isPhone())
+      paintHand(hand, whose, cards, draws.filter(({ state }) => state !== '着いた'), now, lefts)
       if (whose === '自分') scroll = isPhone() ? scrolledRow(hand, draws, scroll, now) : undefined
       paintFlights(root, hand, whose, cards, draws, now, isPhone())
     }
@@ -101,16 +101,13 @@ function paintHand(
   draws: readonly ShownDraw[],
   now: number,
   lefts: Map<string, readonly number[]>,
-  phone: boolean,
 ): void {
   const lit = cards.some((card) => card.style.getPropertyValue('--draw-glow') !== '')
   if (draws.some(isOnTheWay)) slideHand(hand, whose, cards, draws, now, lefts)
   else if (hand.classList.contains(MOVING_HAND) || (draws.length === 0 && lit)) settleHand(hand, whose, cards)
   for (const draw of draws) {
-    const glow = drawGlow(draw, now)
-    cards[draw.index]?.style.setProperty('--draw-glow', String(glow))
-    // スマートフォンの段は上下を切り、持ち上げるのも少しだけなので、着いてから光と一緒に持ち上げる。
-    cards[draw.index]?.style.setProperty('--draw-lift', String(phone ? glow : drawLift(draw, now)))
+    cards[draw.index]?.style.setProperty('--draw-glow', String(drawGlow(draw, now)))
+    cards[draw.index]?.style.setProperty('--draw-lift', String(drawLift(draw, now)))
   }
 }
 
@@ -186,7 +183,7 @@ function leftsOf(hand: HTMLElement, count: number): readonly number[] {
 
 /**
  * スマートフォンで、引いたカードの入る右端が段の外にある時に、1 枚目が動く間に右端まで送る。複数枚でも、1 枚目が
- * 着く時に見えているようにするためである。送った後も、右端にある間は右端に留める。光っている間は傾きが戻って段の幅が
+ * 着く時に見えているようにするためである。送った後も、右端にある間は右端に留める。持ち上がっている間は傾かない分だけ段の幅が
  * 縮み、ブラウザが段を手前へ戻すためである。送っている途中でも、送り終えた後でも、指で段を動かした後は触らない。途中でカードが無くなった時（演出を飛ばした時など）は、その場で右端まで送り終える。
  */
 function scrolledRow(hand: HTMLElement, draws: readonly ShownDraw[], scroll: RowScroll | undefined, now: number): RowScroll | undefined {

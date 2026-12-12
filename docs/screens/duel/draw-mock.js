@@ -172,7 +172,7 @@ function paintDrawSide(side, elapsed) {
     side.scrollAt = hand.scrollLeft
     side.scrolled = progress[0] === 1
   } else if (side.scrolled && Math.abs(hand.scrollLeft - Math.min(side.end, end)) <= 1) {
-    // 光っている間は傾きが戻って段の幅が縮むので、右端にある間は右端に留める
+    // 持ち上がっている間は傾かない分だけ段の幅が縮むので、右端にある間は右端に留める
     hand.scrollLeft = end
   }
   side.end = end
@@ -188,8 +188,8 @@ function paintDrawSide(side, elapsed) {
     const falling = 1 - drawEase((elapsed - DRAW_GLOW_UNTIL_MS) / (DRAW_END_MS - DRAW_GLOW_UNTIL_MS))
     const glow = glowing && landed ? Math.min(rising, falling) : 0
     node.style.setProperty('--draw-glow', String(glow))
-    // PC では持ち上がった位置へ直接動かす。スマホでは着いてから光と一緒に持ち上げる
-    node.style.setProperty('--draw-lift', String(phone.matches ? glow : glowing ? falling : 0))
+    // 持ち上がった位置へ直接動かすので、着く前から持ち上げておく
+    node.style.setProperty('--draw-lift', String(glowing ? falling : 0))
     flight.hidden = elapsed < startsAt || landed
     if (flight.hidden) return
     const width = node.offsetWidth

@@ -132,20 +132,27 @@ for (const { width, height, own } of [{ width: 1280, height: 900, own: 7 }, { wi
   })
 }
 
-test('PC で引いたカードは、手札の並びに入らず、持ち上がった位置へ直接動いて、そこで光る', async ({ browser }) => {
-  const { page, board } = await openDuel(browser, 1280, 900)
-  await draw(page, withHands(board, 4, 5), withHands(board, 5, 5, drawPhase(board, board.viewer, 4)))
-  await page.clock.runFor(496)
-  const flight = (await page.locator('.draw-flights .card').boundingBox())!
-  await page.clock.runFor(4)
+for (const { width, height, own } of [{ width: 1280, height: 900, own: 4 }, { width: 375, height: 740, own: 4 }, { width: 375, height: 740, own: 12 }]) {
+  test(`幅 ${width}px で、${own} 枚の手札に引いたカードは、並びに入らず、持ち上がった位置へ直接動いて、そこで光る`, async ({ browser }) => {
+    const { page, board } = await openDuel(browser, width, height)
+    await draw(page, withHands(board, own, 5), withHands(board, own + 1, 5, drawPhase(board, board.viewer, own)))
+    await page.clock.runFor(496)
+    const flight = (await page.locator('.draw-flights .card').boundingBox())!
+    await page.clock.runFor(4)
 
-  // 着いた時も、光りきった時も、光が引き始める時も、同じ位置・同じ大きさのままである。
-  for (const ms of [0, 100, 300, 480]) {
-    await page.clock.runFor(ms)
-    const card = (await page.locator('.card--引いた').boundingBox())!
-    for (const side of ['x', 'y', 'width', 'height'] as const) expect(Math.abs(card[side] - flight[side])).toBeLessThan(1)
-  }
-})
+    // 着いた時も、光りきった時も、光が引き始める時も、同じ位置・同じ大きさのままである。
+    for (const ms of [0, 100, 300, 480]) {
+      await page.clock.runFor(ms)
+      const card = (await page.locator('.card--引いた').boundingBox())!
+      for (const side of ['x', 'y', 'width', 'height'] as const) expect(Math.abs(card[side] - flight[side])).toBeLessThan(1)
+    }
+    expect((await handOf(page, '自分'))[own]!.tilt).toBeCloseTo(0, 1)
+
+    await page.clock.runFor(1200)
+    await expect(page.locator(unsettled)).toHaveCount(0)
+    expect((await handOf(page, '自分'))[own]!.tilt).toBeGreaterThan(1)
+  })
+}
 
 test('光っているカードは、手札に乗せた時と同じ高さと大きさになり、2 秒に並びへ戻る', async ({ browser }) => {
   const { page, board } = await openDuel(browser, 1280, 900)
