@@ -2576,7 +2576,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
     try {
       settleLobbyView()
       const now = clock()
-      const animation = animationAt(timeline, now, prefersReducedMotion())
+      const animation = animationAt(timeline, now, { reducedMotion: prefersReducedMotion(), zonesAsCounts: isPhoneWidth() })
       settleDuelView(animation)
       settlePhoneView(animation)
       // 手の置き直しは 1 度だけ。幅が PC のときは、状態を持っていても渡さず、使いもしない——取り出して捨てることもしない。

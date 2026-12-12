@@ -841,7 +841,7 @@ describe('カードの向きの回転', () => {
     expect(states()).toEqual(['縦', '縦', '縦', '縦'])
   })
 
-  it('スマートフォンでは、エネルギー・スマッシュの枚数と読み上げの名前を、1 枚ずつ順に切り替える', () => {
+  it('スマートフォンでは、エネルギー・スマッシュの枚数と読み上げの名前を、0.5 秒に一度に切り替える', () => {
     asPhone()
     const socket = seated({ opening: BEFORE })
     const labels = (): readonly (string | null)[] =>
@@ -855,12 +855,9 @@ describe('カードの向きの回転', () => {
       'スマッシュゾーン（1、うちフリーズ 1）の一覧を開く',
     ])
 
-    advance(500)
-    expect(counts()).toEqual(['2/1', '0/1'])
-    expect(labels()[0]).toBe('エネルギーゾーン（3、うちフリーズ 1。赤 2、フリーズの赤 1）の一覧を開く')
-    advance(150)
-    expect(counts()).toEqual(['3/0', '0/1'])
-    advance(150)
+    advance(499)
+    expect(counts()).toEqual(['1/2', '0/1'])
+    advance(1)
     expect(counts()).toEqual(['3/0', '1/0'])
     expect(labels()).toEqual(['エネルギーゾーン（3、うちフリーズ 0。赤 3）の一覧を開く', 'スマッシュゾーン（1、うちフリーズ 0）の一覧を開く'])
   })

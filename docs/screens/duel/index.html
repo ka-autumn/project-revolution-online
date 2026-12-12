@@ -2692,7 +2692,7 @@ body {
   <label><input type="checkbox" data-show="show-result">決着（勝利）</label>
   <label><input type="checkbox" data-show="show-result-lose">決着（敗北）</label>
   <label><input type="checkbox" data-show="show-result-draw">決着（引き分け）</label>
-  <label><input type="checkbox" data-show="show-turn-change">ターンの境目（「第3ターン：自分のターン」と、0.5 秒遅れの「リリースフェイズ」。自分のフリーズしたカードが 1 枚ずつ順に回る。スマホのエネルギー・スマッシュは枚数が順に切り替わる）</label>
+  <label><input type="checkbox" data-show="show-turn-change">ターンの境目（「第3ターン：自分のターン」と、0.5 秒遅れの「リリースフェイズ」。自分のフリーズしたカードが 1 枚ずつ順に回る。スマホのエネルギー・スマッシュは、0.5 秒に枚数が一度に切り替わる）</label>
   <label><input type="checkbox" data-show="show-turn-card">1 枚だけ向きが変化する（自分のエネルギーの見本・もちぬいがフリーズする。外すとリリースする）</label>
   <label><input type="checkbox" data-show="show-draw">ドロー（「ドローフェイズ」と、0.5 秒遅れの「〈名前〉を引いた」）</label>
   <label><input type="checkbox" data-show="show-skip">CPU 戦の演出中（右下に「演出を飛ばす」）</label>
@@ -4067,9 +4067,11 @@ function applyTurning() {
   if (turnChange !== wasTurnChange) {
     for (const timer of releaseTimers) clearTimeout(timer)
     for (const node of releasing) setFrozen(node, true, false)
-    // 1 枚目は「リリースフェイズ」の見出しと同じ 0.5 秒。0.15 秒ずつずらし、多い時は 0.6 秒の中に詰める
+    // 1 枚目は「リリースフェイズ」の見出しと同じ 0.5 秒。0.15 秒ずつずらし、多い時は 0.6 秒の中に詰める。スマホの
+    // エネルギー・スマッシュは、ボタンの枚数を 0.5 秒に一度に切り替える
     releaseTimers = !turnChange ? [] : releasing.map((node, at) => {
-      const wait = reducedMotion.matches ? 0 : Math.min(150 * at, (600 * at) / Math.max(releasing.length - 1, 1))
+      const counted = phone.matches && node.closest('.zone--エネルギー, .zone--スマッシュ') !== null
+      const wait = reducedMotion.matches || counted ? 0 : Math.min(150 * at, (600 * at) / Math.max(releasing.length - 1, 1))
       return setTimeout(() => setFrozen(node, false, true), 500 + wait)
     })
   }

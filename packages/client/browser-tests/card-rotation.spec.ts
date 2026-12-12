@@ -259,12 +259,13 @@ for (const width of [1280, 375]) {
     ]
     await page.clock.pauseAt(new Date(Date.now() + 1000))
     await show(page, { ...released, zones: { ...released.zones, [rival]: before.zones[rival] }, log }, board.log.length)
-    // 7 枚なので 0.1 秒ずつずれる。0.7 秒には 3 枚目が回り始めている。
-    await page.clock.runFor(700)
+    // PC では 7 枚なので 0.1 秒ずつずれ、0.7 秒には 3 枚目が回り始めている。スマートフォンの枚数は 0.5 秒に一度に
+    // 切り替わるので、その前に押す。
+    await page.clock.runFor(width === 375 ? 400 : 700)
 
     const zones = ['エネルギーゾーン', 'スマッシュゾーン'].map((zone) => page.locator(`.strip--自分 .zone--${zone}`))
-    for (const zone of zones) {
-      if (width === 375) await expect(zone.locator('.zone__summary')).toHaveAttribute('aria-label', /うちフリーズ 2/)
+    for (const [at, zone] of zones.entries()) {
+      if (width === 375) await expect(zone.locator('.zone__summary')).toHaveAttribute('aria-label', at === 0 ? /うちフリーズ 5/ : /うちフリーズ 2/)
       else await expect(zone.locator('.card--フリーズ')).toHaveCount(2)
     }
 

@@ -86,9 +86,9 @@ const startsOf = (timeline: AnimationTimeline): readonly (readonly [number, numb
   timeline.rotations.map(({ card, startsAt }) => [card, startsAt] as const)
 
 const orientationsAt = (timeline: AnimationTimeline, now: number, reduced = false): readonly Orientation[] =>
-  [...orientedCardsOf(animationAt(timeline, now, reduced).board!).values()].map(({ orientation }) => orientation)
+  [...orientedCardsOf(animationAt(timeline, now, { reducedMotion: reduced }).board!).values()].map(({ orientation }) => orientation)
 
-const turningAt = (timeline: AnimationTimeline, now: number, reduced = false): readonly number[] => [...animationAt(timeline, now, reduced).rotations.keys()]
+const turningAt = (timeline: AnimationTimeline, now: number, reduced = false): readonly number[] => [...animationAt(timeline, now, { reducedMotion: reduced }).rotations.keys()]
 
 /** 4 つのゾーンに、両者のフリーズしたカードとリリース状態のカードを 1 枚ずつ置く。先攻は 1〜8、後攻は 11〜18。 */
 const EVERYWHERE: readonly Placed[] = (['先攻', '後攻'] as const).flatMap((player, side) =>
@@ -192,9 +192,27 @@ describe('リリースフェイズの回転の時刻', () => {
     const timeline = turnStarts(energies(3))
 
     expect(orientationsAt(timeline, 499, true)).toEqual(['フリーズ', 'フリーズ', 'フリーズ'])
-    expect(animationAt(timeline, 499, true).nextChangeAt).toBe(500)
+    expect(animationAt(timeline, 499, { reducedMotion: true }).nextChangeAt).toBe(500)
     expect(orientationsAt(timeline, 500, true)).toEqual(['リリース', 'リリース', 'リリース'])
     expect(turningAt(timeline, 700, true)).toEqual([])
+  })
+
+  it('エネルギー・スマッシュを枚数で表示する時は、その 2 つを 0.5 秒に一度に切り替え、スクエア・トラップは順に回す', () => {
+    const cards = [
+      frozen(1, 'スクエア', '先攻'),
+      frozen(2, 'トラップゾーン', '先攻'),
+      frozen(3, 'エネルギーゾーン', '先攻'),
+      frozen(4, 'エネルギーゾーン', '先攻'),
+      frozen(5, 'スマッシュゾーン', '先攻', { faceDown: true }),
+    ]
+    const timeline = turnStarts(cards)
+    const frameAt = (now: number) => animationAt(timeline, now, { zonesAsCounts: true })
+    const stateAt = (now: number) => [...orientedCardsOf(frameAt(now).board!).values()].map(({ orientation }) => orientation)
+
+    expect(stateAt(499)).toEqual(['フリーズ', 'フリーズ', 'フリーズ', 'フリーズ', 'フリーズ'])
+    expect(stateAt(500)).toEqual(['リリース', 'フリーズ', 'リリース', 'リリース', 'リリース'])
+    expect([...frameAt(500).rotations.keys()]).toEqual([1])
+    expect([...frameAt(650).rotations.keys()]).toEqual([1, 2])
   })
 
   it('追跡の識別子が無い盤面では、回さずに、リリースした盤面をすぐに表示する', () => {

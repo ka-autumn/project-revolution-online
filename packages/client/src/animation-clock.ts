@@ -1,5 +1,5 @@
 import type { Phase, Player, TrackingId, WireLoggedEvent, WirePerspective } from '@revolution/engine'
-import { orientedCardsOf, withFrozenCards } from './card-orientation.js'
+import { isCountedOnPhone, orientedCardsOf, withFrozenCards } from './card-orientation.js'
 import type { CardRotation, OrientedCard } from './card-orientation.js'
 import { cutInViews, nameOf, namesIn } from './view-model.js'
 import type { CutInView } from './view-model.js'
@@ -80,7 +80,7 @@ export interface TimedRotation extends OrientedCard {
   readonly scene: number
   /** 回り始める時刻。 */
   readonly startsAt: number
-  /** 動きを減らす設定の端末で、回さずに向きを切り替える時刻。 */
+  /** 回さない時（`TurningOptions`）に、向きを切り替える時刻。 */
   readonly switchesAt: number
   /**
    * この回転をやめる場面の通し番号。回り終わるより前に、カードの場所・支配者・向きのどれかが変化する場面である。
@@ -404,11 +404,16 @@ export interface AnimationFrame {
   readonly nextChangeAt: number | undefined
 }
 
-/**
- * ある時刻に表示するものを計算する。`reducedMotion` は、端末が動きを減らす設定か。真なら、カードを回さずに向きを
- * 切り替える。
- */
-export function animationAt(timeline: AnimationTimeline, now: number, reducedMotion = false): AnimationFrame {
+/** カードを回さずに向きを切り替える条件。 */
+export interface TurningOptions {
+  /** 端末が動きを減らす設定か。真なら、どのカードも回さない。 */
+  readonly reducedMotion?: boolean
+  /** エネルギー・スマッシュを、カードを並べずに枚数で表示するか（スマートフォン）。真なら、その枚数を一度に切り替える。 */
+  readonly zonesAsCounts?: boolean
+}
+
+/** ある時刻に表示するものを計算する。 */
+export function animationAt(timeline: AnimationTimeline, now: number, options: TurningOptions = {}): AnimationFrame {
   const { scenes } = timeline
   if (scenes.length === 0) {
     return {
@@ -442,7 +447,7 @@ export function animationAt(timeline: AnimationTimeline, now: number, reducedMot
       )
     : []
   const cutIns: ShownCutIn[] = playing ? scene.cutIns.map((view, at) => ({ key: `${scene.serial}:${at}`, view })) : []
-  const turning = turningAt(timeline, scene, now, reducedMotion)
+  const turning = turningAt(timeline, scene, now, options)
 
   // 次に変化する時刻: この場面の中で見出しが出入りする時刻、この場面の終わり、次の場面の始まり、カードの向きが
   // 変化する時刻のうち、最も早いもの。
@@ -471,19 +476,21 @@ function turningAt(
   timeline: AnimationTimeline,
   scene: TimedScene,
   now: number,
-  reducedMotion: boolean,
+  { reducedMotion = false, zonesAsCounts = false }: TurningOptions,
 ): { readonly waiting: ReadonlySet<TrackingId>; readonly rotations: ReadonlyMap<TrackingId, CardRotation>; readonly changesAt: readonly number[] } {
   const waiting = new Set<TrackingId>()
   const rotations = new Map<TrackingId, CardRotation>()
   const changesAt: number[] = []
-  for (const { card, scene: begunIn, startsAt, switchesAt, endsAtScene } of timeline.rotations) {
+  for (const rotation of timeline.rotations) {
+    const { card, scene: begunIn, startsAt, switchesAt, endsAtScene } = rotation
     if (begunIn > scene.serial || (endsAtScene !== undefined && endsAtScene <= scene.serial)) continue
-    const from = reducedMotion ? switchesAt : startsAt
+    const atOnce = reducedMotion || (zonesAsCounts && isCountedOnPhone(rotation))
+    const from = atOnce ? switchesAt : startsAt
     if (now < from) {
       waiting.add(card)
       rotations.delete(card)
       changesAt.push(from)
-    } else if (!reducedMotion && now < startsAt + ROTATION_MS) {
+    } else if (!atOnce && now < startsAt + ROTATION_MS) {
       rotations.set(card, { startedAt: startsAt, elapsed: now - startsAt })
     }
   }

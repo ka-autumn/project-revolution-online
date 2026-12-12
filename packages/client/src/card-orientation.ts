@@ -58,6 +58,11 @@ export function orientedCardsOf(board: WirePerspective): ReadonlyMap<TrackingId,
   return found
 }
 
+/** スマートフォンで、カードを並べずに枚数を表示するゾーン（エネルギー・スマッシュ。ADR-0034）にあるカードか。 */
+export function isCountedOnPhone({ place }: OrientedCard): boolean {
+  return place.startsWith('エネルギーゾーン:') || place.startsWith('スマッシュゾーン:')
+}
+
 /** `frozen` のカードだけをフリーズの向きにした盤面。 */
 export function withFrozenCards(board: WirePerspective, frozen: ReadonlySet<TrackingId>): WirePerspective {
   const isFrozen = (id: TrackingId | undefined): boolean => id !== undefined && frozen.has(id)
