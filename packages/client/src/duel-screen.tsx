@@ -4,8 +4,9 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 
 import { applyBoardTabStops, listenBoardKeyboard } from './board-keyboard.js'
 import type { BoardPicking } from './board-picking.js'
+import type { ShownDraw } from './card-draw.js'
 import type { CardRotation } from './card-orientation.js'
-import { BoardGrid, CardRotationsContext, Drawer, Hand, MakerCatalogContext, PlayerPanel, Procedure } from './duel-board.js'
+import { BoardGrid, CardRotationsContext, DrawFlights, Drawer, Hand, MakerCatalogContext, PlayerPanel, Procedure } from './duel-board.js'
 import type { ListZone } from './duel-board.js'
 import { DetailPanel, LogPanel, Peek, Phases, newDetailStore, phoneTurnLine } from './duel-side.js'
 import type { DetailStore, PeekProps } from './duel-side.js'
@@ -49,6 +50,7 @@ const KEEPS_PICKING = [
 
 /** 回っているカードが無い時の値。描き直すたびに作成すると、盤面の部品が毎回描き直しになる。 */
 const NO_ROTATIONS: ReadonlyMap<TrackingId, CardRotation> = new Map()
+const NO_DRAWS: readonly ShownDraw[] = []
 
 /** 押されたものが、カードを選んでいる間の「押せるもの」か。そうなら選びかけを外さない。 */
 function keepsPicking(target: EventTarget | null): boolean {
@@ -72,6 +74,8 @@ export interface DuelScreenProps {
   readonly animating?: boolean | undefined
   /** いま向きが回っている盤面のカード（`animation-clock.ts` の `AnimationFrame`）。 */
   readonly rotations?: ReadonlyMap<TrackingId, CardRotation> | undefined
+  /** 山札から手札へ動いているカードと、着いて光っているカード。 */
+  readonly draws?: readonly ShownDraw[] | undefined
   /**
    * 流れている演出を飛ばす（ADR-0083）。渡した時だけ、左の列の先頭に「演出を飛ばす」のボタンを置く（画面では
    * 右下に浮かぶ）。CPU とのデュエルの演出の間だけ渡す。
@@ -343,12 +347,23 @@ export function DuelScreen(props: DuelScreenProps) {
     </aside>
   )
 
-  const ownHand = <Hand key="own-hand" whose="自分" hand={zoneOf(view.own, '手札')} picking={props.picking} phone={phoneMode} />
-  const opponentHand = <Hand key="opponent-hand" whose="相手" hand={zoneOf(view.opponent, '手札')} picking={props.picking} phone={phoneMode} />
+  const draws = props.draws ?? NO_DRAWS
+  const handOf = (side: SideView) => (
+    <Hand
+      key={side.whose === '自分' ? 'own-hand' : 'opponent-hand'}
+      whose={side.whose}
+      hand={zoneOf(side, '手札')}
+      draws={draws.filter(({ player }) => player === side.player)}
+      picking={props.picking}
+      phone={phoneMode}
+    />
+  )
+  const ownHand = handOf(view.own)
+  const opponentHand = handOf(view.opponent)
   const procedure = <Procedure key="procedure" battle={view.battle} smashJudgments={view.smashJudgments} />
   const board = (
     <CardRotationsContext.Provider key="board" value={props.rotations ?? NO_ROTATIONS}>
-      <BoardGrid view={view} picking={props.picking} onOpenPile={props.onOpenPile} keyboard={props.clickMode} phone={phoneMode} />
+      <BoardGrid view={view} draws={draws} picking={props.picking} onOpenPile={props.onOpenPile} keyboard={props.clickMode} phone={phoneMode} />
     </CardRotationsContext.Provider>
   )
   // クリックモードでは、自分の手札を盤面より先に置く。キーボードでたどる順を、手札 → 盤面にするため
@@ -406,6 +421,7 @@ export function DuelScreen(props: DuelScreenProps) {
           <p key="phone-turn" class="phone-only phone-turn">{phoneTurnLine(view)}</p>,
           right,
         ]}
+        {draws.some(({ state }) => state === '移動中') && <DrawFlights key="flights" draws={draws} viewer={view.own.player} />}
         {props.overlay}
         {props.viewingPile}
         {props.choosePicker}

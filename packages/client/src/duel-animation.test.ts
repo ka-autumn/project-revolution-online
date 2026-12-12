@@ -945,3 +945,169 @@ describe('カードの向きの回転', () => {
     expect(root.querySelector('.card--回転中')).toBeNull()
   })
 })
+
+describe('カードを引いた時の移動と光', () => {
+  const READY = boardOf([...OPENING])
+  const TO_DRAW = moved(at(2, '先攻', 'リリースフェイズ'), at(2, '先攻', 'ドローフェイズ'))
+  const handed = (board: WirePerspective, own: readonly string[], opponent: readonly number[], decks = 10): WirePerspective => {
+    const unseen = (trackingId?: number) => ({ kind: '見えていない', orientation: 'リリース', ...(trackingId === undefined ? {} : { trackingId }) }) as const
+    const library = Array.from({ length: decks }, () => unseen())
+    const zones = [
+      ['先攻', '手札', own.map((id) => ({ kind: '見えている', instance: instance(id, '先攻') }) as const)],
+      ['後攻', '手札', opponent.map((id) => unseen(id))],
+      ['先攻', '山札', library],
+      ['後攻', '山札', library],
+    ] as const
+    return zones.reduce<WirePerspective>((made, [player, zone, cards]) => withZone(made, player, zone, cards), board)
+  }
+  const BEFORE = handed(READY, ['あ', 'い'], [1, 2])
+  const OWN_DRAW = handed(boardOf([...OPENING, TO_DRAW, { kind: 'カードを引いた', player: '先攻', card: 'う' }]), ['あ', 'い', 'う'], [1, 2], 9)
+  const OPPONENT_DRAW = handed(boardOf([...OPENING, moved(at(2, '後攻', 'リリースフェイズ'), at(2, '後攻', 'ドローフェイズ')), { kind: 'カードを引いた', player: '後攻', card: undefined }]), ['あ', 'い'], [1, 2, 3], 9)
+  const drawn = (board: WirePerspective): ToClient => boardMessage(board, { phaseBreaks: [], animateFrom: OPENING.length })
+
+  const flights = (): readonly HTMLElement[] => [...root.querySelectorAll<HTMLElement>('.draw-flights__card')]
+  const cards = (whose: '自分' | '相手'): readonly HTMLElement[] => [...root.querySelectorAll<HTMLElement>(`.hand--${whose} > .card`)]
+  const handLabel = (whose: '自分' | '相手') => root.querySelector(`.hand--${whose} .hand__label`)?.textContent
+  const deckLabel = (): string | null | undefined => root.querySelector('.zone--山札[data-region="own"] .zone__title')?.textContent
+  /** 動きかけ・光りかけの状態が、手札にも層にも残っていない。 */
+  const expectSettled = (): void => {
+    expect(root.querySelector('.draw-flights, .card--着く前, .card--引いた, .hand--動いている')).toBeNull()
+    for (const card of [...cards('自分'), ...cards('相手')]) {
+      expect(card.style.translate).toBe('')
+      expect(card.style.getPropertyValue('--draw-glow')).toBe('')
+    }
+  }
+
+  it('自分が引いた 1 枚は、着くまで手札に見えず、押せず、フォーカスできず、名前も無い。着くと表向きで光り、2 秒に戻る', () => {
+    const socket = seated({ opening: BEFORE })
+    socket.receive(drawn(OWN_DRAW))
+
+    expect(flights()).toHaveLength(1)
+    expect(flights()[0]!.querySelector('.card--back')).not.toBeNull()
+    expect(flights()[0]!.textContent).toBe('')
+    const arriving = cards('自分')[2]!
+    expect(arriving.matches('.card--着く前[aria-hidden="true"]')).toBe(true)
+    expect(['data-card-id', 'tabindex', 'aria-label', 'role'].filter((name) => arriving.hasAttribute(name))).toEqual([])
+    expect(handLabel('自分')).toBe('自分の手札（2）')
+    expect(deckLabel()).toBe('山札（9）')
+
+    advance(500)
+    expect(flights()).toEqual([])
+    expect(cards('自分')[2]).toBe(arriving)
+    expect(arriving.dataset.cardId).toBe('う')
+    expect(arriving.matches('.card--引いた:not(.card--着く前)')).toBe(true)
+    expect(handLabel('自分')).toBe('自分の手札（3）')
+
+    advance(1500)
+    expectSettled()
+    expect(waiting()).toBe(false)
+  })
+
+  it('相手が引いた 1 枚は、裏向きのまま着き、光らない。途中の要素から、どのカードかは分からない（#95）', () => {
+    const socket = seated({ opening: BEFORE })
+    socket.receive(drawn(OPPONENT_DRAW))
+
+    expect(flights()).toHaveLength(1)
+    expect(flights()[0]!.innerHTML).toBe('<div class="card card--back"><div class="card__face"></div></div>')
+    expect(handLabel('相手')).toBe('相手の手札（2）')
+
+    advance(500)
+    expectSettled()
+    expect(handLabel('相手')).toBe('相手の手札（3）')
+  })
+
+  it('プランゾーンのカードは、相手が引いた時も表向きのまま動き、着くと裏向きになる（総合ルール 第2部 第21章 3-1・3-3）', () => {
+    const plan = [{ kind: '見えている', instance: instance('プランの札', '後攻') }] as const
+    const board = { ...OPPONENT_DRAW, log: logged([...OPENING, moved(at(2, '後攻', 'リリースフェイズ'), at(2, '後攻', 'ドローフェイズ')), { kind: 'カードを引いた', player: '後攻', card: 'プランの札' }]) }
+    const socket = seated({ opening: withZone(BEFORE, '後攻', 'プランゾーン', plan) })
+    socket.receive(drawn(board))
+
+    expect(flights()[0]!.textContent).toContain('テスト・プランの札')
+    expect(flights()[0]!.querySelector('[data-card-id], [tabindex]')).toBeNull()
+    expect(banners()).toContain('ドローフェイズ')
+
+    advance(500)
+    expect(banners()).toContain('相手がカードを1枚引いた')
+    expectSettled()
+    expect(root.querySelector('.hand--相手')!.textContent).not.toContain('テスト・プランの札')
+  })
+
+  it('デュエル開始の初手は、1 枚ずつ山札から減り、手札の枚数が増える。光らない', () => {
+    close = mount(root, { url: 'ws://localhost:1', signInUrl: 'http://localhost:1/sign-in', participant: 'じぶん' })
+    const socket = FakeSocket.latest!
+    socket.opened()
+    socket.receive({ kind: '席についた', seat: '先攻', room: 'あいことば', opponent: { kind: 'CPU' }, own: 'わたし' })
+    const dealt = handed(boardOf([OPENING[0]!]), ['あ', 'い', 'う', 'え', 'お'], [1, 2, 3, 4, 5], 55)
+    socket.receive({ ...boardMessage(dealt, { phaseBreaks: [], animateFrom: 0 }), beforeDealing: handed(boardOf([]), [], [], 60) } as ToClient)
+
+    expect([handLabel('自分'), handLabel('相手'), deckLabel()]).toEqual(['自分の手札（0）', '相手の手札（0）', '山札（59）'])
+    expect(flights()).toHaveLength(2)
+
+    advance(600)
+    expect([handLabel('自分'), handLabel('相手'), deckLabel()]).toEqual(['自分の手札（1）', '相手の手札（1）', '山札（56）'])
+    expect(root.querySelector('.card--引いた')).toBeNull()
+
+    advance(700)
+    expect([handLabel('自分'), handLabel('相手'), deckLabel()]).toEqual(['自分の手札（5）', '相手の手札（5）', '山札（55）'])
+    expectSettled()
+  })
+
+  it('途中の無関係な描き直しでも、タブが裏に回っていた時も、時計どおりの続きになる', () => {
+    const socket = seated({ opening: BEFORE })
+    socket.receive(drawn(OWN_DRAW))
+    const [flight] = flights()
+
+    advance(200)
+    socket.receive({ kind: '画面の好み', preferences: { skipAnimations: false } })
+    expect(flights()).toEqual([flight])
+
+    now += 500
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(flights()).toEqual([])
+    expect(root.querySelectorAll('.card--引いた')).toHaveLength(1)
+  })
+
+  it('移動の途中と光っている途中で、飛ばした時・巻き戻した時・入り直した時は、すぐに最後の盤面になる', () => {
+    const stops: readonly ((socket: FakeSocket) => void)[] = [
+      () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', bubbles: true })),
+      (socket) => socket.receive(boardMessage(handed(boardOf([OPENING[0]!]), ['あ'], [1]), { phaseBreaks: [], animateFrom: 1 })),
+      (socket) => {
+        socket.receive({ kind: '席についた', seat: '先攻', room: 'あいことば', opponent: { kind: 'CPU' }, own: 'わたし' })
+        socket.receive(boardMessage(OWN_DRAW, { animateFrom: OWN_DRAW.log.length }))
+      },
+    ]
+    for (const stop of stops) {
+      for (const after of [200, 900]) {
+        const socket = seated({ opening: BEFORE })
+        socket.receive(drawn(OWN_DRAW))
+        advance(after)
+        expect(root.querySelector('.hand--動いている')).not.toBeNull()
+
+        stop(socket)
+        expectSettled()
+        close?.()
+      }
+    }
+  })
+
+  it('「演出を表示しない」を有効にした CPU とのデュエルと、動きを減らす設定の端末では、すぐに手札へ並べる', () => {
+    const hidden = seated({ opening: BEFORE })
+    hidden.receive({ kind: '画面の好み', preferences: { skipAnimations: true } })
+    hidden.receive(drawn(OWN_DRAW))
+    expect(handLabel('自分')).toBe('自分の手札（3）')
+    expectSettled()
+    close?.()
+
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)',
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+    }))
+    const reduced = seated({ opening: BEFORE })
+    reduced.receive(drawn(OWN_DRAW))
+    expect(handLabel('自分')).toBe('自分の手札（3）')
+    expect(cards('自分')[2]!.dataset.cardId).toBe('う')
+    expect(root.querySelector('.draw-flights__card, .card--着く前, .card--引いた, .hand--動いている')).toBeNull()
+  })
+})

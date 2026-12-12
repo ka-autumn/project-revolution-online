@@ -1,8 +1,8 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import type { Orientation, WireChoice, WirePerspective } from '@revolution/engine'
-import { join, releasePlayers } from './players.js'
-import { SCENARIO_SERVER } from './servers.js'
+import { openDuel, show } from './delivered-board.js'
+import { releasePlayers } from './players.js'
 
 /*
  * 対戦画面のカードの向きの回転と、エネルギー・スマッシュの並び（ADR-0080、対戦画面の仕様書）。枚数と向きを好きに
@@ -10,65 +10,6 @@ import { SCENARIO_SERVER } from './servers.js'
  */
 
 test.afterEach(releasePlayers)
-
-declare global {
-  interface Window {
-    /** 対戦サーバから届いたものとして、メッセージを画面に渡す。 */
-    deliver: (message: unknown) => void
-    /** 画面が対戦サーバへ送ったメッセージ。 */
-    sent: string[]
-  }
-}
-
-/** CPU 戦を始め、演出が済んでサーバから何も届かなくなった所で、自分の優先権の盤面を返す。 */
-async function startDuel(page: Page): Promise<WirePerspective> {
-  await page.getByRole('button', { name: 'CPUと対戦する' }).click()
-  await expect(page.locator('.duel')).toBeVisible()
-  await expect(async () => {
-    if ((await page.locator('.skip-animation').count()) > 0) await page.keyboard.press('s')
-    await expect(page.locator('.actions__list button').first()).toBeVisible({ timeout: 500 })
-  }).toPass()
-  const boards = await page.evaluate(() =>
-    window.handled.map((data) => JSON.parse(data) as { kind: string; perspective?: unknown }).filter(({ kind }) => kind === '盤面'),
-  )
-
-  return boards.at(-1)!.perspective as WirePerspective
-}
-
-async function openDuel(browser: Parameters<typeof join>[0], width: number, height: number): Promise<{ page: Page; board: WirePerspective }> {
-  const page = await join(browser, SCENARIO_SERVER, {
-    viewport: { width, height },
-    prepare: async (opened) => {
-      // 対戦の途中で画面の時計を差し替えると、経過時間の起点がずれて、済んだ演出が途中に戻る。開く前に差し替える。
-      await opened.clock.install()
-      await opened.addInitScript(() => {
-        const Original = window.WebSocket
-        window.sent = []
-        window.WebSocket = class extends Original {
-          constructor(url: string | URL, protocols?: string | string[]) {
-            super(url, protocols)
-            // 差し替えた盤面を届けた後は、サーバからの続きを画面に渡さない。元の盤面に戻ってしまうためである。
-            let replaced = false
-            this.addEventListener('message', (event) => {
-              if (replaced && event.isTrusted) event.stopImmediatePropagation()
-            })
-            window.deliver = (message) => {
-              replaced = true
-              this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(message) }))
-            }
-          }
-
-          override send(data: string): void {
-            window.sent.push(data)
-            super.send(data)
-          }
-        }
-      })
-    },
-  })
-
-  return { page, board: await startDuel(page) }
-}
 
 /** 両者のエネルギーとスマッシュを、渡した向きの並びに差し替えた盤面。 */
 function withOriented(board: WirePerspective, energies: readonly Orientation[], smashes: readonly Orientation[]): WirePerspective {
@@ -88,10 +29,6 @@ function withOriented(board: WirePerspective, energies: readonly Orientation[], 
 }
 
 const all = (count: number, orientation: Orientation): readonly Orientation[] => Array.from({ length: count }, () => orientation)
-
-async function show(page: Page, perspective: WirePerspective, animateFrom = perspective.log.length): Promise<void> {
-  await page.evaluate((message) => window.deliver(message), { kind: '盤面', perspective, phaseBreaks: [], animateFrom, actions: [] })
-}
 
 /** カードの位置（枠の左端）と、面の左右の端・置き場の枠の左右の端。 */
 function layoutOf(page: Page, zone: 'エネルギーゾーン' | 'スマッシュゾーン', whose: '自分' | '相手') {

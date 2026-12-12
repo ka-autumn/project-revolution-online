@@ -1,0 +1,224 @@
+import type { Player } from '@revolution/engine'
+
+import { drawEndsAt, drawGlow, drawProgress, fanOf, isOnTheWay } from './card-draw.js'
+import type { ShownDraw } from './card-draw.js'
+
+/*
+ * 引いたカードの移動と光を画面に塗る（ADR-0080、対戦画面の仕様書の「カードを引いた時の移動と光」）。
+ *
+ * 部品（`duel-board.tsx`）が置くのは、着いた後の並びの手札と、動いているカードの要素だけである。途中の位置・傾き・
+ * 光の強さは、描き直すたびと `requestAnimationFrame` のたびに、時計の時刻から計算して、要素のスタイルに設定する。
+ * 進み具合を溜めないので、途中で描き直しても、タブが裏に回っていても、時計どおりの位置になる。
+ */
+
+/** 動いているカードの要素の属性（`data-flight`）。値は `ShownDraw` の `key`。 */
+export const FLIGHT_ATTRIBUTE = 'flight'
+/** 動いている間の手札。塗った値がそのまま見えるように、カードの `transition` を止める（`hand-layout.css`）。 */
+const MOVING_HAND = 'hand--動いている'
+
+type Whose = '自分' | '相手'
+
+export interface DrawMotion {
+  /** 描き直した後に、今の時刻の状態を塗る。動いているカードがある間は、自分で塗り続ける。 */
+  readonly show: (draws: readonly ShownDraw[], viewer: Player | undefined) => void
+  /** 画面の大きさが変化した時に、塗り直す。 */
+  readonly repaint: () => void
+  readonly stop: () => void
+}
+
+/** スマートフォンの自分の手札の段を、右端まで送っている途中の状態。 */
+interface RowScroll {
+  /** 一緒に引いたカードの動き始める時刻。別の時に引いたカードと見分ける。 */
+  readonly begunAt: number
+  readonly from: number
+  /** 送り終えたか。 */
+  readonly done: boolean
+  /** 前に塗った時の右端の位置。 */
+  readonly end: number
+}
+
+export function createDrawMotion({ root, clock, isPhone }: {
+  readonly root: HTMLElement
+  readonly clock: () => number
+  readonly isPhone: () => boolean
+}): DrawMotion {
+  let shown: readonly ShownDraw[] = []
+  let viewer: Player | undefined
+  let frame: number | undefined
+  let scroll: RowScroll | undefined
+  const lefts = new Map<string, readonly number[]>()
+
+  const paint = (): void => {
+    const now = clock()
+    for (const whose of ['自分', '相手'] as const) {
+      const hand = root.querySelector<HTMLElement>(`.duel .hand--${whose}`)
+      if (hand === null) continue
+      const draws = shown.filter(({ player }) => (player === viewer) === (whose === '自分'))
+      paintHand(hand, whose, draws.filter(({ state }) => state !== '着いた'), now, lefts)
+      if (whose === '自分') scroll = isPhone() ? scrolledRow(hand, draws, scroll, now) : undefined
+      paintFlights(root, hand, whose, draws, now, isPhone())
+    }
+    if (root.querySelector('.duel') === null) scroll = undefined
+  }
+  const cancel = (): void => {
+    if (frame !== undefined) cancelAnimationFrame(frame)
+    frame = undefined
+  }
+  const run = (): void => {
+    cancel()
+    paint()
+    const now = clock()
+    if (shown.some((draw) => draw.state !== '着いた' && now < drawEndsAt(draw))) frame = requestAnimationFrame(run)
+  }
+
+  return {
+    show: (draws, by) => {
+      shown = draws
+      viewer = by
+      // 幅は文字の大きさなどでも変化するので、測った位置を使い回すのは、次に描き直すまでにする。
+      lefts.clear()
+      run()
+    },
+    repaint: () => {
+      lefts.clear()
+      run()
+    },
+    stop: cancel,
+  }
+}
+
+/** 手札のカード 1 枚ごとの位置・傾き・下がり方と、光の強さを塗る。`draws` が空なら、並べ終わった状態に戻す。 */
+function paintHand(hand: HTMLElement, whose: Whose, draws: readonly ShownDraw[], now: number, lefts: Map<string, readonly number[]>): void {
+  const cards = cardsIn(hand)
+  if (draws.length === 0) {
+    if (hand.classList.contains(MOVING_HAND)) settleHand(hand, whose, cards)
+    return
+  }
+
+  hand.classList.add(MOVING_HAND)
+  // 動いているカードは、進んだ分だけ場所を取る。枚数が端数の間は、前後の枚数の並びの間に置く。
+  const count = draws.filter(isOnTheWay).reduce((sum, draw) => sum - 1 + drawProgress(draw, now), cards.length)
+  const measured = (cardCount: number): readonly number[] => {
+    const found = lefts.get(`${whose}:${cardCount}`)
+    if (found !== undefined) return found
+    const positions = leftsOf(hand, cardCount)
+    lefts.set(`${whose}:${cardCount}`, positions)
+    return positions
+  }
+  cards.forEach((card, at) => {
+    const among = Math.max(count, at + 1)
+    const fewer = Math.floor(among)
+    const left = mix(measured(fewer)[at] ?? 0, measured(Math.ceil(among))[at] ?? 0, among - fewer)
+    setFan(card, whose, at, among)
+    card.style.setProperty('--fan-n', String(among))
+    card.style.translate = `${left - (measured(cards.length)[at] ?? 0)}px 0`
+  })
+  for (const draw of draws) cards[draw.index]?.style.setProperty('--draw-glow', String(drawGlow(draw, now)))
+}
+
+/** 並べ終わった状態に戻す。`transition` を止めたまま戻して、途中の位置から動いて見えないようにする。 */
+function settleHand(hand: HTMLElement, whose: Whose, cards: readonly HTMLElement[]): void {
+  cards.forEach((card, at) => {
+    setFan(card, whose, at, cards.length)
+    for (const name of ['translate', '--fan-n', '--draw-glow']) card.style.removeProperty(name)
+  })
+  // ここで並べ直させないと、ブラウザは途中の値から `transition` を始める。
+  void hand.offsetWidth
+  hand.classList.remove(MOVING_HAND)
+}
+
+function setFan(card: HTMLElement, whose: Whose, at: number, count: number): void {
+  const { tilt, drop } = fanOf(whose, at, count)
+  card.style.setProperty('--r', `${tilt}deg`)
+  card.style.setProperty('--y', `${drop}rem`)
+}
+
+const cardsIn = (hand: HTMLElement): readonly HTMLElement[] => [...hand.querySelectorAll<HTMLElement>(':scope > .card')]
+
+const mix = (from: number, to: number, at: number): number => from + (to - from) * at
+
+/**
+ * `count` 枚の手札を並べた時の、1 枚ごとの左端。重なり方は `style.css` が枚数と幅から決定するので、同じ計算を
+ * ここに書かず、見えない手札を同じ場所に一瞬だけ並べて測る。
+ */
+function leftsOf(hand: HTMLElement, count: number): readonly number[] {
+  const ghost = hand.cloneNode(false) as HTMLElement
+  ghost.style.cssText += `;position:absolute;visibility:hidden;box-sizing:border-box;width:${hand.offsetWidth}px;--n:${count}`
+  const label = Object.assign(document.createElement('span'), { className: 'hand__label' })
+  const cards = Array.from({ length: count }, () => Object.assign(document.createElement('div'), { className: 'card' }))
+  ghost.append(label, ...cards)
+  hand.after(ghost)
+  // `offsetLeft` は整数に丸められて、動き始めと終わりに 1px 近くずれる。
+  const { left } = ghost.getBoundingClientRect()
+  const positions = cards.map((card) => card.getBoundingClientRect().left - left)
+  ghost.remove()
+
+  return positions
+}
+
+/**
+ * スマートフォンで、引いたカードの入る右端が段の外にある時に、カードが動く間に右端まで送る。送った後も、
+ * 右端にある間は右端に留める。光っている間は傾きが戻って段の幅が縮み、ブラウザが段を手前へ戻すためである。指で段を
+ * 動かした後は触らない。途中でカードが無くなった時（演出を飛ばした時など）は、その場で右端まで送り終える。
+ */
+function scrolledRow(hand: HTMLElement, draws: readonly ShownDraw[], scroll: RowScroll | undefined, now: number): RowScroll | undefined {
+  const end = Math.max(hand.scrollWidth - hand.clientWidth, 0)
+  if (draws.length === 0) {
+    if (scroll !== undefined && (scroll.done ? staysAtEnd(hand, scroll, end) : end > scroll.from)) hand.scrollLeft = end
+    return undefined
+  }
+
+  const begunAt = Math.max(...draws.map((draw) => draw.begunAt))
+  const current = scroll?.begunAt === begunAt ? scroll : { begunAt, from: hand.scrollLeft, done: false, end }
+  if (current.done) {
+    if (!staysAtEnd(hand, current, end)) return { ...current, end: Number.NaN }
+    hand.scrollLeft = end
+    return { ...current, end }
+  }
+
+  const together = draws.filter((draw) => draw.begunAt === begunAt)
+  const arriving = together.reduce((last, draw) => (draw.startsAt > last.startsAt ? draw : last))
+  const progress = arriving.state === '着いた' ? 1 : drawProgress(arriving, now)
+  if (end > current.from) hand.scrollLeft = mix(current.from, end, progress)
+
+  return { ...current, done: progress === 1, end }
+}
+
+/** 段が、前に塗った時の右端（幅が縮んでいれば、今の右端）から動かされていないか。 */
+const staysAtEnd = (hand: HTMLElement, scroll: RowScroll, end: number): boolean => Math.abs(hand.scrollLeft - Math.min(scroll.end, end)) <= 1
+
+/** 動いているカードを、山札と、手札の入る位置の間に置く。 */
+function paintFlights(root: HTMLElement, hand: HTMLElement, whose: Whose, draws: readonly ShownDraw[], now: number, phone: boolean): void {
+  const flights = [...root.querySelectorAll<HTMLElement>(`[data-${FLIGHT_ATTRIBUTE}]`)]
+  const moving = draws.flatMap((draw) => {
+    const flight = flights.find((each) => each.dataset[FLIGHT_ATTRIBUTE] === draw.key)
+    const target = cardsIn(hand)[draw.index]
+    return flight === undefined || target === undefined ? [] : [{ draw, flight, target }]
+  })
+  if (moving.length === 0) return
+
+  const region = whose === '自分' ? 'own' : 'opp'
+  const deck = root.querySelector<HTMLElement>(`.zone--山札[data-region="${region}"] .pile > :is(.card, .zone__empty)`)?.getBoundingClientRect()
+  if (deck === undefined) return
+  const row = hand.getBoundingClientRect()
+  for (const { draw, flight, target } of moving) {
+    const progress = drawProgress(draw, now)
+    const width = target.offsetWidth
+    const box = target.getBoundingClientRect()
+    const middle = box.left + box.width / 2
+    // スマートフォンの段は左右を切るので、段の外の行き先へは、段の端まで動かす。
+    const x = mix(deck.left + deck.width / 2, phone ? Math.min(Math.max(middle, row.left), row.right) : middle, progress)
+    const y = mix(deck.top + deck.height / 2, box.top + box.height / 2, progress)
+    const scale = mix(deck.width / (width || 1), 1, progress)
+    flight.style.setProperty('--flight-width', `${width}px`)
+    flight.style.transform =
+      `translate(${x}px, ${y}px) rotate(${tiltOf(target) * progress}deg) scale(${scale}) ` +
+      `translate(${-width / 2}px, ${-target.offsetHeight / 2}px)`
+  }
+}
+
+/** 手札に並ぶカードの、今の傾き（度）。傾きの上限は `style.css` が決定するので、並べた結果から取得する。 */
+function tiltOf(card: HTMLElement): number {
+  const matrix = /^matrix\(([^,]+),([^,]+)/.exec(getComputedStyle(card).transform)
+  return matrix === null ? 0 : (Math.atan2(Number(matrix[2]), Number(matrix[1])) * 180) / Math.PI
+}

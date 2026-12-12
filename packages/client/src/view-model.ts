@@ -547,6 +547,14 @@ export function visibleCardViewsIn(board: WirePerspective): ReadonlyMap<CardId, 
 }
 
 /**
+ * 山札から手札へ表向きのまま動いているカード（プランゾーンにあったカード）。切り替えた後の盤面には、相手の手札の
+ * カードの面が無いので、盤面ではなく、引く前の盤面から取得した 1 枚で作成する。
+ */
+export function drawnCardView(instance: WireCardInstance, viewer: Player): CardView {
+  return faceUpView(instance, viewer)
+}
+
+/**
  * 選択の要求が見せる一覧の 1 枚（ADR-0041）。表側が見えているカードで、選べるなら候補の番号を持つ。
  * 見えるだけのカードは `candidate` が無い。
  */

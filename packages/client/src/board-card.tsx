@@ -50,7 +50,8 @@ export interface BoardCardProps {
   readonly locked?: boolean | undefined
   /** 枠の要素に付けるカスタムプロパティ（手札の扇の傾きなど）。 */
   readonly style?: Readonly<Record<string, string>> | undefined
-  /** 絵だけの飾りにする。識別子・読み上げの名前・フォーカスの止まる先を持たない（スマートフォンの帯の絵）。 */
+  /** 絵だけの飾りにする。識別子・読み上げの名前・フォーカスの止まる先を持たない（スマートフォンの帯の絵、引いて手札に着く前の
+   * カード）。押せるカードにも使わない。 */
   readonly decorative?: boolean | undefined
   /** 向きが回っている途中なら、その回転（ADR-0080）。盤面のカードにだけ渡す。 */
   readonly rotation?: CardRotation | undefined
@@ -100,7 +101,7 @@ export function BoardCard(props: BoardCardProps) {
       <div
         class={classesOf(base, extraClasses)}
         style={style}
-        aria-label={labelWhileLocked(spoken, locked)}
+        {...(decorative === true ? { 'aria-hidden': 'true' as const } : { 'aria-label': labelWhileLocked(spoken, locked) })}
         // 押せる裏向きのカードは、キーボードでも押せる（ADR-0033）。
         {...(onHidden === undefined
           ? {}
