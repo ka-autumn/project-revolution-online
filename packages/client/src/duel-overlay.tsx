@@ -7,14 +7,21 @@ import type { ResultView } from './view-model.js'
  * 盤面の上に重ねる演出と決着の層の部品（#96・#104・ADR-0027・ADR-0078・ADR-0080）。
  */
 
-/** 決着。画面全体を暗くし、光条を背負った大きな文字と帯で表示する（ADR-0027）。 */
+/** 決着。画面全体を暗くし、光条を背負った大きな文字と帯で表示し、帯の下に敗北の条件を添える（ADR-0027・ADR-0082）。 */
 function Result({ result }: { readonly result: ResultView }) {
   return (
     <div class={`result result--${result.kind}`}>
-      <div class="result__burst" aria-hidden="true" />
       <div class="result__ribbon">
+        <div class="result__burst" aria-hidden="true" />
         <p class="result__label">{result.label}</p>
       </div>
+      {result.reasons.length > 0 && (
+        <ul class="result__reasons">
+          {result.reasons.map((reason) => (
+            <li class="result__reason">{reason}</li>
+          ))}
+        </ul>
+      )}
     </div>
   )
 }

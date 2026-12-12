@@ -804,12 +804,12 @@ describe('プレイヤーの様子', () => {
     [
       '勝った',
       { kind: '勝利', winner: '先攻', defeats: [{ player: '後攻', conditions: ['スマッシュ'] }] },
-      { label: '勝ち', kind: '勝利' },
+      { label: '勝利', kind: '勝利', reasons: ['相手のスマッシュが 7 枚以上になった'] },
     ],
     [
       '負けた',
       { kind: '勝利', winner: '後攻', defeats: [{ player: '先攻', conditions: ['山札'] }] },
-      { label: '負け', kind: '敗北' },
+      { label: '敗北', kind: '敗北', reasons: ['自分の山札が 0 枚になった'] },
     ],
     [
       '引き分けた',
@@ -820,10 +820,38 @@ describe('プレイヤーの様子', () => {
           { player: '後攻', conditions: ['スマッシュ', '山札'] },
         ],
       },
-      { label: '引き分け', kind: '引き分け' },
+      {
+        label: '引き分け',
+        kind: '引き分け',
+        reasons: ['自分の山札が 0 枚になった', '相手のスマッシュが 7 枚以上になり、山札も 0 枚になった'],
+      },
     ],
   ] as const)('%sことが出る', (_, result, expected) => {
     expect(boardView({ ...emptyBoard('先攻'), result }).result).toEqual(expected)
+  })
+
+  // 総合ルール 第3部 第3章 4。`defeats` は先攻・後攻の順で届く。
+  it('引き分けの敗北の条件は、後攻から見ても自分の分が先になる', () => {
+    const result = {
+      kind: '引き分け',
+      defeats: [
+        { player: '先攻', conditions: ['山札'] },
+        { player: '後攻', conditions: ['スマッシュ', '山札'] },
+      ],
+    } as const
+
+    expect(boardView({ ...emptyBoard('後攻'), result }).result?.reasons).toEqual([
+      '自分のスマッシュが 7 枚以上になり、山札も 0 枚になった',
+      '相手の山札が 0 枚になった',
+    ])
+  })
+
+  it('敗北の条件が届かなければ（古いサーバ）、勝敗だけになる', () => {
+    expect(boardView({ ...emptyBoard('先攻'), result: { kind: '勝利', winner: '先攻' } }).result).toEqual({
+      label: '勝利',
+      kind: '勝利',
+      reasons: [],
+    })
   })
 
   it('決着していなければ、結果は出ない', () => {
@@ -1382,7 +1410,31 @@ describe('操作ログ', () => {
       result: { kind: '勝利', winner: '後攻', defeats: [{ player: '先攻', conditions: ['山札'] }] },
     })
 
-    expect(texts(board)).toEqual(['決着：負け'])
+    expect(texts(board)).toEqual(['決着：敗北（自分の山札が0枚になった）'])
+  })
+
+  it('引き分けの決着は、2 人分の敗北の条件を、自分の分を先にして 1 行に並べる', () => {
+    const board = withLog({
+      kind: '決着した',
+      result: {
+        kind: '引き分け',
+        defeats: [
+          { player: '先攻', conditions: ['スマッシュ'] },
+          { player: '後攻', conditions: ['スマッシュ', '山札'] },
+        ],
+      },
+    })
+
+    expect(texts(board)).toEqual([
+      '決着：引き分け（自分のスマッシュが7枚以上になった／相手のスマッシュが7枚以上になり、山札も0枚になった）',
+    ])
+  })
+
+  it('敗北の条件が届かない決着（古いサーバ）は、勝敗だけを言う', () => {
+    const event = { kind: '決着した', result: { kind: '勝利', winner: '先攻' } } as const
+    const board: WirePerspective = { ...emptyBoard('先攻'), log: [{ during: [], event }] }
+
+    expect(texts(board)).toEqual(['決着：勝利'])
   })
 
   // #111。使ったカードが分かるようにする。

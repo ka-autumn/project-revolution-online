@@ -4253,13 +4253,16 @@ body {
 
 .duel .result {
   position: relative;
+  isolation: isolate;
   width: 100%;
   padding: 2.5rem 0 2rem;
   text-align: center;
 }
 
+/* 帯の中に置いて、文の行数が変化しても、中心を帯に合わせる。帯の地より奥に表示する。 */
 .duel .result__burst {
   position: absolute;
+  z-index: -1;
   left: 50%;
   top: 50%;
   width: 46rem;
@@ -4326,6 +4329,38 @@ body {
 
 .duel .result--引き分け .result__label {
   text-shadow: 0 0 2px #1c1c1c, 0 4px 0 #3a3a3a, 0 8px 18px rgb(0 0 0 / 0.7);
+}
+
+/*
+ * 敗北の条件（ADR-0082）。帯の下に、起きたことの文で添える。光条の明るい筋が後ろに来ても
+ * 読めるよう、決着ごとの色の、角の丸い半透明の暗い下地に載せる。2 行の時も 1 枚の下地にまとめる。
+ */
+.duel .result__reasons {
+  position: relative;
+  width: fit-content;
+  margin: 1rem auto 0;
+  padding: 0.5rem 1.6rem;
+  border-radius: 1.6rem;
+  list-style: none;
+  background: rgb(40 20 0 / 0.55);
+}
+
+.duel .result--敗北 .result__reasons {
+  background: rgb(0 10 40 / 0.55);
+}
+
+.duel .result--引き分け .result__reasons {
+  background: rgb(0 0 0 / 0.5);
+}
+
+.duel .result__reason {
+  margin: 0.15rem 0;
+  color: #fff;
+  font-family: var(--heading-font);
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-shadow: 0 2px 4px rgb(0 0 0 / 0.8);
 }
 
 /*
@@ -7859,6 +7894,22 @@ body {
     font-size: clamp(2.6rem, 17vw, 5.5rem);
     letter-spacing: 0.2em;
     text-indent: 0.2em;
+  }
+
+  .duel .result__reasons {
+    max-width: calc(100% - 1.5rem);
+    padding: 0.5rem 1.2rem;
+  }
+
+  /* 一番長い文は折り返すので、文節で区切り、行の長さをそろえる。2 人分の境目は行間より広くして見分ける。 */
+  .duel .result__reason {
+    font-size: 1rem;
+    text-wrap: balance;
+    word-break: auto-phrase;
+  }
+
+  .duel .result__reason + .result__reason {
+    margin-top: 0.6rem;
   }
 
   .duel .result__leave .choice__button {

@@ -303,6 +303,22 @@ for (const width of [1280, 375]) {
   })
 }
 
+// 総合ルール 第3部 第3章 2。最後の 1 枚を引いて敗北する時は、カードの移動と決着の帯が重なる。
+test('最後の 1 枚を引いて決着しても、決着の帯の下に、動きかけのカードと光が残らない', async ({ browser }) => {
+  const { page, board } = await openDuel(browser, 1280, 900)
+  const drawn = withHands(board, 5, 5, drawPhase(board, board.viewer, 4))
+  await draw(page, withHands(board, 4, 5), {
+    ...drawn,
+    result: { kind: '勝利', winner: rivalOf(board), defeats: [{ player: board.viewer, conditions: ['山札'] }] },
+  })
+  await expect(page.locator('.draw-flights .card')).toHaveCount(1)
+  await page.clock.runFor(3000)
+
+  await expect(page.locator('.result--敗北 .result__reason')).toHaveText('自分の山札が 0 枚になった')
+  await expect(page.locator(unsettled)).toHaveCount(0)
+  await expect(page.locator('.hand--自分 > .card')).toHaveCount(5)
+})
+
 test('動いているカードは、その下のカードを押す邪魔をしない', async ({ browser }) => {
   const { page, board } = await openDuel(browser, 1280, 900)
   await draw(page, withHands(board, 3, 5), withHands(board, 5, 5, drawnByEffect(board, 3, 2)))
