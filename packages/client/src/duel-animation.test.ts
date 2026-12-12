@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { DuelEvent, LegalAction, Player, Progress, ToClient, WireChoice, WirePerspective } from '@revolution/engine'
+import type { DuelEvent, LegalAction, Orientation, Player, Progress, ToClient, WireChoice, WirePerspective } from '@revolution/engine'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { mount } from './index.js'
@@ -710,5 +710,241 @@ describe('演出を表示しない設定（ADR-0083）', () => {
 
     expect(banners()).toEqual(['スマッシュフェイズ'])
     expect(waiting()).toBe(true)
+  })
+})
+
+describe('カードの向きの回転', () => {
+  const NEXT_TURN = moved(at(1, '先攻', 'リカバリーフェイズ'), at(2, '先攻', 'リリースフェイズ'))
+  const RELEASED: DuelEvent = { kind: 'リリースした', player: '先攻', released: [{ zone: 'エネルギーゾーン', count: 3, cards: [] }] }
+
+  /** 自分のエネルギーを 3 枚（追跡の識別子は 1 から）と、裏向きのスマッシュを 1 枚（同じく 9）置いた盤面。 */
+  function withOriented(board: WirePerspective, energies: readonly Orientation[], smash: Orientation): WirePerspective {
+    const energy = withZone(
+      board,
+      '先攻',
+      'エネルギーゾーン',
+      energies.map((orientation, index) => ({
+        kind: '見えている',
+        instance: instance(`エネルギー${index}`, '先攻', { orientation }),
+        trackingId: index + 1,
+      })),
+    )
+    return withZone(energy, '先攻', 'スマッシュゾーン', [{ kind: '見えていない', orientation: smash, trackingId: 9 }])
+  }
+  const BEFORE = withOriented(boardOf(OPENING), ['フリーズ', 'リリース', 'フリーズ'], 'フリーズ')
+  const AFTER = withOriented(boardOf([...OPENING, NEXT_TURN, RELEASED]), ['リリース', 'リリース', 'リリース'], 'リリース')
+  const TURN_START = boardMessage(AFTER, { phaseBreaks: [], animateFrom: OPENING.length })
+  /** リリースしている盤面から、1 枚目のエネルギーをコストとしてフリーズした盤面。 */
+  const READY = withOriented(boardOf(OPENING), ['リリース', 'リリース', 'リリース'], 'リリース')
+  const PAID_ONE = withOriented(boardOf([...OPENING, DAMAGED]), ['フリーズ', 'リリース', 'リリース'], 'リリース')
+  const PAID_TWO = withOriented(boardOf([...OPENING, DAMAGED, DAMAGED]), ['フリーズ', 'フリーズ', 'リリース'], 'リリース')
+
+  const energyCards = (): readonly HTMLElement[] => [...root.querySelectorAll<HTMLElement>('.strip--自分 .zone--エネルギーゾーン .card')]
+  const smashCard = (): HTMLElement => root.querySelector<HTMLElement>('.strip--自分 .zone--スマッシュゾーン .card')!
+  /** エネルギー 3 枚とスマッシュ 1 枚の状態。横は「横」、縦は「縦」、回っている間は「回」を付ける。 */
+  const states = (): readonly string[] =>
+    [...energyCards(), smashCard()].map(
+      (card) => `${card.classList.contains('card--フリーズ') ? '横' : '縦'}${card.classList.contains('card--回転中') ? '回' : ''}`,
+    )
+
+  it('リリースフェイズに、自分の番が来るまで横向きのままで、0.5 秒から 1 枚ずつ回り、1.5 秒には全部縦になる', () => {
+    const socket = seated({ opening: BEFORE })
+    socket.receive(TURN_START)
+    expect(states()).toEqual(['横', '縦', '横', '横'])
+
+    advance(500)
+    expect(states()).toEqual(['縦回', '縦', '横', '横'])
+    advance(150)
+    expect(states()).toEqual(['縦回', '縦', '縦回', '横'])
+    advance(150)
+    expect(states()).toEqual(['縦回', '縦', '縦回', '縦回'])
+    expect(smashCard().classList.contains('card--back')).toBe(true)
+
+    advance(700)
+    expect(states()).toEqual(['縦', '縦', '縦', '縦'])
+  })
+
+  it('回っている途中で描き直しても、要素も遅れも変化せず、最初から回り直さない', () => {
+    const socket = seated({ opening: BEFORE })
+    socket.receive(TURN_START)
+    advance(500)
+    const card = energyCards()[0]!
+    expect(card.style.getPropertyValue('--rotation-delay')).toBe('0ms')
+
+    advance(100)
+    socket.receive({ kind: '選んでほしい', choice: TARGET_CHOICE })
+
+    expect(energyCards()[0]).toBe(card)
+    expect(states()[0]).toBe('縦回')
+    expect(card.style.getPropertyValue('--rotation-delay')).toBe('0ms')
+  })
+
+  it('タブが裏に回っていた間に回り始めたカードは、表に戻った時、時計どおりの位置から続きを回る', () => {
+    const socket = seated({ opening: BEFORE })
+    socket.receive(TURN_START)
+
+    now += 700
+    document.dispatchEvent(new Event('visibilitychange'))
+
+    expect(states()).toEqual(['縦回', '縦', '縦回', '横'])
+    expect(energyCards().map((card) => card.style.getPropertyValue('--rotation-delay'))).toEqual(['-200ms', '', '-50ms'])
+
+    now += 5000
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(states()).toEqual(['縦', '縦', '縦', '縦'])
+  })
+
+  it('回っている途中で S を押すと、すぐに全部縦になり、回っているカードも残らない', () => {
+    const socket = seated({ opening: BEFORE })
+    socket.receive(TURN_START)
+    advance(600)
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', bubbles: true, cancelable: true }))
+
+    expect(states()).toEqual(['縦', '縦', '縦', '縦'])
+  })
+
+  it('回っている途中で巻き戻すと、巻き戻した盤面の向きをすぐに表示する', () => {
+    const socket = seated({ opening: BEFORE })
+    socket.receive(TURN_START)
+    advance(600)
+
+    socket.receive(boardMessage(BEFORE, { phaseBreaks: [], animateFrom: OPENING.length }))
+
+    expect(states()).toEqual(['横', '縦', '横', '横'])
+  })
+
+  it('回っている途中で入り直すと、リリースした盤面をすぐに表示する', () => {
+    const socket = seated({ opening: BEFORE })
+    socket.receive(TURN_START)
+    advance(600)
+
+    socket.receive({ kind: '席についた', seat: '先攻', room: 'あいことば', opponent: { kind: 'CPU' }, own: 'わたし' })
+    socket.receive(boardMessage(AFTER, { phaseBreaks: [], animateFrom: AFTER.log.length }))
+
+    expect(states()).toEqual(['縦', '縦', '縦', '縦'])
+  })
+
+  it('動きを減らす設定の端末では、0.5 秒に全部を一度に切り替え、回さない', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)',
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+    }))
+    const socket = seated({ opening: BEFORE })
+    socket.receive(TURN_START)
+    advance(499)
+    expect(states()).toEqual(['横', '縦', '横', '横'])
+
+    advance(1)
+    expect(states()).toEqual(['縦', '縦', '縦', '縦'])
+  })
+
+  it('スマートフォンでは、エネルギー・スマッシュの枚数と読み上げの名前を、1 枚ずつ順に切り替える', () => {
+    asPhone()
+    const socket = seated({ opening: BEFORE })
+    const labels = (): readonly (string | null)[] =>
+      [...root.querySelectorAll('.strip--自分 .zone__summary')].map((each) => each.getAttribute('aria-label'))
+    const counts = (): readonly string[] =>
+      [...root.querySelectorAll('.strip--自分 .zone__tally')].map((tally) => [...tally.querySelectorAll('b')].map((each) => each.textContent).join('/'))
+    socket.receive(TURN_START)
+    expect(counts()).toEqual(['1/2', '0/1'])
+    expect(labels()).toEqual([
+      'エネルギーゾーン（3、うちフリーズ 2。赤 1、フリーズの赤 2）の一覧を開く',
+      'スマッシュゾーン（1、うちフリーズ 1）の一覧を開く',
+    ])
+
+    advance(500)
+    expect(counts()).toEqual(['2/1', '0/1'])
+    expect(labels()[0]).toBe('エネルギーゾーン（3、うちフリーズ 1。赤 2、フリーズの赤 1）の一覧を開く')
+    advance(150)
+    expect(counts()).toEqual(['3/0', '0/1'])
+    advance(150)
+    expect(counts()).toEqual(['3/0', '1/0'])
+    expect(labels()).toEqual(['エネルギーゾーン（3、うちフリーズ 0。赤 3）の一覧を開く', 'スマッシュゾーン（1、うちフリーズ 0）の一覧を開く'])
+  })
+
+  it('リリースフェイズの間に効果の途中の選択が届いたら、順番を待つカードがあっても、選んだ行をログに表示しない', () => {
+    const resolved = { kind: '能力を解決した', controller: '先攻', source: undefined, via: '起動' } as DuelEvent
+    const declined = {
+      kind: '命令を実行した',
+      controller: '先攻',
+      instruction: { kind: '選ぶ', card: undefined, square: undefined, declined: true },
+    } as DuelEvent
+    const chosen = withOriented(boardOf([...OPENING, NEXT_TURN, RELEASED, resolved, declined]), ['リリース', 'リリース', 'リリース'], 'リリース')
+    const socket = seated({ opening: BEFORE })
+    socket.receive(boardMessage(chosen, { phaseBreaks: [], animateFrom: OPENING.length, actions: [] }))
+    const log = (): string => root.querySelector('.log')?.textContent ?? ''
+    expect(states()).toContain('横')
+    expect(log()).toContain('選択しなかった')
+
+    socket.receive({ kind: '選んでほしい', choice: TARGET_CHOICE })
+
+    expect(states()).toContain('横')
+    expect(log()).not.toContain('選択しなかった')
+  })
+
+  it('コストを払ったカードが回っている間も、行える手を表示し、続けて払っても前のカードは回り直さない', () => {
+    const socket = seated({ opening: READY })
+    socket.receive(boardMessage(PAID_ONE, { phaseBreaks: [], animateFrom: OPENING.length }))
+    expect(states()).toEqual(['横回', '縦', '縦', '縦'])
+    expect(waiting()).toBe(false)
+    expect(root.querySelector('.skip-animation')).toBeNull()
+
+    advance(150)
+    socket.receive(boardMessage(PAID_TWO, { phaseBreaks: [], animateFrom: PAID_ONE.log.length }))
+    expect(states()).toEqual(['横回', '横回', '縦', '縦'])
+    expect(energyCards()[0]!.style.getPropertyValue('--rotation-delay')).toBe('0ms')
+
+    advance(250)
+    expect(states()[1]).toBe('横回')
+    advance(150)
+    expect(states()).toEqual(['横', '横', '縦', '縦'])
+  })
+
+  it('払う選択が届いたら、回っている間も候補のカードを押せて、答えを送る', () => {
+    const payChoice: WireChoice = {
+      player: '先攻',
+      purpose: 'プレイのコスト',
+      mayDecline: false,
+      answered: 1,
+      mayGoBack: true,
+      mayCancel: true,
+      candidates: [
+        { kind: '見えている', card: 'エネルギー1' },
+        { kind: '見えている', card: 'エネルギー2' },
+      ],
+    }
+    const socket = seated({ opening: READY })
+    root.querySelectorAll<HTMLButtonElement>('.mode button').forEach((each) => each.textContent === 'クリック' && each.click())
+    socket.receive(boardMessage(PAID_ONE, { phaseBreaks: [], animateFrom: OPENING.length, actions: [] }))
+    socket.receive({ kind: '選んでほしい', choice: payChoice })
+    expect(states()[0]).toBe('横回')
+    socket.sent.length = 0
+
+    energyCards()[1]!.click()
+
+    expect(socket.sent).toEqual([{ kind: '選ぶ', answer: 0 }])
+  })
+
+  it('「演出を表示しない」を有効にした CPU とのデュエルでは、回さずに切り替える', () => {
+    const socket = seated({ opening: READY })
+    socket.receive({ kind: '画面の好み', preferences: { skipAnimations: true } })
+
+    socket.receive(boardMessage(PAID_ONE, { phaseBreaks: [], animateFrom: OPENING.length }))
+
+    expect(states()).toEqual(['横', '縦', '縦', '縦'])
+  })
+
+  it('スマートフォンの、開いている一覧の中のカードは回さない', () => {
+    asPhone()
+    const socket = seated({ opening: READY })
+    root.querySelector<HTMLButtonElement>('.strip--自分 .zone__summary')!.click()
+
+    socket.receive(boardMessage(PAID_ONE, { phaseBreaks: [], animateFrom: OPENING.length }))
+
+    expect(root.querySelectorAll('.picker .card--フリーズ')).toHaveLength(1)
+    expect(root.querySelector('.card--回転中')).toBeNull()
   })
 })

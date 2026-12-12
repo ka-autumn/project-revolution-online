@@ -1,4 +1,4 @@
-import type { Area, MakerCatalog, Player, Square } from '@revolution/engine'
+import type { Area, MakerCatalog, Player, Square, TrackingId } from '@revolution/engine'
 import { createContext } from 'preact'
 import type { ComponentChildren } from 'preact'
 import { useContext, useLayoutEffect, useRef } from 'preact/hooks'
@@ -11,6 +11,7 @@ import { hasPressable, isPickable } from './board-picking.js'
 import type { BoardPicking, PickableSquare } from './board-picking.js'
 import { LEVEL_ICON_URL } from './card-face.js'
 import type { FaceOptions } from './card-face.js'
+import type { CardRotation } from './card-orientation.js'
 import { Keywords } from './granted-keyword.js'
 import { dataAttributeNameOf } from './phone.js'
 import { zoneOf } from './view-model.js'
@@ -28,6 +29,12 @@ import cardBackMini from './assets/card-back-mini.svg'
 
 /** カードの面が使う、制作者の名簿。盤面の部品すべてが同じものを参照するので、文脈に置く。 */
 export const MakerCatalogContext = createContext<MakerCatalog>({})
+
+/**
+ * いま向きが回っているカード（ADR-0080）。参照するのは盤面のカード（`Card`）だけで、一覧・選択の画面・カードの
+ * 詳細のカードは回さない。
+ */
+export const CardRotationsContext = createContext<ReadonlyMap<TrackingId, CardRotation>>(new Map())
 
 /** 中身を一覧で開ける置き場。捨札・リムーブは PC でも開ける。エネルギー・スマッシュは、スマートフォンだけが一覧で開く（ADR-0034）。 */
 export type ListZone = '捨札' | 'リムーブゾーン' | 'エネルギーゾーン' | 'スマッシュゾーン'
@@ -49,8 +56,10 @@ export function Card({ card, picking, options, style }: {
   readonly style?: Readonly<Record<string, string>> | undefined
 }) {
   const makerCatalog = useContext(MakerCatalogContext)
+  const rotations = useContext(CardRotationsContext)
+  const rotation = card.trackingId === undefined ? undefined : rotations.get(card.trackingId)
 
-  return <BoardCard card={card} makerCatalog={makerCatalog} picking={picking} options={options} style={style} />
+  return <BoardCard card={card} makerCatalog={makerCatalog} picking={picking} options={options} style={style} rotation={rotation} />
 }
 
 /** 押すと動くボタン。 */
@@ -229,16 +238,13 @@ function Zone({ zone, picking, framed = true, phoneOpener, trap, area, region }:
     )
   }
 
-  // 重ねて並べるゾーンは、枚数に応じて重なり幅を詰める（`style.css` の `--fit`）ので、枚数と
-  // フリーズしている枚数を渡す。
-  const fit = isChoosingZone(zone.zone)
-    ? { '--n': String(zone.cards.length), '--nf': String(zone.cards.filter((card) => card.orientation === 'フリーズ').length) }
-    : undefined
+  // 重ねて並べるゾーンは、枚数に応じて間隔を詰める（`style.css` の `--card-step`）ので、枚数を渡す。
+  const count = isChoosingZone(zone.zone) ? { '--n': String(zone.cards.length) } : undefined
 
   return (
     <section class={className} style={placed(area)} {...regionAttributes(region)} {...trapAttributes}>
       <ZoneTitle zone={zone} />
-      <div class="zone__cards" style={fit}>
+      <div class="zone__cards" style={count}>
         {zone.cards.length === 0 && <div class="zone__empty" />}
         {zone.cards.map((card) => (
           <Card key={cardKeyOf(card)} card={card} picking={picking} />

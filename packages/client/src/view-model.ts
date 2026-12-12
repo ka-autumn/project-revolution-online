@@ -30,6 +30,7 @@ import type {
   SmashJudgmentStep,
   Square,
   SquareIndex,
+  TrackingId,
   TriggerFilter,
   TriggerIcon,
   WireCardFace,
@@ -134,6 +135,8 @@ export type CardView =
   | {
       /** 表側が見えている。 */
       readonly kind: '表'
+      /** 見る人ごとの追跡の識別子（ADR-0079）。回っているカードを見分けるのに使う。古いサーバからは届かない。 */
+      readonly trackingId?: TrackingId | undefined
       readonly works?: readonly string[]
       readonly makerSymbols?: readonly string[]
       readonly printedMakerSymbols?: readonly string[]
@@ -220,6 +223,8 @@ export type CardView =
        * なる。そもそも届いていない（`perspective.ts` の `VisibleCard`）。
        */
       readonly kind: '裏'
+      /** 見る人ごとの追跡の識別子（ADR-0079）。`表` と同じ。押す時に指すのには使わない（下の `at`）。 */
+      readonly trackingId?: TrackingId | undefined
       readonly orientation: Orientation
       /**
        * 盤面での置き場所（#127）。
@@ -1016,6 +1021,7 @@ function faceUpView(
   return {
     kind: '表',
     id: instance.id,
+    trackingId: instance.trackingId,
     controlledBy: whoseLabel(viewer, instance.controller),
     // 持ち主と支配者は食い違いうる。同じなら出さない（#91 と同じ「変わったところだけ出す」考え方）。
     ownedBy: instance.owner === instance.controller ? undefined : whoseLabel(viewer, instance.owner),
@@ -1045,8 +1051,8 @@ function cardView(
   pending: ReadonlyMap<CardId, readonly PendingAbilityView[]>,
 ): CardView {
   return card.kind === '見えている'
-    ? faceUpView(card.instance, viewer, [], effectiveKeywords, pending)
-    : { kind: '裏', orientation: card.orientation, at }
+    ? { ...faceUpView(card.instance, viewer, [], effectiveKeywords, pending), trackingId: card.trackingId }
+    : { kind: '裏', trackingId: card.trackingId, orientation: card.orientation, at }
 }
 
 /**

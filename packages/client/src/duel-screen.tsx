@@ -1,10 +1,11 @@
-import type { CardId, MakerCatalog, Player } from '@revolution/engine'
+import type { CardId, MakerCatalog, Player, TrackingId } from '@revolution/engine'
 import type { ComponentChild, ComponentChildren } from 'preact'
 import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 
 import { applyBoardTabStops, listenBoardKeyboard } from './board-keyboard.js'
 import type { BoardPicking } from './board-picking.js'
-import { BoardGrid, Drawer, Hand, MakerCatalogContext, PlayerPanel, Procedure } from './duel-board.js'
+import type { CardRotation } from './card-orientation.js'
+import { BoardGrid, CardRotationsContext, Drawer, Hand, MakerCatalogContext, PlayerPanel, Procedure } from './duel-board.js'
 import type { ListZone } from './duel-board.js'
 import { DetailPanel, LogPanel, Peek, Phases, newDetailStore, phoneTurnLine } from './duel-side.js'
 import type { DetailStore, PeekProps } from './duel-side.js'
@@ -46,6 +47,9 @@ const KEEPS_PICKING = [
   '.phone-sheet-backdrop', // 同じシートの外の暗い背面（押すとシートを閉じる）
 ].join(', ')
 
+/** 回っているカードが無い時の値。描き直すたびに作成すると、盤面の部品が毎回描き直しになる。 */
+const NO_ROTATIONS: ReadonlyMap<TrackingId, CardRotation> = new Map()
+
 /** 押されたものが、カードを選んでいる間の「押せるもの」か。そうなら選びかけを外さない。 */
 function keepsPicking(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest(KEEPS_PICKING) !== null
@@ -66,6 +70,8 @@ export interface DuelScreenProps {
    * 帯には、優先権の 1 行と、`controls` の待つ文だけが残る。
    */
   readonly animating?: boolean | undefined
+  /** いま向きが回っている盤面のカード（`animation-clock.ts` の `AnimationFrame`）。 */
+  readonly rotations?: ReadonlyMap<TrackingId, CardRotation> | undefined
   /**
    * 流れている演出を飛ばす（ADR-0083）。渡した時だけ、左の列の先頭に「演出を飛ばす」のボタンを置く（画面では
    * 右下に浮かぶ）。CPU とのデュエルの演出の間だけ渡す。
@@ -341,7 +347,9 @@ export function DuelScreen(props: DuelScreenProps) {
   const opponentHand = <Hand key="opponent-hand" whose="相手" hand={zoneOf(view.opponent, '手札')} picking={props.picking} phone={phoneMode} />
   const procedure = <Procedure key="procedure" battle={view.battle} smashJudgments={view.smashJudgments} />
   const board = (
-    <BoardGrid key="board" view={view} picking={props.picking} onOpenPile={props.onOpenPile} keyboard={props.clickMode} phone={phoneMode} />
+    <CardRotationsContext.Provider key="board" value={props.rotations ?? NO_ROTATIONS}>
+      <BoardGrid view={view} picking={props.picking} onOpenPile={props.onOpenPile} keyboard={props.clickMode} phone={phoneMode} />
+    </CardRotationsContext.Provider>
   )
   // クリックモードでは、自分の手札を盤面より先に置く。キーボードでたどる順を、手札 → 盤面にするため
   // （行は `style.css` で決定しているので、画面の位置は動かない、ADR-0033）。
