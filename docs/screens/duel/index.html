@@ -384,9 +384,9 @@ body {
 
 /* 演出の間は、行える手を表示せず、待つ文だけを表示する（モックではターンの境目・ドローの時） */
 .actions__none--演出中 { display: none; }
-:is(.show-skip, .show-turn-change, .show-draw) .actions__none--演出中 { display: block; }
-:is(.show-skip, .show-turn-change, .show-draw) .controls__list,
-:is(.show-skip, .show-turn-change, .show-draw) .controls__reason { display: none; }
+:is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal) .actions__none--演出中 { display: block; }
+:is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal) .controls__list,
+:is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal) .controls__reason { display: none; }
 
 /* 選ばせている問いの行と、盤面から押す案内（実装の `choice__title`・`choice__none`） */
 .choice__title {
@@ -1581,17 +1581,26 @@ body {
 .transition-banner--リリース,
 .transition-banner--ドロー,
 .transition-banner--引いた,
+.transition-banner--開始,
+.show-transition .transition-banner--開始,
 .show-transition .transition-banner--ターン,
 .show-transition .transition-banner--リリース,
 .show-transition .transition-banner--ドロー,
 .show-transition .transition-banner--引いた { display: none; }
 .transition-banner--後 { padding: 0.5rem 0; font-size: 1.3rem; animation-delay: 0.5s; }
 .show-turn-change .overlay-layer,
-.show-draw .overlay-layer { display: flex; }
+.show-draw .overlay-layer,
+.show-draw-opponent .overlay-layer,
+.show-deal .overlay-layer,
+.show-draw-effect .overlay-layer { display: flex; }
 .show-turn-change .transition-banner--ターン,
 .show-turn-change .transition-banner--リリース,
 .show-draw .transition-banner--ドロー,
-.show-draw .transition-banner--引いた { display: block; }
+.show-draw .transition-banner--引いた,
+.show-draw-opponent .transition-banner--ドロー,
+.show-draw-opponent .transition-banner--引いた,
+.show-deal .transition-banner--開始,
+.show-draw-effect .cut-in--自分 { display: block; }
 
 @keyframes banner-in {
   from { transform: translateX(60%); opacity: 0; }
@@ -2449,7 +2458,7 @@ body {
   .transition-banner { padding: 0.6rem 0; font-size: 1.35rem; letter-spacing: 0.08em; }
   .transition-banner--後 { padding: 0.4rem 0; font-size: 1rem; }
   /* 演出の間は、操作の帯の「行える手」のボタンも表示しない */
-  :is(.show-skip, .show-turn-change, .show-draw) .controls .phone-actions-open { display: none; }
+  :is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal) .controls .phone-actions-open { display: none; }
   .mock-switch:hover, .mock-switch:focus-within { max-height: 60vh; overflow-y: auto; }
 }
 .block-logos { display: inline-flex; align-items: center; justify-content: center; gap: 0.1em; flex: 1; }
@@ -2624,6 +2633,7 @@ body {
     <p class="transition-banner">メインフェイズ</p>
     <p class="transition-banner transition-banner--ターン">第3ターン：自分のターン</p>
     <p class="transition-banner transition-banner--後 transition-banner--リリース">リリースフェイズ</p>
+    <p class="transition-banner transition-banner--開始">デュエル開始</p>
     <p class="transition-banner transition-banner--ドロー">ドローフェイズ</p>
     <p class="transition-banner transition-banner--後 transition-banner--引いた">見本・星の剣士を引いた</p>
     <div class="cut-in cut-in--相手">
@@ -2694,7 +2704,10 @@ body {
   <label><input type="checkbox" data-show="show-result-draw">決着（引き分け）</label>
   <label><input type="checkbox" data-show="show-turn-change">ターンの境目（「第3ターン：自分のターン」と、0.5 秒遅れの「リリースフェイズ」。自分のフリーズしたカードが 1 枚ずつ順に回る。スマホのエネルギー・スマッシュは、0.5 秒に枚数が一度に切り替わる）</label>
   <label><input type="checkbox" data-show="show-turn-card">1 枚だけ向きが変化する（自分のエネルギーの見本・もちぬいがフリーズする。外すとリリースする）</label>
-  <label><input type="checkbox" data-show="show-draw">ドロー（「ドローフェイズ」と、0.5 秒遅れの「〈名前〉を引いた」）</label>
+  <label><input type="checkbox" data-show="show-draw">自分のドロー（「ドローフェイズ」と、0.5 秒遅れの「〈名前〉を引いた」。山札から 1 枚が動き、着くと光る。「プランにカードあり」なら表向きのまま動く）</label>
+  <label><input type="checkbox" data-show="show-draw-opponent">相手のドロー（光らない。「プランにカードあり」なら表向きのまま動き、着くと裏向きになる）</label>
+  <label><input type="checkbox" data-show="show-deal">デュエル開始の初手 5 枚（両者同時。光らない）</label>
+  <label><input type="checkbox" data-show="show-draw-effect">効果で 2 枚引く（カットインと一緒に動き、着くと光る）</label>
   <label><input type="checkbox" data-show="show-skip">CPU 戦の演出中（右下に「演出を飛ばす」）</label>
   <label><input type="checkbox" data-show="show-picker-view">一覧（捨札を見る）</label>
   <label><input type="checkbox" data-show="show-picker-choose">一覧（候補から選ぶ）</label>
@@ -2707,6 +2720,7 @@ body {
   <label><input type="checkbox" data-show="show-many">枚数が多い（手札 12 枚。スマホではエネルギー 10 種類 24 枚・スマッシュ 6 枚も）</label>
 </div>
 
+<script src="draw-mock.js"></script>
 <script>
 function cardTextParagraph(line) {
   const paragraph = document.createElement('p')
@@ -4080,9 +4094,30 @@ function applyTurning() {
   if (turnCard !== wasTurnCard) setFrozen(turningCard, turnCard, true)
   wasTurnCard = turnCard
 }
+// 見本：カードを引いた時の移動と光（draw-mock.js）。手札の枚数かプランの見本が変化した時は、最初から見せ直す
+let wasDrawing = ''
+function applyDrawing() {
+  const show = Object.keys(DRAW_SCENES).find((each) => duel.classList.contains(each))
+  const drawing = show === undefined ? '' : `${show}:${duel.classList.contains('show-many')}:${duel.classList.contains('show-plan')}`
+  if (drawing === wasDrawing) return
+  stopDraw()
+  applyMany(duel.classList.contains('show-many'))
+  wasDrawing = drawing
+  if (show === undefined) return
+  const whose = show === 'show-draw' && duel.classList.contains('show-plan') ? '見本・機械の少女' : '見本・竜の飛翔'
+  document.querySelector('.transition-banner--引いた').textContent = show === 'show-draw-opponent' ? '相手がカードを1枚引いた' : `${whose}を引いた`
+  startDraw(show)
+}
+// カットイン（自分）の文。効果で引く見本の間だけ、引く効果の文にする
+const ownCutIn = document.querySelector('.cut-in--自分')
+const ownCutInText = ownCutIn.querySelector('.cut-in__line').textContent
+function applyCutInText() {
+  ownCutIn.querySelector('.cut-in__line').textContent = duel.classList.contains('show-draw-effect') ? 'カードを2枚引く' : ownCutInText
+}
 function apply() {
   for (const box of document.querySelectorAll('.mock-switch input')) duel.classList.toggle(box.dataset.show, box.checked)
-  applyMany(duel.classList.contains('show-many'))
+  if (wasDrawing === '') applyMany(duel.classList.contains('show-many'))
+  applyCutInText()
   applyTurning()
   const battle = duel.classList.contains('show-battle')
   for (const sq of document.querySelectorAll('.mock-battle')) {
@@ -4186,6 +4221,7 @@ function apply() {
   }
   const partner = duel.classList.contains('show-partner')
   for (const n of document.querySelectorAll('.mock-partner')) n.hidden = !partner
+  applyDrawing()
   restoreDetail()
   // 画像に書き出す用：#…,detail=カード名 で、そのカードに乗せた状態にする
   const want = decodeURIComponent(location.hash).match(/detail=([^,]+)/)?.[1]
