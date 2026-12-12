@@ -304,3 +304,48 @@ export function settleFocus(root: HTMLElement, before: FocusBefore): void {
   const stays = active instanceof HTMLElement && active !== document.body && duel.contains(active)
   if (before.board !== undefined && !stays) restoreBoardFocusNearby(duel, before.board)
 }
+
+/* ---------- 演出を飛ばしたあと ---------- */
+
+/** 押せるボタン。押せない形（`disabled`・`aria-disabled`）のものは除く。 */
+const PRESSABLE_BUTTON = 'button:not([disabled]):not([aria-disabled="true"])'
+
+/**
+ * 演出を飛ばすボタン（ADR-0083）に手があった時の、飛ばして描き直したあとの手の置き場所。ボタンは消えるので、
+ * 仕様書の「手の置き場所の覚え方」のとおり、押せるものの先頭へ移す。直前の操作がキーボードのときだけ行う。
+ *
+ * - 飛ばした先で決着していたら、決着の帯の「ロビーに戻る」へ。決着した後は行える手が無く、押すのはこれだけなので、
+ *   ほかの候補より先にする（描き直しが盤面の入れ物に置いていても移す）。
+ * - 描き直しで、もう手の置き場所が決まっている（選択の問いの層の中へ移った、盤面の区画へ戻した）なら動かさない。
+ * - スマートフォンで「行える手」のシートが開き直したら、シートの外は操作できないので、シートの中の押せる手の先頭へ。
+ * - クリックのモードは、区画の順で押せるものの先頭へ（`focusFirstPressable`）。
+ * - ボタンのモードは区画を配線していないので、行える手のボタンの先頭へ。無ければ左の列の押せるボタンの先頭へ。
+ *   どちらも、操作のしかたの切り替えは除く。
+ */
+export function settleFocusAfterSkip(root: HTMLElement): void {
+  if (lastInput !== 'キーボード') return
+  const duel = root.querySelector<HTMLElement>('.duel')
+  if (duel === null) return
+
+  const leave = duel.querySelector<HTMLElement>(`.result__leave ${PRESSABLE_BUTTON}`)
+  if (leave !== null) {
+    leave.focus(NO_SCROLL)
+    return
+  }
+  const active = document.activeElement
+  const sheet = duel.querySelector<HTMLElement>('.phone-sheet--open')
+  if (sheet !== null) {
+    if (!(active instanceof HTMLElement && sheet.contains(active))) {
+      ;(sheet.querySelector<HTMLElement>(PRESSABLE_BUTTON) ?? sheet).focus(NO_SCROLL)
+    }
+    return
+  }
+  const placed = active instanceof HTMLElement && active !== document.body && duel.contains(active) && active.closest('.skip-animation') === null
+  if (placed) return
+  if (focusFirstPressable(duel)) return
+
+  // 操作のしかたの切り替え（`.mode`）は手ではないので、先頭の候補から除く。
+  const pressable = (scope: string): HTMLElement | undefined =>
+    [...duel.querySelectorAll<HTMLElement>(`${scope} ${PRESSABLE_BUTTON}`)].find((each) => each.closest('.mode') === null)
+  ;(pressable('.controls__actions') ?? pressable('.duel__left'))?.focus(NO_SCROLL)
+}

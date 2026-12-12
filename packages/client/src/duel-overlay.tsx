@@ -41,6 +41,24 @@ function Banner({ heading }: { readonly heading: ShownHeading }) {
 }
 
 /**
+ * 流れている演出を飛ばすボタン（CPU とのデュエルだけ。ADR-0083）。
+ *
+ * 演出の層の中には置かない。層は押せない作り（`pointer-events: none`）で、Tab でも止まらない。DOM では左の列の
+ * 先頭に置いて Tab で止まるようにし、画面では盤面の右下に浮かべる（`style.css` の `.skip-animation`）。
+ * 読み上げソフトの閲覧のモードでは、文字のキー（`S`）をソフトが先に取得するので、ボタンでも届くようにする。
+ *
+ * `keyHint` が真なら、キーの札（`S`）を添える。スマートフォンでは添えない（キーボードが無い）。
+ */
+export function SkipAnimationButton({ onSkip, keyHint }: { readonly onSkip: () => void; readonly keyHint: boolean }) {
+  return (
+    <button type="button" class="skip-animation" aria-keyshortcuts="S" onClick={onSkip}>
+      演出を飛ばす ▸▸
+      {keyHint && <kbd aria-hidden="true">S</kbd>}
+    </button>
+  )
+}
+
+/**
  * 演出を重ねる層（#96・#104）。
  *
  * 盤面の上に重ねるだけで、押せる場所は塞がない（`style.css` の `.overlay-layer` の

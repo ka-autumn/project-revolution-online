@@ -444,3 +444,57 @@ describe('スマートフォンで、選ぶのを待たれている間に表向�
     expect(sentMoves(send)).toEqual([])
   })
 })
+
+describe('ロビーの「演出を表示しない」（ADR-0083）', () => {
+  const checkbox = (): HTMLInputElement | null => root.querySelector<HTMLInputElement>('.lobby__cpu-option input')
+  const savedPreferences = (send: { readonly mock: { readonly calls: readonly (readonly unknown[])[] } }): unknown[] =>
+    send.mock.calls.map(([data]) => JSON.parse(String(data)) as { readonly kind: string }).filter((each) => each.kind === '画面の好みを保存する')
+
+  it('画面の好みが届くまでは、チェックを表示しない', () => {
+    startWith(...lobbyMessages)
+
+    expect(checkbox()).toBeNull()
+  })
+
+  it('届いたら、CPU戦の欄の「CPUと対戦する」のすぐ上に、届いた値で表示する。対人戦の欄には表示しない', () => {
+    startWith({ kind: '画面の好み', preferences: { skipAnimations: true } }, ...lobbyMessages)
+
+    expect(checkbox()?.checked).toBe(true)
+    expect(checkbox()!.closest('.lobby__mode--cpu')).not.toBeNull()
+    expect(root.querySelector('.lobby__mode--human .lobby__cpu-option')).toBeNull()
+    expect(checkbox()!.closest('label')!.nextElementSibling?.textContent).toContain('CPUと対戦する')
+    expect(root.querySelector(`#${checkbox()!.getAttribute('aria-describedby')}`)?.textContent).toBe('CPU戦で、フェイズの切り替わりなどの演出を表示せずに進めます')
+  })
+
+  it('切り替えるとすぐ保存を頼み、返事が届くまでは押せない状態にし、返事の値で表示する', () => {
+    const socket = startWith({ kind: '画面の好み', preferences: { skipAnimations: false } }, ...lobbyMessages)
+    const send = vi.spyOn(socket, 'send')
+
+    checkbox()!.click()
+
+    expect(savedPreferences(send)).toEqual([{ kind: '画面の好みを保存する', preferences: { skipAnimations: true } }])
+    expect(checkbox()!.checked).toBe(true)
+    expect(checkbox()!.getAttribute('aria-disabled')).toBe('true')
+
+    // 返事を待っている間に押しても、切り替わらず、重ねて送らない。
+    checkbox()!.click()
+    expect(checkbox()!.checked).toBe(true)
+    expect(savedPreferences(send)).toHaveLength(1)
+
+    socket.receive({ kind: '画面の好み', preferences: { skipAnimations: true } })
+    expect(checkbox()!.checked).toBe(true)
+    expect(checkbox()!.hasAttribute('aria-disabled')).toBe(false)
+  })
+
+  it('断られたら、チェックを元の値に戻す', () => {
+    const socket = startWith({ kind: '画面の好み', preferences: { skipAnimations: false } }, ...lobbyMessages)
+
+    checkbox()!.click()
+    expect(checkbox()!.checked).toBe(true)
+
+    socket.receive({ kind: '行えなかった', reason: 'ログインしていないと設定を保存できません' })
+
+    expect(checkbox()!.checked).toBe(false)
+    expect(checkbox()!.hasAttribute('aria-disabled')).toBe(false)
+  })
+})

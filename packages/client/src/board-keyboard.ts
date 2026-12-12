@@ -512,16 +512,22 @@ export function focusRegionEntrance(duel: HTMLElement, region: Region): boolean 
   return false
 }
 
-/** いま押せるもののうち、区画の順で先頭のものに手を置く。無ければ盤面の入れ物に置く。 */
-export function focusFirstPressable(duel: HTMLElement): void {
+/**
+ * いま押せるもののうち、区画の順で先頭のものに手を置く。無ければ盤面の入れ物に置く。
+ *
+ * 区画を配線していない（ボタンのモード）なら何もせず、`false` を返す。
+ */
+export function focusFirstPressable(duel: HTMLElement): boolean {
   const wired = wiredBy.get(duel)
-  if (wired === undefined) return
+  if (wired === undefined) return false
   for (const region of REGIONS) {
     const found = (wired.items.get(region) ?? []).find(isPressable)
     if (found === undefined) continue
     makeCurrent(duel, wired.items.get(region) ?? [], found)
     found.focus(NO_SCROLL)
-    return
+    return true
   }
   wired.center.focus(NO_SCROLL)
+
+  return true
 }

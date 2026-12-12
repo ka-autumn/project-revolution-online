@@ -205,3 +205,36 @@ test('操作ログを途中までスクロールしている時に、演出で�
   // 演出の間にログの行が増えると、ブラウザが見えている行を保つために位置を送るので、同じ値ではなく、戻っていないことを確認する。
   expect(await list.evaluate((node) => node.scrollTop)).toBeGreaterThanOrEqual(40)
 })
+
+test('CPU 戦では、S キーで始まりの演出を飛ばせ、ロビーで「演出を表示しない」を有効にすると演出が表示されない（ADR-0083）', async ({ browser }) => {
+  const page = await join(browser, SCENARIO_SERVER, { viewport: { width: 1280, height: 800 } })
+  const option = page.getByRole('checkbox', { name: '演出を表示しない' })
+  await expect(option).not.toBeChecked()
+
+  // その場で飛ばす。時計を止めてあるので、始まりの演出は飛ばさない限り消えない。
+  await freezeClock(page)
+  await startCpuDuel(page)
+  await expect(page.locator('.transition-banner')).toHaveText(['デュエル開始'])
+  await expect(page.getByRole('button', { name: '演出を飛ばす ▸▸' })).toBeVisible()
+  await page.keyboard.press('s')
+  await expect(page.locator('.transition-banner', { hasText: 'デュエル開始' })).toHaveCount(0)
+  // 飛ばした後にも CPU の手（見出しやカットインのある盤面）が届くことがあり、時計を止めているので、その演出は飛ばす
+  // まで残る。届いた分も S で飛ばし、追いついた（飛ばすボタンが消えた）ところで戻る。
+  const skip = page.locator('.skip-animation')
+  await expect(async () => {
+    if ((await skip.count()) > 0) await page.keyboard.press('s')
+    await expect(skip).toHaveCount(0, { timeout: 500 })
+  }).toPass()
+  await page.getByRole('button', { name: 'やめてロビーに戻る' }).click()
+
+  // 設定は人ごとにサーバが覚える。ほかの筋書きも同じ人を使うので、後片付け（`releasePlayers`）が、途中で
+  // 失敗した時も含めて既定に戻す。
+  await option.click()
+  await expect(option).toBeChecked()
+  await expect(option).not.toHaveAttribute('aria-disabled', 'true')
+
+  await startCpuDuel(page)
+  await expect(page.getByRole('button', { name: 'やめてロビーに戻る' })).toBeVisible()
+  await expect(page.locator('.transition-banner')).toHaveCount(0)
+  await expect(page.locator('.skip-animation')).toHaveCount(0)
+})

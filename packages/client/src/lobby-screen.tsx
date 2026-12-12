@@ -56,6 +56,15 @@ export interface LobbyHandlers {
   readonly onRoomTab: (tab: RoomTab) => void
   readonly onRoomQuery: (query: string) => void
   readonly onRoomPage: (page: number) => void
+  /** CPU戦の「演出を表示しない」を切り替えた（ADR-0083）。保存を頼むのは呼ぶ側である。 */
+  readonly onSkipAnimations?: (skip: boolean) => void
+}
+
+/** CPU戦の「演出を表示しない」のチェック（ADR-0083）。 */
+export interface SkipAnimationsChoice {
+  readonly checked: boolean
+  /** 保存の返事を待っているか。待っている間は押せない状態にする。 */
+  readonly waiting: boolean
 }
 
 /**
@@ -94,6 +103,11 @@ export interface LobbyView {
   readonly phone: PhoneControl | undefined
   /** 右の列のお知らせ（ADR-0045）。 */
   readonly notices: LobbyNotices
+  /**
+   * CPU戦の「演出を表示しない」（ADR-0083）。サーバから画面の好みが届くまでは `undefined` で、チェックを表示しない
+   * （ログインの無い立て方と古いサーバからは届かない）。
+   */
+  readonly skipAnimations?: SkipAnimationsChoice | undefined
 }
 
 export interface LobbyScreenProps {
@@ -269,6 +283,32 @@ function CurrentDeck({ deck, makerCatalog }: { readonly deck: LobbyDeck; readonl
   )
 }
 
+/**
+ * CPU戦の「演出を表示しない」（ADR-0083）。切り替えたらすぐ保存を頼み、返事が届くまでは押せない状態
+ * （`aria-disabled`）にする。`disabled` にしないのは、手（フォーカス）がチェックから外れないようにするため。
+ * 押せない間に押された時は、ブラウザがチェックを切り替える前に止める。
+ */
+function SkipAnimationsOption({ choice, onChange }: { readonly choice: SkipAnimationsChoice; readonly onChange: (skip: boolean) => void }) {
+  return (
+    <label class="lobby__cpu-option">
+      <input
+        type="checkbox"
+        checked={choice.checked}
+        aria-disabled={choice.waiting ? 'true' : undefined}
+        aria-describedby="lobby-cpu-option-note"
+        onClick={(event) => {
+          if (choice.waiting) event.preventDefault()
+        }}
+        onChange={(event) => onChange(event.currentTarget.checked)}
+      />
+      <span>演出を表示しない</span>
+      <span class="lobby__cpu-option-note" id="lobby-cpu-option-note">
+        CPU戦で、フェイズの切り替わりなどの演出を表示せずに進めます
+      </span>
+    </label>
+  )
+}
+
 /** CPU戦：CPUが使用するデッキをカルーセルで選ぶ（ADR-0029、#195）。 */
 function CpuMode({ view, handlers, makerCatalog }: LobbyScreenProps) {
   const ref = usePhoneTabpanelRef<HTMLElement>(view.phone)
@@ -286,6 +326,9 @@ function CpuMode({ view, handlers, makerCatalog }: LobbyScreenProps) {
           {decks.length === 0 ? <p class="lobby__none">{none}</p> : <CpuPicker view={view} handlers={handlers} makerCatalog={makerCatalog} />}
         </div>
         <span class="lobby__spacer" />
+        {view.skipAnimations !== undefined && handlers.onSkipAnimations !== undefined && (
+          <SkipAnimationsOption choice={view.skipAnimations} onChange={handlers.onSkipAnimations} />
+        )}
         <HandButton label="CPUと対戦する" refusal={refusal} id="lobby-refusal-cpu" onPress={() => handlers.onCreate('', 'CPU')} />
       </div>
     </section>
