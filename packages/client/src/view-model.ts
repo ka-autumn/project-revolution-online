@@ -516,7 +516,7 @@ function namableInstances(board: WirePerspective): readonly WireCardInstance[] {
 }
 
 /** 表側が見えているカードすべて。盤面のどこかに載っているものだけである。 */
-function visibleInstances(board: WirePerspective): readonly WireCardInstance[] {
+export function visibleInstances(board: WirePerspective): readonly WireCardInstance[] {
   return [
     ...board.squares.flat(),
     ...board.resolveZone,
@@ -544,6 +544,14 @@ export function visibleCardViewsIn(board: WirePerspective): ReadonlyMap<CardId, 
       faceUpView(instance, board.viewer, board.effective, effectiveKeywordsOf(board), pending),
     ]),
   )
+}
+
+/**
+ * 山札から手札へ表向きのまま動いているカード（プランゾーンにあったカード）。切り替えた後の盤面には、相手の手札の
+ * カードの面が無いので、盤面ではなく、引く前の盤面から取得した 1 枚で作成する。
+ */
+export function drawnCardView(instance: WireCardInstance, viewer: Player): CardView {
+  return faceUpView(instance, viewer)
 }
 
 /**

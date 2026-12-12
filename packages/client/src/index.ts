@@ -125,6 +125,7 @@ import type { PhoneControl, PhonePending, PhoneScroll, PhoneState } from './phon
 import { createNoticesFeed } from './notices-view.js'
 import type { NoticesAction, NoticesPending, NoticesState } from './notices-view.js'
 import { settlePhoneScroll } from './phone-scroll.js'
+import { createDrawMotion } from './draw-motion.js'
 import { settlePhoneBoard, watchControls } from './phone-board.js'
 import { areaSheetOf, forgetPointerWhenSheetClosed, tapOfSquare } from './phone-area.js'
 import { tapOfCard, targetSheetOf } from './phone-target.js'
@@ -1507,6 +1508,7 @@ function duelOf(
         actionCount,
         animating,
         rotations: animation.rotations,
+        draws: animation.draws,
         // 演出を飛ばすボタンは、CPU とのデュエルの演出の間だけ表示する（ADR-0083）。
         onSkipAnimation: animating && animationsSkippable(session) ? duel.onSkipAnimation : undefined,
         picking: boardPicking,
@@ -1694,6 +1696,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   /** 次に表示が変化する時刻に描き直すタイマー。描き直すたびに張り直す。 */
   let animationTimer: ReturnType<typeof setTimeout> | undefined
   const clock = (): number => performance.now()
+  const drawMotion = createDrawMotion({ root, clock, isPhone: isPhoneWidth })
   /**
    * 手を送って、返事を待っている間か（#253、`reply-wait.ts`）。ダイアログや一覧の中ではなく、ここで
    * 描き直しをまたいで持つ。返事（盤面・選んでほしい・行えなかった）か、繋がりの様子が変わるまで解かない。
@@ -2621,6 +2624,8 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
           if (isPhoneWidth()) settlePhoneBoard(root)
         })
       }
+      // 引いたカードの位置と光を、今の時刻の状態にする。盤面の大きさを合わせた後に測る。
+      drawMotion.show(animation.draws, animation.board?.viewer)
       // 払う一覧を開いた直後は、押した方のゾーンの見出しが見える位置から出す。開き直したときは、前の位置へ戻す。
       if (payScroll !== undefined) {
         const top = payScroll
@@ -2874,6 +2879,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   // 画面の大きさが変わったら、盤面を縮める率とつまみの位置を測り直す（描き直しは要らない）。
   const onResize = (): void => {
     if (isPhoneWidth()) settlePhoneBoard(root)
+    drawMotion.repaint()
   }
   window.addEventListener('resize', onResize)
   // アドレスバーが出入りしても window の resize は届かないことがある。いま見えている高さ（visualViewport）の
@@ -2902,6 +2908,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
     window.removeEventListener('resize', onResize)
     window.visualViewport?.removeEventListener('resize', onResize)
     stopWatchingControls()
+    drawMotion.stop()
     unwireFinger()
     window.removeEventListener('keydown', onKeyDown)
     window.removeEventListener('popstate', onPopState)

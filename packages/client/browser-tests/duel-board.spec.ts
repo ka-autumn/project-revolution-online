@@ -118,6 +118,8 @@ async function advanceOpening(page: Page): Promise<void> {
 async function startDuelDuringOpening(page: Page): Promise<{ card: ReturnType<Page['locator']>; name: string }> {
   await freezeClock(page)
   await startCpuDuel(page)
+  // 初手の 5 枚は 1.3 秒で並び終わる。着く前のカードは表示されない。
+  await page.clock.runFor(1400)
   const card = page.locator('.hand--自分 .card').first()
   await expect(card).toBeVisible()
   // 時計を止めてあるので、演出は進めるまで消えない。

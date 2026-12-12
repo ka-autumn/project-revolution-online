@@ -5,16 +5,20 @@ import { useContext, useLayoutEffect, useRef } from 'preact/hooks'
 
 import { highlightedSquares } from './area-highlight.js'
 import { BoardCard, cardKeyOf } from './board-card.js'
+import type { BoardCardProps } from './board-card.js'
 import { FOCUS_KEY_ATTRIBUTE, REGION_ATTRIBUTE } from './board-keyboard.js'
 import type { Region } from './board-keyboard.js'
 import { hasPressable, isPickable } from './board-picking.js'
 import type { BoardPicking, PickableSquare } from './board-picking.js'
+import { fanOf, isOnTheWay } from './card-draw.js'
+import type { ShownDraw } from './card-draw.js'
 import { LEVEL_ICON_URL } from './card-face.js'
 import type { FaceOptions } from './card-face.js'
 import type { CardRotation } from './card-orientation.js'
+import { FLIGHT_ATTRIBUTE } from './draw-motion.js'
 import { Keywords } from './granted-keyword.js'
 import { dataAttributeNameOf } from './phone.js'
-import { zoneOf } from './view-model.js'
+import { drawnCardView, zoneOf } from './view-model.js'
 import type { AbilityView, BattleView, BoardView, CardView, SideView, SquareView, ZoneView } from './view-model.js'
 import { zoneTally } from './zone-tally.js'
 import type { TallySymbol, TallyZone } from './zone-tally.js'
@@ -49,17 +53,30 @@ const regionAttributes = (region: Region | undefined): Record<string, string> =>
 const placed = (area: string | undefined): { gridArea: string } | undefined => (area === undefined ? undefined : { gridArea: area })
 
 /** 盤面のカード 1 枚。 */
-export function Card({ card, picking, options, style }: {
+export function Card({ card, picking, options, style, extraClasses, decorative }: {
   readonly card: CardView
   readonly picking?: BoardPicking | undefined
   readonly options?: FaceOptions | undefined
   readonly style?: Readonly<Record<string, string>> | undefined
+  readonly extraClasses?: BoardCardProps['extraClasses']
+  readonly decorative?: boolean | undefined
 }) {
   const makerCatalog = useContext(MakerCatalogContext)
   const rotations = useContext(CardRotationsContext)
   const rotation = card.trackingId === undefined ? undefined : rotations.get(card.trackingId)
 
-  return <BoardCard card={card} makerCatalog={makerCatalog} picking={picking} options={options} style={style} rotation={rotation} />
+  return (
+    <BoardCard
+      card={card}
+      makerCatalog={makerCatalog}
+      picking={picking}
+      options={options}
+      style={style}
+      rotation={rotation}
+      extraClasses={extraClasses}
+      decorative={decorative}
+    />
+  )
 }
 
 /** 押すと動くボタン。 */
@@ -336,8 +353,10 @@ function PileZone({ zone, whose, onOpen }: { readonly zone: ZoneView; readonly w
  * 山札。プランゾーンにカードがあれば、裏面のかわりにそのカードを表で見せる（ADR-0027）。
  * 有る・無しで山札の位置は動かさない。
  */
-function DeckZone({ deck, plan, picking, own, area, region }: {
+function DeckZone({ deck, waiting, plan, picking, own, area, region }: {
   readonly deck: ZoneView
+  /** 引いたカードのうち、まだ動き始めていない枚数。動き始めるまでは、山札にあるものとして表示する。 */
+  readonly waiting: number
   readonly plan: CardView | undefined
   readonly picking: BoardPicking | undefined
   readonly own: boolean
@@ -351,13 +370,14 @@ function DeckZone({ deck, plan, picking, own, area, region }: {
   const picked = pressable && picking?.deck?.picked === true
   // プランゾーンのカードは公開情報だが、念のため見えている時だけ表で見せる。見えていなければ
   // 裏面のままにする（表に出せないものを表として描かない）。
-  const hasCard = plan !== undefined || deck.count > 0
+  const count = deck.count + waiting
+  const hasCard = plan !== undefined || count > 0
 
   return (
     <section class="zone zone--山札" style={placed(area)} {...regionAttributes(region)}>
       <h3 class="zone__title">
         山札
-        <span class="">{`（${deck.count}）`}</span>
+        <span class="">{`（${count}）`}</span>
       </h3>
       <div class="zone__cards">
         <div
@@ -605,8 +625,9 @@ function useAreaHighlight(picking: BoardPicking | undefined): {
  * | 4 | 自分のトラップ | 味方エリア | □□□ | 自分の山札 |
  * | 5 | ［自分：エネルギー｜スマッシュ］ | | | ［自分：捨札｜リムーブ］ |
  */
-export function BoardGrid({ view, picking, onOpenPile, keyboard, phone }: {
+export function BoardGrid({ view, draws, picking, onOpenPile, keyboard, phone }: {
   readonly view: BoardView
+  readonly draws: readonly ShownDraw[]
   readonly picking: BoardPicking | undefined
   readonly onOpenPile: (player: Player, zone: ListZone) => void
   readonly keyboard: boolean
@@ -618,6 +639,7 @@ export function BoardGrid({ view, picking, onOpenPile, keyboard, phone }: {
   // エネルギー・スマッシュは、カードを並べずに一覧を開くボタンにする（`ZoneSummary`）。
   const phoneOpener = (side: SideView): ZoneOpener | undefined => (phone ? (zone) => openerOf(side, zone) : undefined)
   const { nodeRefOf, onLeaveBoard } = useAreaHighlight(picking)
+  const waitingOf = (side: SideView): number => draws.filter(({ player, state }) => player === side.player && state === '待ち').length
 
   const opponentStrip = (
     <div key="opponent-strip" class="strip strip--相手" {...regionAttributes('opp')}>
@@ -652,7 +674,16 @@ export function BoardGrid({ view, picking, onOpenPile, keyboard, phone }: {
     </div>
   )
   const opponentDeck = (
-    <DeckZone key="opponent-deck" deck={zoneOf(view.opponent, '山札')} plan={planOf(view.opponent)} picking={picking} own={false} area="2 / 1" region="opp" />
+    <DeckZone
+      key="opponent-deck"
+      deck={zoneOf(view.opponent, '山札')}
+      waiting={waitingOf(view.opponent)}
+      plan={planOf(view.opponent)}
+      picking={picking}
+      own={false}
+      area="2 / 1"
+      region="opp"
+    />
   )
   const opponentTrap = (
     <Zone key="opponent-trap" zone={zoneOf(view.opponent, 'トラップゾーン')} picking={picking} area="2 / 6" region="opp" />
@@ -662,7 +693,18 @@ export function BoardGrid({ view, picking, onOpenPile, keyboard, phone }: {
       ? undefined
       : { label: picking.trapZone.label, onPress: picking.onTrapZone }
   const ownTrap = <Zone key="own-trap" zone={zoneOf(view.own, 'トラップゾーン')} picking={picking} trap={ownTrapLight} area="4 / 1" region="own" />
-  const ownDeck = <DeckZone key="own-deck" deck={zoneOf(view.own, '山札')} plan={planOf(view.own)} picking={picking} own area="4 / 6" region="own" />
+  const ownDeck = (
+    <DeckZone
+      key="own-deck"
+      deck={zoneOf(view.own, '山札')}
+      waiting={waitingOf(view.own)}
+      plan={planOf(view.own)}
+      picking={picking}
+      own
+      area="4 / 6"
+      region="own"
+    />
+  )
   const bank = <Waiting key="bank" title="バンク" abilities={view.bank} area="3 / 1" />
   const triggered = <Waiting key="triggered" title="誘発した能力" abilities={view.triggered} area="3 / 6" />
 
@@ -781,15 +823,20 @@ export function PlayerPanel({ side, name, picking }: { readonly side: SideView; 
  *
  * 相手の手札は表側が見えていない（`裏`）カードの並びとして届く（`zoneOf` がそのまま返す）ので、
  * ここで裏向きを作成する必要は無い。
+ *
+ * 引いて山札から動いている途中のカード（`draws`）は、着いた後の場所に、見えず、押せず、名前も無い要素として並べる。
+ * 行き先の位置を、着いた後の並びから測るためである。動いて見えるカードは `DrawFlights` が別に描く。
  */
-export function Hand({ whose, hand, picking, phone }: {
+export function Hand({ whose, hand, draws, picking, phone }: {
   readonly whose: '自分' | '相手'
   readonly hand: ZoneView
+  /** このプレイヤーが引いたカードのうち、動いている・光っているもの。 */
+  readonly draws: readonly ShownDraw[]
   readonly picking: BoardPicking | undefined
   readonly phone: boolean
 }) {
-  const step = whose === '相手' ? -3 : 4
-  const mid = (hand.cards.length - 1) / 2
+  const drawnAt = new Map(draws.map((draw) => [draw.index, draw]))
+  const onTheWay = draws.filter(isOnTheWay).length
 
   return (
     <div
@@ -799,19 +846,43 @@ export function Hand({ whose, hand, picking, phone }: {
       // スマートフォンでは、枚数に応じてカードの重なりを決定する（`style.css`）ので、枚数を渡す。PC の DOM は変更しない。
       style={phone ? { '--n': String(hand.cards.length) } : undefined}
     >
-      <span class="hand__label">{`${whose}の手札（${hand.count}）`}</span>
+      <span class="hand__label">{`${whose}の手札（${hand.count - onTheWay}）`}</span>
       {hand.cards.map((card, i) => {
-        const offset = i - mid
+        const { tilt, drop } = fanOf(whose, i, hand.cards.length)
+        const drawn = drawnAt.get(i)
+        const hidden = drawn !== undefined && isOnTheWay(drawn)
 
         return (
           <Card
             key={cardKeyOf(card)}
             card={card}
-            picking={picking}
-            style={{ '--r': `${offset * step}deg`, '--y': `${offset * offset * 0.12}rem` }}
+            picking={hidden ? undefined : picking}
+            style={{ '--r': `${tilt}deg`, '--y': `${drop}rem` }}
+            extraClasses={[hidden && 'card--着く前', drawn?.glows === true && drawn.state !== '着いた' && 'card--引いた']}
+            decorative={hidden}
           />
         )
       })}
+    </div>
+  )
+}
+
+/**
+ * 山札から手札へ動いているカードの層。手札の段は上下を切り、山札と手札ではカードの大きさも違うので、手札のカードを
+ * 動かさずに、別の要素を重ねる。置く場所は `draw-motion.ts` が時刻ごとに決定する。
+ *
+ * 絵だけの飾りで、名前も識別子も持たない。プランゾーンにあったカードだけを表向きで描く。
+ */
+export function DrawFlights({ draws, viewer }: { readonly draws: readonly ShownDraw[]; readonly viewer: Player }) {
+  return (
+    <div class="draw-flights" aria-hidden="true">
+      {draws
+        .filter(({ state }) => state === '移動中')
+        .map(({ key, faceUp }) => (
+          <div key={key} class="draw-flights__card" {...{ [dataAttributeNameOf(FLIGHT_ATTRIBUTE)]: key }}>
+            {faceUp === undefined ? <BackCard /> : <Card card={drawnCardView(faceUp, viewer)} decorative />}
+          </div>
+        ))}
     </div>
   )
 }
