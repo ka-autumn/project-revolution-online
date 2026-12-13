@@ -1,4 +1,4 @@
-import { appendFileSync, createReadStream, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { appendFileSync, closeSync, createReadStream, mkdirSync, mkdtempSync, openSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { isDeepStrictEqual } from 'node:util'
@@ -69,8 +69,9 @@ export async function run(module: unknown, version: Version, root: string) {
   const base = join(root, 'temp', 'deck-evaluation')
   mkdirSync(base, { recursive: true })
   const dir = mkdtempSync(join(base, options.kind === '評価' ? 'run-' : 'replay-'))
-  const local = join(dir, 'replays.jsonl')
   const output = join(dir, 'analysis')
+  // 試合ごとに開き直すと、Windows で進捗を確認する読み取りと競合し、以降の試合を保存できなくなる。
+  const recording = options.kind === '評価' ? openSync(join(dir, 'replays.jsonl'), 'ax') : undefined
   console.log(`保存先: ${dir}`)
   const worker = new MatchWorker(__filename)
   const started = performance.now()
@@ -84,10 +85,11 @@ export async function run(module: unknown, version: Version, root: string) {
       if ('saved' in request && !isDeepStrictEqual(request.saved.result, record.result)) {
         throw new Error(`${id} の再生結果が記録と一致しません`)
       }
-      if (options.kind === '評価') appendFileSync(local, JSON.stringify({ id, ...record }) + '\n')
+      if (recording !== undefined) appendFileSync(recording, JSON.stringify({ id, ...record }) + '\n')
       games.push({ id, match, ...analysis })
     }
   } finally {
+    if (recording !== undefined) closeSync(recording)
     await worker.close()
   }
   const { summary, scenes } = summarize(games)
