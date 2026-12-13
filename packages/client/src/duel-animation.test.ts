@@ -1081,6 +1081,22 @@ describe('カードを引いた時の移動と光', () => {
     expect(socket.sent).toEqual([{ kind: '選ぶ', answer: 1 }])
   })
 
+  it('効果で続けて引いて、先の 1 枚だけが光り終わった時は、そのカードに光と持ち上がり方の値が残らない', () => {
+    const drew = (card: string): DuelEvent => ({ kind: '命令を実行した', controller: '先攻', instruction: { kind: 'カードを引く', player: '先攻', count: 1, cards: [card] } })
+    const first = handed(boardOf([...OPENING, drew('う')]), ['あ', 'い', 'う'], [1, 2], 9)
+    const second = handed(boardOf([...OPENING, drew('う'), drew('え')]), ['あ', 'い', 'う', 'え'], [1, 2], 8)
+    const socket = seated({ opening: BEFORE })
+    socket.receive(drawn(first))
+    advance(1000)
+    socket.receive(boardMessage(second, { phaseBreaks: [], animateFrom: first.log.length }))
+    advance(500)
+    advance(500)
+
+    const values = (card: HTMLElement): readonly boolean[] => ['--draw-glow', '--draw-lift'].map((name) => card.style.getPropertyValue(name) !== '')
+    expect(values(cards('自分')[2]!)).toEqual([false, false])
+    expect(values(cards('自分')[3]!)).toEqual([true, true])
+  })
+
   it('途中の無関係な描き直しでも、タブが裏に回っていた時も、時計どおりの続きになる', () => {
     const socket = seated({ opening: BEFORE })
     socket.receive(drawn(OWN_DRAW))

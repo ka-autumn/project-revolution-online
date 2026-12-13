@@ -20,7 +20,7 @@ export const DRAW_SPREAD_MS = 600
 export const DRAW_GLOW_UNTIL_MS = 1400
 /** 引いたカードの光が引き終わる時間。1 枚目の動き始めから計る。 */
 export const DRAW_GLOW_END_MS = 2000
-/** 着いたカードが持ち上がりきるまでの時間。 */
+/** 着いてから、光が強くなりきるまでの時間。 */
 const DRAW_GLOW_RISE_MS = 150
 
 /**
