@@ -105,6 +105,13 @@ function paintHand(
   const lit = cards.some((card) => card.style.getPropertyValue('--draw-glow') !== '')
   if (draws.some(isOnTheWay)) slideHand(hand, whose, cards, draws, now, lefts)
   else if (hand.classList.contains(MOVING_HAND) || (draws.length === 0 && lit)) settleHand(hand, whose, cards)
+  // 効果で続けて引いた時は、後のカードが動いている間に、先のカードの光が終わる。並べ直しを待たずに削除する。
+  const drawnAt = new Set(draws.map(({ index }) => index))
+  cards.forEach((card, at) => {
+    if (drawnAt.has(at)) return
+    card.style.removeProperty('--draw-glow')
+    card.style.removeProperty('--draw-lift')
+  })
   for (const draw of draws) {
     cards[draw.index]?.style.setProperty('--draw-glow', String(drawGlow(draw, now)))
     cards[draw.index]?.style.setProperty('--draw-lift', String(drawLift(draw, now)))
