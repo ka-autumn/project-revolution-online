@@ -873,6 +873,23 @@ describe('カードの向きの回転', () => {
     expect(labels()).toEqual(['エネルギーゾーン（3、うちフリーズ 0。赤 3）の一覧を開く', 'スマッシュゾーン（1、うちフリーズ 0）の一覧を開く'])
   })
 
+  it.each([
+    ['エネルギー', 0, 3],
+    ['スマッシュ', 1, 1],
+  ] as const)('スマートフォンで開いている%sの一覧は、0.5 秒に全部の向きを切り替える', (_, button, count) => {
+    asPhone()
+    const socket = seated({ opening: withOriented(boardOf(OPENING), ['フリーズ', 'フリーズ', 'フリーズ'], 'フリーズ') })
+    const listed = (): readonly string[] => [...root.querySelectorAll('.picker .card')].map((card) => (card.classList.contains('card--フリーズ') ? '横' : '縦'))
+    root.querySelectorAll<HTMLButtonElement>('.strip--自分 .zone__summary')[button]!.click()
+
+    socket.receive(TURN_START)
+    advance(499)
+    expect(listed()).toEqual(Array(count).fill('横'))
+
+    advance(1)
+    expect(listed()).toEqual(Array(count).fill('縦'))
+  })
+
   it('リリースフェイズの間に効果の途中の選択が届いたら、順番を待つカードがあっても、選んだ行をログに表示しない', () => {
     const resolved = { kind: '能力を解決した', controller: '先攻', source: undefined, via: '起動' } as DuelEvent
     const declined = {

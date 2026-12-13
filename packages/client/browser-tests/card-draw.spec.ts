@@ -173,6 +173,66 @@ test('光っているカードは、手札に乗せた時と同じ高さと大�
   expect(glowing.height).toBeCloseTo(hovered.height, 0)
 })
 
+/** 手札の右端のカードの、塗った値・光の濃さ・段の中での中心の高さ。 */
+const rightmost = (page: Page) =>
+  page.locator('.hand--自分 > .card').last().evaluate((card) => {
+    const value = (name: string) => (card as HTMLElement).style.getPropertyValue(name)
+    // 一番外まで広がる白い光（PC は 26px、スマートフォンは 14px でぼかす）の濃さを、表示している影から取り出す。
+    const halo = /rgba?\(255, 255, 255(?:, ([\d.]+))?\) 0px 0px (?:26|14)px/.exec(getComputedStyle(card, '::before').boxShadow)
+    const box = card.getBoundingClientRect()
+    return {
+      glow: value('--draw-glow'),
+      lift: value('--draw-lift'),
+      halo: halo === null ? 0 : Number(halo[1] ?? 1),
+      // スマートフォンの段は、演出の間に上下へ動くので、段の上端から測る。
+      drop: box.top + box.height / 2 - card.parentElement!.getBoundingClientRect().top,
+    }
+  })
+
+for (const { width, height } of [{ width: 1280, height: 900 }, { width: 375, height: 740 }]) {
+  test(`幅 ${width}px で、引いたカードの光は 0.15 秒で最大になり、1.4 秒から 2 秒をかけて並びへ戻る`, async ({ browser }) => {
+    const { page, board } = await openDuel(browser, width, height)
+    const after = withHands(board, 5, 5, drawPhase(board, board.viewer, 4))
+    await draw(page, withHands(board, 4, 5), after)
+
+    await page.clock.runFor(532)
+    const landed = await rightmost(page)
+    expect(Number(landed.glow)).toBeLessThan(0.7)
+    expect(landed.halo).toBeLessThan(0.7)
+
+    // 0.65 秒
+    await page.clock.runFor(118)
+    const lit = await rightmost(page)
+    expect(Number(lit.glow)).toBeGreaterThan(0.99)
+    expect(lit.halo).toBeGreaterThan(0.9)
+    expect(Number(lit.lift)).toBe(1)
+
+    // 1.55 秒
+    await page.clock.runFor(900)
+    const falling = await rightmost(page)
+    for (const each of [Number(falling.glow), Number(falling.lift), falling.halo]) {
+      expect(each).toBeGreaterThan(0.1)
+      expect(each).toBeLessThan(0.9)
+    }
+
+    await page.clock.runFor(550)
+    await expect(page.locator(unsettled)).toHaveCount(0)
+    await page.waitForTimeout(300)
+    const settled = await rightmost(page)
+    expect([settled.glow, settled.lift, settled.halo]).toEqual(['', '', 0])
+
+    // 演出なしで並べた同じ手札の位置を、並びの位置とする。
+    await show(page, withHands(board, 4, 5))
+    await show(page, withHands(board, 5, 5))
+    await page.waitForTimeout(300)
+    const plain = await rightmost(page)
+    expect(settled.drop).toBeCloseTo(plain.drop, 0)
+    expect(plain.drop - lit.drop).toBeGreaterThan(2)
+    expect(falling.drop).toBeGreaterThan(lit.drop + 0.5)
+    expect(falling.drop).toBeLessThan(plain.drop - 0.5)
+  })
+}
+
 test('スマートフォンで 12 枚の左端を表示している時に引くと、0.5 秒までに右端まで送り、光るカードが段の中に収まる', async ({ browser }) => {
   const { page, board } = await openDuel(browser, 375, 740)
   await draw(page, withHands(board, 12, 5), withHands(board, 13, 5, drawPhase(board, board.viewer, 12)))
