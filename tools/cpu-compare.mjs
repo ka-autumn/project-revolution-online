@@ -27,7 +27,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as esbuild from 'esbuild'
-import { readFlag } from './bundle-server.mjs'
+import { readFlag, supplyLoaders } from './bundle-server.mjs'
 
 const repoRoot = fileURLToPath(new URL('../', import.meta.url))
 
@@ -162,6 +162,7 @@ try {
     outfile: bundle,
     absWorkingDir: repoRoot,
     bundle: true,
+    loader: supplyLoaders,
     platform: 'node',
     format: 'cjs',
     target: 'node22',

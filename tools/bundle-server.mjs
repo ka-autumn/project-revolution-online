@@ -13,6 +13,9 @@ import * as esbuild from 'esbuild'
 
 export const DEFAULT_PORT = 8787
 
+// 供給モジュールが読み込むメーカーの SVG を文字列として扱う。対戦サーバと CPU の各コマンドで共用する。
+export const supplyLoaders = { '.svg': 'text' }
+
 /**
  * 書いたものを置く先の既定（ADR-0018）。
  *
@@ -124,7 +127,7 @@ export async function bundleServer({ decks, port = DEFAULT_PORT, store = DEFAULT
       outfile,
       absWorkingDir: repoRoot,
       bundle: true,
-      loader: { '.svg': 'text' },
+      loader: supplyLoaders,
       platform: 'node',
       format: 'cjs',
       target: 'node22',
