@@ -197,7 +197,9 @@ for (const { width, height } of [{ width: 1280, height: 900 }, { width: 375, hei
 
     await page.clock.runFor(532)
     const landed = await rightmost(page)
+    expect(Number(landed.glow)).toBeGreaterThan(0.1)
     expect(Number(landed.glow)).toBeLessThan(0.7)
+    expect(landed.halo).toBeGreaterThan(0.1)
     expect(landed.halo).toBeLessThan(0.7)
 
     // 0.65 秒
