@@ -1,5 +1,5 @@
 import { applyWithAnswers, hasEnded, prepareDuel, splitRandom } from '@revolution/engine'
-import type { ChoiceAnswer, Deck, DuelState, Player, Random, Seat } from '@revolution/engine'
+import type { ChoiceAnswer, Deck, DuelState, LegalAction, Player, Random, Seat } from '@revolution/engine'
 import { actionViewOf, choiceViewOf } from './player.js'
 import type { CpuPlayer } from './player.js'
 
@@ -23,6 +23,10 @@ export interface CpuDuelOptions {
   readonly seats: readonly [CpuDuelSeat, CpuDuelSeat]
   /** シャッフル・先攻後攻・CPU が使う乱数のシード。 */
   readonly seed: number
+  /** デッキ評価で、枚数が異なるデッキの先後と相手の山札を揃える（DuelSetup.separateRandom）。 */
+  readonly separateRandom?: boolean
+  /** 1 手の適用が完了したとき、再生に必要な入力だけを通知する。選択を待つ間は通知しない。 */
+  readonly onStep?: (action: LegalAction, answers: readonly ChoiceAnswer[]) => void
   /**
    * 決着とみなさずに打ち切る、行った手の数の上限。選択への答えは件数に入れない。
    *
@@ -54,14 +58,18 @@ function seatOfPlayer(first: Seat, player: Player): Seat {
  */
 export function playCpuDuel(options: CpuDuelOptions): CpuDuelResult {
   const [seat0, seat1] = options.seats
-  const prepared = prepareDuel({ decks: [seat0.deck, seat1.deck], seed: options.seed })
+  const prepared = prepareDuel({
+    decks: [seat0.deck, seat1.deck],
+    seed: options.seed,
+    separateRandom: options.separateRandom,
+  })
   if (prepared.kind !== '準備完了') {
     throw new Error(`デッキが構築戦の規定を満たしていません: ${JSON.stringify(prepared.violations)}`)
   }
 
   const { first } = prepared
-  // CPU が手を選ぶ乱数列は、盤面の乱数列（シャッフル）とは別に、席ごとに切り出す。部屋で CPU が
-  // 使う列も、盤面のものとは別である（`setup.ts` の `DuelPreparation.random`）。
+  // CPU が手を選ぶ乱数列を席ごとに切り出す。デッキ評価では盤面の乱数列とも分ける。
+  // 従来の CPU 比較では席 0 と盤面が同じ列から始まるので、過去の測定を再現できるよう維持する。
   const firstRandom = splitRandom(prepared.random)
   const randoms: [Random, Random] = [firstRandom, splitRandom(firstRandom)]
   const cpuOf = (player: Player): { readonly seat: Seat; readonly cpu: CpuPlayer } => {
@@ -94,6 +102,7 @@ export function playCpuDuel(options: CpuDuelOptions): CpuDuelResult {
       answers.push(answered.answer)
     }
     actionsTaken += 1
+    options.onStep?.(picked.action, answers)
   }
 
   const result = state.result
