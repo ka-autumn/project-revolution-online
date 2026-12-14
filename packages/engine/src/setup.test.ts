@@ -6,9 +6,11 @@ import {
   cardsIn,
   cardsOn,
   defineUnit,
+  nextInt,
   prepareDuel,
   randomFromSeed,
   shuffle,
+  splitRandom,
 } from './index.js'
 import type { Deck, DuelState, Player } from './index.js'
 
@@ -131,6 +133,39 @@ describe('先攻・後攻の決定', () => {
 
   it('同じシードからは同じ側が先攻になる', () => {
     expect(prepared(20260809).first).toBe(prepared(20260809).first)
+  })
+
+  it('通常の対戦は両席のシャッフルの続きで先攻と対戦中の乱数列を決定する', () => {
+    const seed = 2
+    const firstDeck = shuffle(decks[0], randomFromSeed(seed))
+    const secondDeck = shuffle(decks[1], firstDeck.random)
+    const decided = nextInt(secondDeck.random, 2)
+    const actual = prepared(seed)
+    expect(actual.first).toBe(decided.value)
+    expect(actual.random).toEqual(decided.random)
+    expect(actual.state.random).toEqual(splitRandom(decided.random))
+  })
+
+  // 総合ルール 第3部 第1章 4・5・6。席 0、席 1 のどちらのデッキを比較する場合も同じ条件を保つ。
+  it.each([0, 1] as const)('用途別に乱数を分けると、席 %i だけ 61 枚にしても相手の初手と山札、先後、対戦中の乱数列が一致する', (seat) => {
+    const extra = defineUnit({ name: '追加のユニット', level: 1, bp: 1000, sp: 1000 })
+    const changed: [Deck, Deck] = [...decks]
+    changed[seat] = [...decks[seat], extra]
+    const firsts = new Set<number>()
+    for (let seed = 1; seed <= 12; seed++) {
+      const a = prepareDuel({ decks, seed, separateRandom: true })
+      const b = prepareDuel({ decks: changed, seed, separateRandom: true })
+      if (a.kind !== '準備完了' || b.kind !== '準備完了') throw new Error('準備できるデッキのはずだった')
+      firsts.add(a.first)
+      expect(b.first).toBe(a.first)
+      const opponent = a.first === seat ? '後攻' : '先攻'
+      expect(b.state.zones[opponent]).toEqual(a.state.zones[opponent])
+      expect(b.state.random).toEqual(a.state.random)
+      expect(b.random).toEqual(a.random)
+      const cpu0 = splitRandom(a.random)
+      expect(new Set([a.state.random.state, cpu0.state, splitRandom(cpu0).state]).size).toBe(3)
+    }
+    expect(firsts).toEqual(new Set([0, 1]))
   })
 })
 

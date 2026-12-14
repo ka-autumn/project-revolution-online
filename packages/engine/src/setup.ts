@@ -24,6 +24,8 @@ export interface DuelSetup {
   readonly decks: readonly [Deck, Deck]
   /** シャッフルと先攻・後攻の決定に使う乱数のシード（ADR-0005）。 */
   readonly seed: number
+  /** デッキ評価用。両席のシャッフル、先後、対戦中の乱数を、デッキの枚数に依存しない列に分ける。 */
+  readonly separateRandom?: boolean
 }
 
 /** どの席のデッキがどう規定を満たしていないか。 */
@@ -43,7 +45,7 @@ export type DuelPreparation =
       readonly beforeDealing: DuelState
       /** 先攻になった席。もう一方が後攻になる。 */
       readonly first: Seat
-      /** 準備で使った続きの乱数列。デュエル中に乱数が要るならここから続ける。 */
+      /** CPU などが使う乱数列。通常の対戦では準備で使った続き。 */
       readonly random: Random
     }
   | { readonly kind: 'デッキ不備'; readonly violations: readonly SeatedViolation[] }
@@ -77,18 +79,21 @@ export function prepareDuel(setup: DuelSetup): DuelPreparation {
 
   // 乱数を使う順番は総合ルールの手順どおりにする。シャッフル（同 4）が先で、
   // 先攻・後攻の決定（同 5）が後。ここを入れ替えるとシードから再生できなくなる。
-  const shuffledOfSeat0 = shuffle(numbered(setup.decks[0]), randomFromSeed(setup.seed))
-  const shuffledOfSeat1 = shuffle(numbered(setup.decks[1]), shuffledOfSeat0.random)
+  // 通常の対戦は保存した手順の再生にも使うため、従来どおり直前の処理の続きから取得する。
+  // デッキ評価では各列の先頭から次の列を切り出す。何枚シャッフルしても続く処理に影響しない。
+  const forSeat0 = randomFromSeed(setup.seed)
+  const shuffledOfSeat0 = shuffle(numbered(setup.decks[0]), forSeat0)
+  const forSeat1 = setup.separateRandom ? splitRandom(forSeat0) : shuffledOfSeat0.random
+  const shuffledOfSeat1 = shuffle(numbered(setup.decks[1]), forSeat1)
   const shuffled = [shuffledOfSeat0.value, shuffledOfSeat1.value] as const
 
   // `nextInt` は 0 か 1 を返すが、その範囲は型に出ないので `Seat` に絞り直す。
-  const decided = nextInt(shuffledOfSeat1.random, SEATS.length)
+  const forFirst = setup.separateRandom ? splitRandom(forSeat1) : shuffledOfSeat1.random
+  const decided = nextInt(forFirst, SEATS.length)
   const first: Seat = decided.value === 0 ? 0 : 1
 
-  // 盤面が持つ乱数列（途中のシャッフル用、ADR-0042）は、準備で使った列から切り出した別の列にする。
-  // 外へ返す `random`（CPU・自己対戦が手を選ぶ列）と同じ状態を通らないようにするためで、外へ返す列は
-  // 変えない（既存の対戦の進み方を動かさない）。1 つ取った後の列では、元の列を 1 つずらしただけに
-  // なる（`random.ts` の `splitRandom`）。
+  // 途中のシャッフルには盤面専用の列を使う（ADR-0042）。デッキ評価ではここからさらに CPU 用の
+  // 起点を切り出し、playCpuDuel がそこから切り出す各席の列と盤面の列が重ならないようにする。
   const playerOf = (seat: Seat): Player => (seat === first ? '先攻' : '後攻')
   const base: DuelState = { ...emptyDuelState(), random: splitRandom(decided.random) }
   // 初手を配る前の盤面（山札にカードがあり、手札が空）を、演出の切れ目として書き留める（ADR-0081）。
@@ -108,14 +113,14 @@ export function prepareDuel(setup: DuelSetup): DuelPreparation {
     state: recordOpening(state),
     beforeDealing,
     first,
-    random: decided.random,
+    random: setup.separateRandom ? splitRandom(base.random) : decided.random,
   }
 }
 
 /**
  * 最初のターンに入ったことをログに積む（#133）。
  *
- * 進行の移り変わりを積むのは `progress.ts` だが、**最初のターンだけはそこを通らない。**
+ * 進行の移り変わりを積むのは `progress.ts` だが、最初のターンだけはそこを通らない。
  * デュエルは先攻のプレイヤーの第 1 ターンから始まる（総合ルール 第3部 第4章 1）ので、
  * どこかから移ってくるわけではない。積まなければ、誰の何ターン目から始まったのかがログの
  * どこにも残らない。
