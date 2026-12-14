@@ -15,14 +15,14 @@ test.afterEach(releasePlayers)
 
 type Box = { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
 
-/** 自分のダメージが 5500 で、相手のユニットが中央にいる盤面と、そのユニット。 */
-function readied(board: WirePerspective): { readonly before: WirePerspective; readonly face: Parameters<typeof cardRevealed>[1] } {
+/** 相手のユニットが中央にいて、自分のスマッシュが `smashes` 枚の盤面と、めくるカード。 */
+function readied(board: WirePerspective, smashes = 2): { readonly before: WirePerspective; readonly face: Parameters<typeof cardRevealed>[1] } {
   const card = board.zones[board.viewer].手札.find((each) => each.kind === '見えている')
   if (card?.kind !== '見えている') throw new Error('自分の手札が見えていません')
   const rival = board.viewer === '先攻' ? '後攻' : '先攻'
   const face = { ...card.instance, id: 'めくる見本' }
   const unit = { ...card.instance, id: 'ユニットの見本', owner: rival, controller: rival, orientation: 'リリース', trackingId: 40_000 } as const
-  const zones = { ...board.zones, [board.viewer]: { ...board.zones[board.viewer], スマッシュゾーン: [facedown(40_001), facedown(40_002)] } }
+  const zones = { ...board.zones, [board.viewer]: { ...board.zones[board.viewer], スマッシュゾーン: Array.from({ length: smashes }, (_, at) => facedown(40_101 + at)) } }
   return { before: { ...board, zones, squares: board.squares.map((_, at) => (at === 4 ? [unit] : [])), damage: { ...board.damage, [board.viewer]: 0 } }, face }
 }
 
@@ -116,17 +116,84 @@ test('PC で、手順の帯が表示されても非表示になっても、盤�
   await show(page, started)
   await expect(page.locator('.procedure--出ている')).toBeVisible()
   expect(await measured()).toEqual(hidden)
-  await show(page, { ...judgmentEnded(started), battles: [{ square: { row: 1, column: 1 }, step: '第1バトルステップ', attacker: 'ユニットの見本', attacked: 'ユニットの見本', heldBank: [], heldTriggered: [], startedAt: 0 } as unknown as WirePerspective['battles'][number]] })
+  await show(page, fighting(before))
   await expect(page.locator('.procedure--出ている')).toContainText('バトル中')
   expect(await measured()).toEqual(hidden)
+})
+
+/** 中央のユニットが 2 体ともバトルしている盤面。`name` は 2 体の名前。 */
+function fighting(board: WirePerspective, name?: string): WirePerspective {
+  const unit = board.squares[4]![0]!
+  const named = name === undefined ? unit : { ...unit, card: { ...unit.card, name } }
+  const rival = { ...named, id: '相手になる見本', owner: board.viewer, controller: board.viewer, trackingId: 40_010 }
+  const battle = { square: { row: 1, column: 1 }, step: '第1バトルステップ', attacker: named.id, attacked: rival.id, heldBank: [], heldTriggered: [], startedAt: 0 } as unknown as WirePerspective['battles'][number]
+  return { ...board, squares: board.squares.map((cards, at) => (at === 4 ? [named, rival] : cards)), battles: [battle] }
+}
+
+// PC では 12 文字なら 1 行に収まるので、折り返す長さでも測る。
+for (const [{ width, height }, name] of [[SIZES[0], '長い名前の見本のユニット'], [SIZES[0], 'もっと長い名前を持っている見本のユニット'], [SIZES[1], '長い名前の見本のユニット']] as const) {
+  test(`幅 ${width}px で、全角 ${name.length} 文字の名前の 2 体がバトルしても、手順の帯は左右にはみ出さず、盤面の位置と大きさは変化しない`, async ({ browser }) => {
+    const { page, board } = await openDuel(browser, width, height)
+    const { before } = readied(board)
+    const named = fighting(before, name)
+    await show(page, { ...named, battles: [] })
+    await expect(page.locator('.procedure--出ている')).toHaveCount(0)
+    const alone = await boxOf(page, '.board')
+
+    await show(page, named)
+    const strip = page.locator('.procedure--出ている')
+    await expect(strip).toContainText(`${name} と ${name} がバトル中`)
+    expect(await boxOf(page, '.board')).toEqual(alone)
+    const box = (await strip.boundingBox())!
+    // PC は真ん中の列、スマートフォンは画面の幅に収める。`.duel__center` は、スマートフォンでは要素の枠を持たない。
+    const column = width === 375 ? { x: 0, width } : await boxOf(page, '.duel__center')
+    expect(box.x).toBeGreaterThanOrEqual(column.x)
+    expect(box.x + box.width).toBeLessThanOrEqual(column.x + column.width)
+    expect(await strip.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
+  })
+}
+
+test('PC で、めくって置いたカードは、重なっている隣のスマッシュより手前に見える', async ({ browser }) => {
+  const { page, board } = await openDuel(browser, 1280, 800)
+  const { before, face } = readied(board, 6)
+  const revealed = cardRevealed(judgmentStarted({ ...before, damage: { ...before.damage, [board.viewer]: 1000 } }, board.viewer), face, 40_003)
+  await show(page, revealed)
+  const zone = '.group--自分 .zone--スマッシュゾーン'
+  const placed = await boxOf(page, `${zone} .card--めくった`)
+  const beside = await boxOf(page, `${zone} .card--めくった + .card`)
+  expect(overlaps(placed, beside)).toBe(true)
+
+  // 2 枚が重なっている所の、上寄りの 1 点で、手前にある要素を調べる。下寄りには自分の手札が重なる。
+  const point = { x: (Math.max(placed.x, beside.x) + Math.min(placed.x + placed.width, beside.x + beside.width)) / 2, y: placed.y + 12 }
+  expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('.card')?.classList.contains('card--めくった'), point)).toBe(true)
+})
+
+test('スマートフォンで、スマッシュが 0 枚の時も、めくって置いたカードは薄くならない', async ({ browser }) => {
+  const { page, board } = await openDuel(browser, 375, 740)
+  const { before, face } = readied(board, 0)
+  const started = judgmentStarted({ ...before, damage: { ...before.damage, [board.viewer]: 1000 } }, board.viewer)
+  const opacityOf = (selector: string) =>
+    page.locator(selector).first().evaluate((node) => {
+      let opacity = 1
+      for (let each: Element | null = node; each !== null; each = each.parentElement) opacity *= Number(getComputedStyle(each).opacity)
+      return opacity
+    })
+  const summary = '.group--自分 .zone--スマッシュゾーン .zone__summary'
+
+  await show(page, started)
+  expect(await opacityOf(summary)).toBeLessThan(1)
+  await show(page, cardRevealed(started, face, 40_003))
+  await expect(page.locator(summary)).toBeDisabled()
+  expect(await opacityOf(`${summary} .card--めくった`)).toBe(1)
 })
 
 for (const repeats of [1, 3, 5]) {
   test(`${repeats} 枚の判定で、今のステップがいつも一覧の枠の中に見える`, async ({ browser }) => {
     const { page, board } = await openDuel(browser, 1280, 800)
-    const { before, face } = readied(board)
+    // 7 枚に届くと決着するので、5 枚めくる時にも届かない枚数から始める（総合ルール 第3部 第3章 1）。
+    const { before, face } = readied(board, 1)
     let shown = judgmentStarted({ ...before, damage: { ...before.damage, [board.viewer]: repeats * 1000 } }, board.viewer)
-    await show(page, shown)
+    await frozen(page, shown)
     const frame = await boxOf(page, '.phases--手順')
     const expectCurrentShown = async (text: string) => {
       const current = page.locator('.phases--手順 [aria-current="step"]')
@@ -150,7 +217,8 @@ for (const repeats of [1, 3, 5]) {
     const ended = judgmentEnded(shown)
     await send(page, arrivalOf(shown, ended))
     await expectCurrentShown('スマッシュ判定 終了')
-    await expect(page.locator('.phases--手順')).toHaveCount(0, { timeout: 5000 })
+    await page.clock.runFor(1000)
+    await expect(page.locator('.phases--手順')).toHaveCount(0)
     await expect(page.locator('.phases [aria-current="step"]')).toBeVisible()
   })
 }
