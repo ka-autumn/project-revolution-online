@@ -8,6 +8,7 @@ import {
   applyWithAnswers,
   cardsIn,
   chooseAtMostOneFromLibrary,
+  damagePlayer,
   defineStrategy,
   defineUnit,
   emptyDuelState,
@@ -392,3 +393,97 @@ function play(state: DuelState, answers: readonly number[] = []): DuelState {
 function shuffled(state: DuelState): DuelState {
   return play(state)
 }
+
+describe('途中の盤面を順に通す時の追跡の識別子（ADR-0079・ADR-0081）', () => {
+  /** 山札を読んで `name` のカードをスクエアに置いてから、残りをシャッフルする。 */
+  const extractingNamed = (name: string) =>
+    defineStrategy({
+      name: `テスト・抜き出してシャッフル${name}`,
+      level: 0,
+      effect: function* () {
+        const found = yield* chooseAtMostOneFromLibrary((each) => each.card.name === name)
+        if (found !== undefined) yield* placeOnSquare(found, SECOND, 'リリースして置く')
+        yield* shuffleLibrary()
+      },
+    })
+
+  const hasShuffled = ({ log }: DuelState) =>
+    log.some(({ event }) => event.kind === '命令を実行した' && event.instruction.kind === '山札をシャッフルする')
+
+  /** サーバと同じ順で、選択の盤面、途中の盤面、最後の盤面を通す。 */
+  function sent(state: DuelState, viewer: Player): readonly CardTracking[] {
+    const asked = applyWithAnswers(state, PLAY, [])
+    const done = applyWithAnswers(state, PLAY, [0])
+    if (asked.kind !== '選んでほしい' || done.kind !== '進んだ') throw new Error('1 回選んで終わるはずだった')
+    const breaks = done.eventBreaks.filter(
+      ({ log }) => log.length > asked.board.log.length && log.length < done.state.log.length,
+    )
+
+    let tracking = trackCards(trackCards(undefined, state, viewer), asked.board, viewer)
+    const all = [tracking]
+    for (const each of [...breaks, done.state]) {
+      tracking = trackCards(tracking, each, viewer, done.state)
+      all.push(tracking)
+    }
+    return all
+  }
+
+  /** 画面に届く番号を、位置の並びで取得する。 */
+  const numbersSent = (tracking: CardTracking) => {
+    const { zones, squares } = perspectiveOf(tracking.board, '後攻', trackingIdOf(tracking))
+    return [
+      ...PLAYERS.flatMap((player) => PLAYER_ZONES.map((zone) => zones[player][zone].map(({ trackingId }) => trackingId))),
+      squares.flat().map(({ trackingId }) => trackingId),
+    ]
+  }
+
+  // 総合ルール 第2部 第21章 3-1。
+  it('山札のどの位置を抜き出してからシャッフルしても、届く番号は同じになる（#95）', () => {
+    for (const viewer of PLAYERS) {
+      const [top, middle, bottom] = [0, 1, 2].map((index) =>
+        sent(filledMain(extractingNamed(`テスト・先攻の山札${index}`)), viewer),
+      )
+      // 前提: 抜き出した直後の、シャッフルする前の盤面を通している。
+      expect(top?.some(({ board }) => board.squares.flat().length === 1 && !hasShuffled(board))).toBe(true)
+
+      expect(middle?.map(numbersSent)).toEqual(top?.map(numbersSent))
+      expect(bottom?.map(numbersSent)).toEqual(top?.map(numbersSent))
+    }
+  })
+
+  it('シャッフルの無い手では、途中の盤面に最後の盤面を渡しても、番号が続く', () => {
+    const state = filled()
+    const drawn = draw(state, '先攻')
+    const tracking = trackCards(undefined, state, '先攻')
+    const next = trackCards(tracking, drawn, '先攻', draw(drawn, '先攻'))
+
+    expect(numbersOf(next, ['先攻の山札0', '先攻の山札1'])).toEqual(numbersOf(tracking, ['先攻の山札0', '先攻の山札1']))
+  })
+
+  it('シャッフルした後の盤面では、番号がもう一度は振り直されない', () => {
+    const shufflingThenHitting = defineStrategy({
+      name: 'テスト・シャッフルしてダメージ',
+      level: 0,
+      effect: function* () {
+        yield* shuffleLibrary()
+        yield* damagePlayer('後攻', 10)
+        yield* damagePlayer('後攻', 10)
+      },
+    })
+    const state = filledMain(shufflingThenHitting)
+    const done = applyWithAnswers(state, PLAY, [])
+    if (done.kind !== '進んだ') throw new Error('進むはずだった')
+    const boards = [...done.eventBreaks.filter(({ log }) => log.length < done.state.log.length), done.state]
+
+    const tracked = boards.reduce<readonly CardTracking[]>(
+      (all, board) => [...all, trackCards(all.at(-1), board, '先攻', done.state)],
+      [trackCards(undefined, state, '先攻')],
+    )
+    const library = tracked.map((tracking) => numbersOf(tracking, ['先攻の山札0', '先攻の山札1', '先攻の山札2']))
+
+    // 前提: 解決の始まり、シャッフルの後、1 回目のダメージの後の盤面がある。
+    expect(boards).toHaveLength(4)
+    expect(library[3]).toEqual(library[2])
+    expect(library[4]).toEqual(library[2])
+  })
+})

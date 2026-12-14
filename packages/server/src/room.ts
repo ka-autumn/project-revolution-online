@@ -1326,7 +1326,8 @@ function boards(
       const phases = breaksToSend(delivering.phaseBreaks ?? [], board, previous, rejoining)
       const events = eventBreaksToSend(delivering.eventBreaks ?? [], board, previous, rejoining)
       // 初手を配る前の盤面、途中の盤面（2 つの並びを合わせてログの件数の順）、最後の盤面の順に通す。同じ盤面を 2 度通すと、古い盤面が
-      // 巻き戻りとして扱われ、追跡の識別子が振り直される（ADR-0079）。
+      // 巻き戻りとして扱われ、追跡の識別子が振り直される（ADR-0079）。途中の盤面には、最後の盤面（`board`）も渡す。
+      // この後のシャッフルを知らないと、抜き出したカードの番号が続くためである。
       let tracking = previous
       const beforeDealing =
         delivering.starting === true && delivering.beforeDealing !== undefined
@@ -1345,7 +1346,7 @@ function boards(
         [...phases, ...events]
           .sort((a, b) => a.log.length - b.log.length)
           .map((each) => {
-            tracking = trackCards(tracking, each, player)
+            tracking = trackCards(tracking, each, player, board)
             return [each, toWire(perspectiveOf(each, player, trackingIdOf(tracking)), duel.presentationOf)] as const
           }),
       )
