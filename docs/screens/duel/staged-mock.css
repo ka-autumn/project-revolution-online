@@ -14,10 +14,15 @@
     z-index: 12;
     align-self: center;
     height: max-content;
+    max-width: 100%;
     box-shadow: 0 2px 8px rgb(90 0 0 / 0.3);
-    white-space: nowrap;
   }
+
+  .duel .duel__center > .procedure > .procedure__kind { flex: none; }
 }
+
+/* スマッシュ判定の文は、カード名を含まず短いので、折り返さない。バトルの帯は、2 体の名前が長い時に折り返す */
+.procedure--スマッシュ判定 { white-space: nowrap; }
 
 /* ---------- 左の列：手順のステップの一覧（フェイズの一覧と同じ枠・同じ見分け方） ---------- */
 
@@ -122,6 +127,5 @@
   .mock-switch .staged-choice select { max-width: 7rem; }
   .mock-switch--演出だけ { inset: 0 0 auto auto; }
   .mock-switch--演出だけ label { font-size: 0; }
-  .procedure { white-space: nowrap; }
   .burst { width: 100px; height: 100px; margin: -50px 0 0 -50px; }
 }

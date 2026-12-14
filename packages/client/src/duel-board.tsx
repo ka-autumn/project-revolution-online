@@ -782,7 +782,7 @@ export function Procedure({ battle, smashJudgments, procedure }: Pick<BoardView,
 
   const { whose, step, round, repeats } = judgment
   return (
-    <div class="procedure procedure--出ている">
+    <div class="procedure procedure--出ている procedure--スマッシュ判定">
       <span class="procedure__kind">スマッシュ</span>
       <span>
         {`${whose}のダメージ・${round === undefined ? step : `第${round}${step}`}`}

@@ -2817,9 +2817,18 @@ body {
     z-index: 12;
     align-self: center;
     height: max-content;
+    max-width: 100%;
     box-shadow: 0 2px 8px rgb(90 0 0 / 0.3);
-    white-space: nowrap;
   }
+
+  .duel .duel__center > .procedure > .procedure__kind {
+    flex: none;
+  }
+}
+
+/* スマッシュ判定の文は、カード名を含まず短いので、折り返さない。バトルの帯は、2 体の名前が長い時に折り返す。 */
+.duel .procedure--スマッシュ判定 {
+  white-space: nowrap;
 }
 
 /*
@@ -7183,7 +7192,6 @@ body {
     grid-area: proc;
     padding: 0 0.6rem;
     font-size: 0.7rem;
-    white-space: nowrap;
   }
 
   /* ---------- 盤面：PC の形のまま縮める（縮める率 --board-zoom は `phone-board.ts` が測る） ---------- */

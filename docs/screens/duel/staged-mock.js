@@ -231,6 +231,7 @@ function smash(unit, amount) {
 // ---- 手順の帯と、左の列のステップの一覧 ----
 function showProcedure(kind, html) {
   strip.classList.toggle('procedure--出ている', kind !== undefined)
+  strip.classList.toggle('procedure--スマッシュ判定', kind === 'スマッシュ')
   if (kind !== undefined) strip.innerHTML = `<span class="procedure__kind">${kind}</span><span>${html}</span>`
 }
 function showSteps(title, items, current) {
@@ -295,19 +296,18 @@ function reveal(judgment, round, name) {
   let slot
   let flight
   let spot
-  const redraw = () => fillSummary(summary, 'スマッシュ', [...zoneNode.querySelectorAll('.zone__cards .card')])
+  // 表向きの間はスマッシュではない（総合ルール 第2部 第21章 7-2）ので、枚数は裏返した時に変更する
+  const redraw = () => fillSummary(summary, 'スマッシュ', [...zoneNode.querySelectorAll('.zone__cards .card--back')])
   return [
     (time) => {
       showJudgment(judgment, 1, round)
       const source = middle([...deckOf(whose).querySelectorAll('.card')].find((node) => !node.hidden && node.offsetWidth > 0))
       addCount(deckOf(whose), -1)
-      addCount(zoneNode, 1)
       const row = zoneNode.querySelector('.zone__cards')
       slot = card(name, whose)
       slot.style.visibility = 'hidden'
       row.append(slot)
       row.style.setProperty('--n', String(row.children.length))
-      redraw()
       spot = phone.matches ? { ...middle(summary), w: 34 } : middle(slot)
       const width = phone.matches ? 125 : 150
       const face = card(name, whose)
@@ -333,7 +333,7 @@ function reveal(judgment, round, name) {
         const hidden = fly(back(), spot.w, 3)
         flight.remove()
         glide(hidden, [pose(hidden, spot, { squash: 0 }), pose(hidden, spot)], half, { easing: 'ease-out' })
-        at(time + MS.reveal.flip, () => { hidden.remove(); slot.replaceWith(back()); redraw() })
+        at(time + MS.reveal.flip, () => { hidden.remove(); slot.replaceWith(back()); addCount(zoneNode, 1); redraw() })
       })
       // 置いたカードが見える所まで済ませてから、次へ進む
       return time + MS.reveal.flip
@@ -362,22 +362,28 @@ function judge(whose, rounds, names = REVEALED) {
 const clearBattle = (...whose) => { for (const side of whose) $(`.mock-battle .card--${side}`)?.remove() }
 const setPlayerDamage = (whose, value) => { damageOf(whose).textContent = value }
 
+// 自分のスマッシュの枚数を変更する
+function setSmashes(count) {
+  const zoneNode = smashZone('自分')
+  const row = zoneNode.querySelector('.zone__cards')
+  addCount(zoneNode, count - row.children.length)
+  row.replaceChildren(...Array.from({ length: count }, () => back()))
+  row.style.setProperty('--n', String(count))
+  fillSummary(zoneNode.querySelector('.zone__summary'), 'スマッシュ', [...row.children])
+}
+
 // ---- 見本の一覧 ----
 // `set` は始まる前の盤面を用意し、`steps` は段階の並びを返す
 const SCENES = {
   スマッシュ判定: {
     'judge-1': ['自分の判定（1 枚めくる）', () => setPlayerDamage('自分', 1500), () => judge('自分', 1)],
     'judge-3': ['自分の判定（3 枚めくる）', () => setPlayerDamage('自分', 3500), () => judge('自分', 3)],
-    'judge-5': ['自分の判定（5 枚めくる。左の列の一覧が収まらない）', () => setPlayerDamage('自分', 5500), () => judge('自分', 5)],
+    'judge-5': ['自分の判定（5 枚めくる。左の列の一覧が収まらない）', () => { setPlayerDamage('自分', 5500); setSmashes(1) }, () => judge('自分', 5)],
     'judge-opponent': ['相手の判定（2 枚めくる）', () => setPlayerDamage('相手', 2500), () => judge('相手', 2)],
     'judge-hope-none': ['「希望」の条件を満たさない（2 枚のうちの 1 枚目）', () => setPlayerDamage('自分', 2500), () => judge('自分', 2, ['見本・ガルド・ベルンシュタイン', '見本・紅葉'])],
     'judge-lose': ['7 枚目のスマッシュで決着（2 枚めくるうちの 1 枚目）', () => {
       setPlayerDamage('自分', 2500)
-      const row = smashZone('自分').querySelector('.zone__cards')
-      row.append(...Array.from({ length: 4 }, () => back()))
-      row.style.setProperty('--n', '6')
-      addCount(smashZone('自分'), 4)
-      fillSummary(smashZone('自分').querySelector('.zone__summary'), 'スマッシュ', [...row.children])
+      setSmashes(6)
       $('.result--敗北 .result__reason').textContent = '自分のスマッシュが 7 枚以上になった'
     }, () => [...judge('自分', 2).slice(0, 4), (time) => { hideSteps(); duel.classList.add('show-result-lose'); return time }]],
   },
