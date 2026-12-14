@@ -4188,6 +4188,17 @@ body {
   box-shadow: 0 0 0 4px #14803c, 0 0 18px 5px rgb(20 128 60 / 0.6);
 }
 
+/* 山札の上のカードは、置くとゾーンの並びの先頭に入る。裏返るまでは、隣のスマッシュに隠れないようにする。 */
+.duel .zone--スマッシュゾーン .card--めくった {
+  z-index: 1;
+}
+
+/* 初めて見えるカードは、絵が届くまで面が透ける。動いている間に、後ろの盤面が見えないようにする。 */
+.duel .draw-flights__card[data-act] .card:not(.card--back) {
+  border-radius: 6px;
+  background: #fff;
+}
+
 /* ぶつかった枠に重なっても、拡大した数値より奥に表示する。 */
 .duel .draw-flights__card--ユニット {
   z-index: 10;
@@ -7276,7 +7287,7 @@ body {
   }
 
   /* スマッシュ判定でめくって、裏返るまでのカード。盤面ごと縮めても、34px の幅で見えるように、縮める率で割り戻す。 */
-  .duel .zone__summary:has(> .zone__revealed) {
+  .duel .zone--スマッシュゾーン .zone__summary:has(> .zone__revealed) {
     position: relative;
     opacity: 1;
   }

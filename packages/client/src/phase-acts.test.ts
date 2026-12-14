@@ -68,14 +68,14 @@ describe('スマッシュ判定の場面の並び（総合ルール 第3部 第1
           const start = 1500 + 1500 * round
           const zone = (now: number) => animationAt(timeline, now).board!.zones[player].スマッシュゾーン
           expect(actAt(timeline, start)).toBe('めくる')
-          expect(zone(start).at(-1)?.kind).toBe('見えている')
+          expect(zone(start)[0]?.kind).toBe('見えている')
           expect(animationAt(timeline, start).actedCards.get(101 + round)).toBe('動いている')
           expect(actAt(timeline, start + 1049)).toBe('めくる')
           // 0.15 秒置いて、0.3 秒で裏返す。
           expect(actAt(timeline, start + 1050)).toBe('裏返す')
           expect(animationAt(timeline, start + 1199).actedCards.get(101 + round)).toBe('置いた')
-          expect(zone(start + 1199).at(-1)?.kind).toBe('見えている')
-          expect(zone(start + 1200).at(-1)?.kind).toBe('見えていない')
+          expect(zone(start + 1199)[0]?.kind).toBe('見えている')
+          expect(zone(start + 1200)[0]?.kind).toBe('見えていない')
           expect(animationAt(timeline, start + 1499).actedCards.get(101 + round)).toBe('動いている')
         }
         const end = 1500 + 1500 * repeats
@@ -253,6 +253,17 @@ describe('決着（総合ルール 第3部 第3章 1）', () => {
 
     expect([0, 150, 449].map((now) => animationAt(timeline, now).board?.result)).toEqual([undefined, undefined, undefined])
     expect(animationAt(timeline, 450)).toMatchObject({ caughtUp: true, headings: [], board: { result: { kind: '勝利', winner: '後攻' } } })
+  })
+
+  it('「希望」の効果で決着する時は、置いてからカットインを見せ終えて、決着した盤面に切り替える', () => {
+    const before = judgmentStarted(duel({ 先攻: 1000 }), '先攻')
+    const revealed = cardRevealed(before, instance('めくった', '先攻'), 101)
+    const hoped = withEvents(revealed, ...resolved('希望', { kind: 'プレイヤーにダメージを与える', player: '後攻', amount: 100 }))
+    const timeline = playing(before, [arrivalOf(before, revealed, hoped, decided(hoped, '先攻'))])
+
+    expect([0, 1050, 3049].map((now) => animationAt(timeline, now).board?.result)).toEqual([undefined, undefined, undefined])
+    expect(animationAt(timeline, 1050).cutIns).toHaveLength(1)
+    expect(animationAt(timeline, 3050)).toMatchObject({ caughtUp: true, board: { result: { winner: '後攻' } } })
   })
 
   it('判定のほかの決着は、これまでどおり、カットインの始めに表示する', () => {

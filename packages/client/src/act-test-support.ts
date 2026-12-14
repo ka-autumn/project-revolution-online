@@ -70,7 +70,7 @@ export function cardRevealed(board: WirePerspective, card: WireCardInstance, tra
   const judgment = board.smashJudgments.at(-1)!
   const { player } = judgment
   const round = judgment.round + 1
-  const next = withSmashZone(board, player, [...board.zones[player].スマッシュゾーン, { kind: '見えている', instance: card, trackingId }])
+  const next = withSmashZone(board, player, [{ kind: '見えている', instance: card, trackingId }, ...board.zones[player].スマッシュゾーン])
 
   return {
     ...next,

@@ -1302,8 +1302,8 @@ describe('スマッシュとスマッシュ判定（総合ルール 第3部 第9
     expectNothingLeft()
   })
 
-  /** ぶつかる前・数えている間・回復している間・めくっている間・裏返している間。 */
-  const MOMENTS = [100, 1200, 2600, 3600, 4700]
+  /** ぶつかる前・ぶつかって枠が揺れている間・数えている間・回復している間・めくっている間・裏返している間。 */
+  const MOMENTS = [100, 600, 1200, 2600, 3600, 4700]
 
   it.each(MOMENTS)('%d ミリ秒に、飛ばした時・巻き戻した時・入り直した時は、動きかけの要素も古い数値も残さない', (moment) => {
     const stops: readonly (readonly [string, (socket: FakeSocket) => void])[] = [
