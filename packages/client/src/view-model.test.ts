@@ -934,31 +934,27 @@ describe('バトル', () => {
 describe('スマッシュ判定', () => {
   const board = emptyBoard('先攻')
 
-  /** バトルとスマッシュ判定が両方ある時の、今進めている手順（総合ルール 第3部 第11章 2-2・第17章 2-1）。 */
   describe('今進めている手順', () => {
-    const battle = { square: { row: 1, column: 1 }, step: '第1バトルステップ', attacker: 'a', attacked: 'b' } as unknown as WirePerspective['battles'][number]
-    const judgment = { player: '後攻', step: '回復ステップ', repeats: 1, round: 0 } as unknown as WirePerspective['smashJudgments'][number]
-    const started = { kind: 'スマッシュ判定が始まった', player: '後攻', repeats: 1 } as const
-    const fought = { kind: 'バトルが始まった', square: { row: 1, column: 1 }, attacker: 'a', attacked: 'b' } as const
+    const battle = (startedAt: number) => ({ square: { row: 1, column: 1 }, step: '第1バトルステップ', attacker: 'a', attacked: 'b', heldBank: [], heldTriggered: [], startedAt }) as unknown as WirePerspective['battles'][number]
+    const judgment = (startedAt: number) => ({ player: '後攻', step: '回復ステップ', repeats: 1, round: 0, faceUp: undefined, heldBank: [], heldTriggered: [], startedAt }) as WirePerspective['smashJudgments'][number]
     const procedureOf = (values: Partial<WirePerspective>) => boardView({ ...emptyBoard('先攻'), ...values }).procedure
 
     it('どちらか 1 つだけなら、それになる', () => {
       expect(procedureOf({})).toBeUndefined()
-      expect(procedureOf({ battles: [battle] })).toBe('バトル')
-      expect(procedureOf({ smashJudgments: [judgment] })).toBe('スマッシュ判定')
+      expect(procedureOf({ battles: [battle(0)] })).toBe('バトル')
+      expect(procedureOf({ smashJudgments: [judgment(0)] })).toBe('スマッシュ判定')
     })
 
-    it('両方あれば、後から始まったほうになる', () => {
-      const both = { battles: [battle], smashJudgments: [judgment] }
-
-      expect(procedureOf({ ...both, log: logged([fought, started]) })).toBe('スマッシュ判定')
-      expect(procedureOf({ ...both, log: logged([started, fought]) })).toBe('バトル')
+    it('バトルの途中に始まったスマッシュ判定は、始まりのログが無くても、バトルより先になる（総合ルール 第3部 第11章 2-2）', () => {
+      expect(procedureOf({ battles: [battle(3)], smashJudgments: [judgment(8)], log: [] })).toBe('スマッシュ判定')
     })
 
-    it('終わった手順は含めない', () => {
-      const log = logged([started, fought, started, { kind: 'スマッシュ判定が終わった', player: '後攻' }])
+    it('スマッシュ判定の途中に始まったバトルは、スマッシュ判定より先になる（総合ルール 第3部 第17章 2-1）', () => {
+      expect(procedureOf({ battles: [battle(8)], smashJudgments: [judgment(3)], log: [] })).toBe('バトル')
+    })
 
-      expect(procedureOf({ battles: [battle], smashJudgments: [judgment], log })).toBe('バトル')
+    it('同じ種類が重なっている時は、最後の要素どうしを比べる（総合ルール 第3部 第17章 2-2）', () => {
+      expect(procedureOf({ battles: [battle(5)], smashJudgments: [judgment(3), judgment(8)] })).toBe('スマッシュ判定')
     })
   })
 
@@ -1036,19 +1032,6 @@ describe('スマッシュ判定', () => {
   /** 回復ステップの間はまだ 1 回目に入っていないので、回数として出さない。 */
   it('回復ステップの間は、何回目かを出さない', () => {
     expect(boardView(judging()).smashJudgments[0]?.round).toBeUndefined()
-  })
-
-  /**
-   * 希望ステップでは山札の 1 番上を表向きで置く（総合ルール 第3部 第19章 1）。届くのは
-   * 識別子なので、名前に直す。
-   */
-  it('表向きに置かれているカードの名前が出る', () => {
-    const card = instance('希望の1枚', '後攻')
-    const withCard = withZone(judging({ step: '希望ステップ', round: 1, faceUp: card.id }), '後攻', 'スマッシュゾーン', [
-      { kind: '見えている', instance: card },
-    ])
-
-    expect(boardView(withCard).smashJudgments[0]?.faceUp).toBe(card.card.name)
   })
 
   /**

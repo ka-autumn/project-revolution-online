@@ -19,6 +19,7 @@ import {
   SMASH_HOME_MS,
   SMASH_STRUCK_AT_MS,
   SMASH_TALLY,
+  movingSpanOf,
 } from './phase-acts.js'
 import type { SceneAct, ShownAct } from './phase-acts.js'
 
@@ -49,7 +50,7 @@ const SHAKE_MS = 420
 const dashing = bezier(0.6, 0, 1, 0.6)
 
 export interface ActMotion {
-  /** 描き直した後に、今の時刻の状態を塗る。動きの途中の間は、自分で塗り続ける。 */
+  /** 描き直した後に、今の時刻の状態を塗る。動く要素がある間は、自分で塗り続ける。 */
   readonly show: (act: ShownAct | undefined, viewer: Player | undefined) => void
   /** 画面の大きさが変化した時に、塗り直す。 */
   readonly repaint: () => void
@@ -64,6 +65,8 @@ export function createActMotion({ root, clock, isPhone }: {
   let shown: ShownAct | undefined
   let viewer: Player | undefined
   let frame: number | undefined
+  /** ぶつかって揺らしている枠。 */
+  let shaken: HTMLElement | undefined
 
   const cancel = (): void => {
     if (frame !== undefined) cancelAnimationFrame(frame)
@@ -72,11 +75,14 @@ export function createActMotion({ root, clock, isPhone }: {
   const run = (): void => {
     cancel()
     // 揺れている枠の数値の位置を測らないように、先に戻す。動きが終わった後と、飛ばした後も、ここで戻る。
-    for (const panel of root.querySelectorAll<HTMLElement>('.duel .player')) panel.style.removeProperty('transform')
+    shaken?.style.removeProperty('transform')
+    shaken = undefined
     if (shown === undefined) return
-    const now = clock()
-    paintAct(root, shown, now - shown.startedAt, (player) => (player === viewer ? '自分' : '相手'), isPhone())
-    if (now < shown.endsAt) frame = requestAnimationFrame(run)
+    const elapsed = clock() - shown.startedAt
+    const moving = movingSpanOf(shown.act, shown.reducedMotion)
+    if (moving === undefined || elapsed < moving.from) return
+    shaken = paintAct(root, shown, elapsed, (player) => (player === viewer ? '自分' : '相手'), isPhone())
+    if (elapsed < moving.until) frame = requestAnimationFrame(run)
   }
 
   return {
@@ -90,23 +96,30 @@ export function createActMotion({ root, clock, isPhone }: {
   }
 }
 
-function paintAct(root: HTMLElement, { act, reducedMotion }: ShownAct, elapsed: number, whoseOf: (player: Player) => Whose, phone: boolean): void {
+/** 動きを塗る。揺らした枠があれば返す。 */
+function paintAct(
+  root: HTMLElement,
+  { act, reducedMotion }: ShownAct,
+  elapsed: number,
+  whoseOf: (player: Player) => Whose,
+  phone: boolean,
+): HTMLElement | undefined {
   switch (act.kind) {
     case 'スマッシュ':
-      if (!reducedMotion) paintSmash(root, act, elapsed, whoseOf(act.target), phone)
-      return
+      return paintSmash(root, act, elapsed, whoseOf(act.target), phone)
     case '判定の開始': {
       const number = root.querySelector<HTMLElement>(`.duel .player--${whoseOf(act.player)} .${COUNTING_NUMBER}`)
       if (number !== null) number.textContent = String(countedValue(act.from, act.to, elapsed - JUDGMENT_RECOVER_AT_MS))
-      return
+      return undefined
     }
     case 'めくる':
       paintReveal(root, elapsed, whoseOf(act.player), phone, reducedMotion)
-      return
+      return undefined
     case '裏返す':
       paintFlip(root, elapsed, whoseOf(act.player))
-      return
+      return undefined
     case '判定の終了':
+      return undefined
   }
 }
 
@@ -146,9 +159,9 @@ export function smashPath(unit: Box, panel: Box, phone: boolean): { readonly hom
   }
 }
 
-function paintSmash(root: HTMLElement, { from, amount }: Extract<SceneAct, { readonly kind: 'スマッシュ' }>, elapsed: number, target: Whose, phone: boolean): void {
+function paintSmash(root: HTMLElement, { from, amount }: Extract<SceneAct, { readonly kind: 'スマッシュ' }>, elapsed: number, target: Whose, phone: boolean): HTMLElement | undefined {
   const panel = root.querySelector<HTMLElement>(`.duel .player--${target}`)
-  if (panel === null) return
+  if (panel === null) return undefined
   const panelBox = panel.getBoundingClientRect()
   const unit = root.querySelector<HTMLElement>(`.duel .square .${MOVING_CARD}`)
   const flight = partOf(root, '飛ぶカード')
@@ -161,7 +174,7 @@ function paintSmash(root: HTMLElement, { from, amount }: Extract<SceneAct, { rea
       place(flight, smashingPose(path, elapsed))
     }
   }
-  if (amount === 0) return
+  if (amount === 0) return undefined
 
   const [number, gain, damage] = [partOf(root, '数値'), partOf(root, '増減'), panel.querySelector<HTMLElement>('.player__damage strong')]
   if (number !== null && gain !== null && damage !== null) {
@@ -187,12 +200,12 @@ function paintSmash(root: HTMLElement, { from, amount }: Extract<SceneAct, { rea
       burst.style.transform = `scale(${scale})`
     }
   }
-  if (struck >= 0 && struck < SHAKE_MS) {
-    const away = target === '相手' ? -1 : 1
-    const points = [[0, 0], [-6, away * 9], [7, away * -4], [-4, 0], [0, 0]] as const
-    const { x, y } = valuesAt(points.map(([dx, dy], at) => ({ at: at / (points.length - 1), values: { x: dx, y: dy } })), settling(struck / SHAKE_MS))
-    panel.style.transform = `translate(${x}px, ${y}px)`
-  }
+  if (struck < 0 || struck >= SHAKE_MS) return undefined
+  const away = target === '相手' ? -1 : 1
+  const points = [[0, 0], [-6, away * 9], [7, away * -4], [-4, 0], [0, 0]] as const
+  const { x, y } = valuesAt(points.map(([dx, dy], at) => ({ at: at / (points.length - 1), values: { x: dx, y: dy } })), settling(struck / SHAKE_MS))
+  panel.style.transform = `translate(${x}px, ${y}px)`
+  return panel
 }
 
 function smashingPose({ home, back, near }: ReturnType<typeof smashPath>, elapsed: number): Pose {

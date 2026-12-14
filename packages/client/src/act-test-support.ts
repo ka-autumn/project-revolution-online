@@ -44,7 +44,7 @@ export function smashed(board: WirePerspective, unit: CardId, amount: number): W
   }
 }
 
-/** `player` の判定が始まり、回復した盤面（同 第17章 1・第18章 1）。進んでいる判定があれば、待機中にする。 */
+/** `player` の判定が始まり、回復した盤面（同 第3部 第17章 1、同 第3部 第18章 1）。進んでいる判定があれば、待機中にする。 */
 export function judgmentStarted(board: WirePerspective, player: Player): WirePerspective {
   const repeats = Math.floor(board.damage[player] / 1000)
   const held = board.smashJudgments.at(-1)
@@ -65,7 +65,7 @@ export function judgmentStarted(board: WirePerspective, player: Player): WirePer
   }
 }
 
-/** 今の判定で、山札の 1 番上の `card` をめくって、表向きに置いた盤面（同 第19章 1）。 */
+/** 今の判定で、山札の 1 番上の `card` をめくって、表向きに置いた盤面（同 第3部 第19章 1）。 */
 export function cardRevealed(board: WirePerspective, card: WireCardInstance, trackingId: TrackingId): WirePerspective {
   const judgment = board.smashJudgments.at(-1)!
   const { player } = judgment
@@ -83,7 +83,7 @@ export function cardRevealed(board: WirePerspective, card: WireCardInstance, tra
   }
 }
 
-/** 今の判定で、表向きに置いたカードを裏返した盤面（同 第20章 1）。 */
+/** 今の判定で、表向きに置いたカードを裏返した盤面（同 第3部 第20章 1）。 */
 export function cardFlipped(board: WirePerspective): WirePerspective {
   const judgment = board.smashJudgments.at(-1)!
   const { player, faceUp, round } = judgment
@@ -98,7 +98,7 @@ export function cardFlipped(board: WirePerspective): WirePerspective {
   }
 }
 
-/** 今の判定が終わった盤面（同 第17章 3）。待機中の判定があれば、そちらに戻る。 */
+/** 今の判定が終わった盤面（同 第3部 第17章 3）。待機中の判定があれば、そちらに戻る。 */
 export function judgmentEnded(board: WirePerspective): WirePerspective {
   const { player } = board.smashJudgments.at(-1)!
   const rest = board.smashJudgments.slice(0, -1)
@@ -114,7 +114,7 @@ export function judgmentEnded(board: WirePerspective): WirePerspective {
   }
 }
 
-/** `player` のスマッシュが 7 枚になって決着した盤面（同 第3章 1）。 */
+/** `player` のスマッシュが 7 枚になって決着した盤面（同 第3部 第3章 1）。 */
 export function decided(board: WirePerspective, player: Player): WirePerspective {
   const result = { kind: '勝利', winner: rivalOf(player), defeats: [{ player, conditions: ['スマッシュ'] }] } as const
   return { ...withEvents(board, { kind: '決着した', result }), result }

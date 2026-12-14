@@ -352,14 +352,6 @@ export interface SmashJudgmentView {
   readonly repeats: number
   /** いま何回目か（同 3 の「第１希望ステップ」）。回復ステップの間はまだ始まっていない。 */
   readonly round: number | undefined
-  /**
-   * 希望ステップで、規定によって表向きに置かれているカードの名前（総合ルール 第3部 第19章 1）。
-   * 無ければ `undefined`。
-   *
-   * これはスマッシュではない（同 第2部 第21章 7-2）ので、スマッシュゾーンの枚数には
-   * 数えない（`smash.ts` の `smashesOf` と同じ）。
-   */
-  readonly faceUp: string | undefined
 }
 
 /**
@@ -490,8 +482,8 @@ export interface BoardView {
    */
   readonly smashJudgments: readonly SmashJudgmentView[]
   /**
-   * 今進めている手順。バトルとスマッシュ判定が両方あれば、後から始まったほうである（総合ルール 第3部 第11章 2-2・
-   * 第17章 2-1）。どちらも無ければ `undefined`。
+   * 今進めている手順。バトルとスマッシュ判定が両方あれば、後から始まったほうである（総合ルール 第3部 第11章 2-2、
+   * 第3部 第17章 2-1）。どちらも無ければ `undefined`。
    */
   readonly procedure: 'バトル' | 'スマッシュ判定' | undefined
   /** バンクで解決を待っている能力（総合ルール 第2部 第21章 11-1）。 */
@@ -1248,27 +1240,19 @@ function smashJudgmentViews(
     // 回復ステップの間は 0 で届く（`smash.ts` の `SmashJudgment.round`）。まだ 1 回目に
     // 入っていないので、回数として出さない。
     round: judgment.round === 0 ? undefined : judgment.round,
-    faceUp: judgment.faceUp === undefined ? undefined : nameOf(names, judgment.faceUp),
   }))
 }
 
 /**
- * 今進めている手順。後から始まった手順を先に処理するので、ログの、まだ終わっていない手順のうち最後に始まったものになる
- * （総合ルール 第3部 第11章 2-1・2-2、第17章 2-1・2-2）。
+ * 今進めている手順。後から始まったほうを先に処理する（総合ルール 第3部 第11章 2-2、第3部 第17章 2-1）。
+ *
+ * 始まった順は、エンジンが手順を進める時と同じ値（`startedAt`。始まった時のログの件数）で比べる。
  */
-function currentProcedure(board: WirePerspective): BoardView['procedure'] {
-  const { battles, smashJudgments } = board
-  if (battles.length === 0 || smashJudgments.length === 0) {
-    return battles.length > 0 ? 'バトル' : smashJudgments.length > 0 ? 'スマッシュ判定' : undefined
-  }
+function currentProcedure({ battles, smashJudgments }: WirePerspective): BoardView['procedure'] {
+  const [battle, judgment] = [battles.at(-1), smashJudgments.at(-1)]
+  if (judgment !== undefined && (battle === undefined || judgment.startedAt > battle.startedAt)) return 'スマッシュ判定'
 
-  const running: ('バトル' | 'スマッシュ判定')[] = []
-  for (const { event } of board.log) {
-    if (event.kind === 'バトルが始まった') running.push('バトル')
-    else if (event.kind === 'スマッシュ判定が始まった') running.push('スマッシュ判定')
-    else if (event.kind === 'バトルが終わった' || event.kind === 'スマッシュ判定が終わった') running.pop()
-  }
-  return running.at(-1) ?? 'バトル'
+  return battle === undefined ? undefined : 'バトル'
 }
 
 /** 解決を待っている能力の並び。 */

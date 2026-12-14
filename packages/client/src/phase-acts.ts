@@ -1,4 +1,3 @@
-import { PLAYERS } from '@revolution/engine'
 import type { CardId, Player, TrackingId, WireCardInstance, WireLoggedEvent, WirePerspective } from '@revolution/engine'
 
 import { TALLY_COUNT_MS } from './number-tally.js'
@@ -177,8 +176,10 @@ export function actOf(range: LogRange, log: readonly WireLoggedEvent[], before: 
     }
     case '判定の終了': {
       const ended = events[0]
-      if (ended?.kind !== 'スマッシュ判定が終わった') return undefined
-      return { kind: '判定の終了', player: ended.player, repeats: endedRepeats(log.slice(0, range.from)) }
+      // 終わった判定は、範囲を済ませた盤面には残っていない。
+      const judgment = before.smashJudgments.at(-1)
+      if (ended?.kind !== 'スマッシュ判定が終わった' || judgment === undefined) return undefined
+      return { kind: '判定の終了', player: ended.player, repeats: judgment.repeats }
     }
   }
 }
@@ -193,16 +194,6 @@ function faceUpCard(
     if (card.kind === '見えている' && card.instance.id === id) return { card: card.instance, trackingId: card.trackingId }
   }
   return undefined
-}
-
-/** `log` の終わりで進んでいる判定の、めくる枚数。判定の途中に始まった判定は、先に終わる（総合ルール 第3部 第17章 2-2）。 */
-function endedRepeats(log: readonly WireLoggedEvent[]): number {
-  const running: number[] = []
-  for (const { event } of log) {
-    if (event.kind === 'スマッシュ判定が始まった') running.push(event.repeats)
-    else if (event.kind === 'スマッシュ判定が終わった') running.pop()
-  }
-  return running.at(-1) ?? 0
 }
 
 /** 動きの長さ。 */
@@ -236,14 +227,19 @@ export function boardSwitchesAt(act: SceneAct | undefined, reducedMotion: boolea
 }
 
 /**
- * 規定によってスマッシュゾーンに表向きで置かれているカード（総合ルール 第3部 第19章 1）のうち、`cards` に含まれるもの。
+ * 規定によってスマッシュゾーンに表向きで置かれているカード（総合ルール 第3部 第19章 1）の、追跡の識別子。
+ *
+ * めくる演出を見せたかは参照しない。演出を見せずに表示した盤面（入り直した時、飛ばした時、古いサーバ）でも、表向きの
+ * カードを同じように表示するためである。待機中の判定のカード（同 第3部 第17章 2-2）も含む。
  */
-export function stillPlaced(board: WirePerspective, cards: readonly CardId[]): readonly CardId[] {
-  const faceUp = board.smashJudgments.map((judgment) => judgment.faceUp)
-  return [...new Set(cards)].filter((card) => faceUp.includes(card))
+export function placedCardsOf(board: WirePerspective): readonly TrackingId[] {
+  return board.smashJudgments.flatMap(({ player, faceUp }) => {
+    const trackingId = faceUp === undefined ? undefined : faceUpCard(board, player, faceUp)?.trackingId
+    return trackingId === undefined ? [] : [trackingId]
+  })
 }
 
-/** 動きの途中の、盤面のカード 1 枚の状態。`動いている` は別の要素で描くので隠し、`置いた` はめくって置いたままのカード。 */
+/** 盤面のカード 1 枚の状態。`動いている` は別の要素で描くので隠し、`置いた` はめくって表向きに置いてあるカード。 */
 export type ActedCard = '動いている' | '置いた'
 
 /** 動きの途中の、プレイヤーの枠の状態。 */
@@ -260,15 +256,14 @@ export interface ShownAct {
   readonly key: string
   readonly act: SceneAct
   readonly startedAt: number
-  /** 動きが終わる時刻。 */
-  readonly endsAt: number
   /** 動かさずに、枠の光と、切り替えだけで見せるか。 */
   readonly reducedMotion: boolean
 }
 
 /** 動きが始まってから `elapsed` ミリ秒の、盤面と枠の状態。 */
 export interface ActState {
-  readonly card: { readonly trackingId: TrackingId | undefined; readonly state: ActedCard } | undefined
+  /** 別の要素で動かしている、盤面のカード。 */
+  readonly moving: TrackingId | undefined
   readonly player: { readonly player: Player; readonly effect: PlayerEffect } | undefined
   /** 盤面の値の代わりに表示する、受けているダメージ。 */
   readonly damage: { readonly player: Player; readonly value: number } | undefined
@@ -292,15 +287,14 @@ export function actChangesAt(act: SceneAct, reducedMotion: boolean): readonly nu
 
 /** ある時刻の、盤面のカード・プレイヤーの枠・数値の状態。 */
 export function actStateAt(act: SceneAct, elapsed: number, reducedMotion: boolean): ActState {
-  const none = { card: undefined, player: undefined, damage: undefined }
+  const none = { moving: undefined, player: undefined, damage: undefined }
   switch (act.kind) {
     case 'スマッシュ': {
-      const flying = !reducedMotion && elapsed < SMASH_HOME_AT_MS
-      const card = flying && act.unit !== undefined ? { trackingId: act.unit.trackingId, state: '動いている' as const } : undefined
-      if (act.amount === 0) return { ...none, card }
+      const moving = !reducedMotion && elapsed < SMASH_HOME_AT_MS ? act.unit?.trackingId : undefined
+      if (act.amount === 0) return { ...none, moving }
       const glow = reducedMotion || elapsed >= SMASH_STRUCK_AT_MS ? 'ダメージ' : undefined
       return {
-        card,
+        moving,
         player: { player: act.target, effect: { glow, number: reducedMotion ? undefined : '隠す' } },
         // 拡大した数値が元の大きさに戻り終えるまで、隠した数値は前の値のままにする。桁が増えると、拡大した数値の戻る
         // 位置が、途中でずれるためである。
@@ -312,26 +306,31 @@ export function actStateAt(act: SceneAct, elapsed: number, reducedMotion: boolea
       const counting = !reducedMotion && elapsed < JUDGMENT_RECOVER_AT_MS + TALLY_COUNT_MS
       return { ...none, player: { player: act.player, effect: { glow: '回復', number: counting ? '数えている' : undefined } } }
     }
-    case 'めくる': {
-      const shown = elapsed < (reducedMotion ? REVEAL_SHOW_MS : REVEAL_MS)
-      return { ...none, card: { trackingId: act.trackingId, state: shown ? '動いている' : '置いた' } }
-    }
+    case 'めくる':
+      return elapsed < (reducedMotion ? REVEAL_SHOW_MS : REVEAL_MS) ? { ...none, moving: act.trackingId } : none
     case '裏返す':
-      if (elapsed < FLIP_REST_MS) return { ...none, card: { trackingId: act.trackingId, state: '置いた' } }
-      return reducedMotion ? none : { ...none, card: { trackingId: act.trackingId, state: '動いている' } }
+      return reducedMotion || elapsed < FLIP_REST_MS ? none : { ...none, moving: act.trackingId }
     case '判定の終了':
       return none
   }
 }
 
-/** 表向きに置いたカードの、追跡の識別子。 */
-export function trackingIdsOf(board: WirePerspective, cards: readonly CardId[]): readonly TrackingId[] {
-  if (cards.length === 0) return []
-  return PLAYERS.flatMap((player) =>
-    board.zones[player].スマッシュゾーン.flatMap((card) =>
-      card.kind === '見えている' && cards.includes(card.instance.id) && card.trackingId !== undefined ? [card.trackingId] : [],
-    ),
-  )
+/**
+ * 動く要素がある時間。この間だけ、毎フレーム位置を計算し直す。ほかの時間は、要素が出入りする時の描き直しで足りる。
+ */
+export function movingSpanOf(act: SceneAct, reducedMotion: boolean): { readonly from: number; readonly until: number } | undefined {
+  switch (act.kind) {
+    case 'スマッシュ':
+      return reducedMotion ? undefined : { from: 0, until: act.amount === 0 ? SMASH_HOME_AT_MS : SMASH_MS }
+    case '判定の開始':
+      return reducedMotion ? undefined : { from: JUDGMENT_RECOVER_AT_MS, until: JUDGMENT_RECOVER_AT_MS + TALLY_COUNT_MS }
+    case 'めくる':
+      return { from: 0, until: reducedMotion ? REVEAL_SHOW_MS : REVEAL_MS }
+    case '裏返す':
+      return reducedMotion ? undefined : { from: FLIP_REST_MS, until: FLIP_MS }
+    case '判定の終了':
+      return undefined
+  }
 }
 
 /** `player` の受けているダメージだけを `value` にした盤面。 */

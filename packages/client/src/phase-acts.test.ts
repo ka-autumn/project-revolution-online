@@ -38,12 +38,15 @@ const headings = (timeline: AnimationTimeline, now: number): readonly string[] =
     .map(({ text }) => text)
 const actAt = (timeline: AnimationTimeline, now: number): string | undefined => animationAt(timeline, now).act?.act.kind
 
+/** `player` の判定で `round` 枚目にめくるカードの、追跡の識別子。プレイヤーごとに別の値にする（ADR-0079）。 */
+const trackingOf = (player: Player, round: number): number => (player === '先攻' ? 100 : 200) + round
+
 /** `player` の判定を、開始から終了まで進めた盤面。1 枚ずつ、めくった盤面と裏返した盤面が並ぶ。 */
 function judgmentOf(before: WirePerspective, player: Player): readonly WirePerspective[] {
   const boards = [judgmentStarted(before, player)]
   const { repeats } = boards[0]!.smashJudgments.at(-1)!
   for (let round = 1; round <= repeats; round++) {
-    boards.push(cardRevealed(boards.at(-1)!, instance(`${player}のめくった${round}`, player), 100 + round))
+    boards.push(cardRevealed(boards.at(-1)!, instance(`${player}のめくった${round}`, player), trackingOf(player, round)))
     boards.push(cardFlipped(boards.at(-1)!))
   }
   return [...boards, judgmentEnded(boards.at(-1)!)]
@@ -53,10 +56,10 @@ function judgmentOf(before: WirePerspective, player: Player): readonly WirePersp
 const oneByOne = (before: WirePerspective, boards: readonly WirePerspective[]): readonly BoardArrival[] =>
   boards.map((board, at) => arrivalOf(boards[at - 1] ?? before, board))
 
-describe('スマッシュ判定の場面の並び（総合ルール 第3部 第17章〜第20章）', () => {
+describe('スマッシュ判定の場面の並び', () => {
   for (const player of ['先攻', '後攻'] as const) {
     for (const repeats of [1, 3]) {
-      it(`${player === '先攻' ? '自分' : '相手'}の ${repeats} 枚の判定は、開始 1.5 秒、1 枚ごとに 1.5 秒、終了 1 秒で並ぶ`, () => {
+      it(`${player === '先攻' ? '自分' : '相手'}の ${repeats} 枚の判定は、開始 1.5 秒、1 枚ごとに 1.5 秒、終了 1 秒で並ぶ（総合ルール 第3部 第17章 3）`, () => {
         const before = duel({ [player]: repeats * 1000 + 500 })
         const timeline = playing(before, oneByOne(before, judgmentOf(before, player)))
 
@@ -69,14 +72,14 @@ describe('スマッシュ判定の場面の並び（総合ルール 第3部 第1
           const zone = (now: number) => animationAt(timeline, now).board!.zones[player].スマッシュゾーン
           expect(actAt(timeline, start)).toBe('めくる')
           expect(zone(start)[0]?.kind).toBe('見えている')
-          expect(animationAt(timeline, start).actedCards.get(101 + round)).toBe('動いている')
+          expect(animationAt(timeline, start).actedCards.get(trackingOf(player, round + 1))).toBe('動いている')
           expect(actAt(timeline, start + 1049)).toBe('めくる')
           // 0.15 秒置いて、0.3 秒で裏返す。
           expect(actAt(timeline, start + 1050)).toBe('裏返す')
-          expect(animationAt(timeline, start + 1199).actedCards.get(101 + round)).toBe('置いた')
+          expect(animationAt(timeline, start + 1199).actedCards.get(trackingOf(player, round + 1))).toBe('置いた')
           expect(zone(start + 1199)[0]?.kind).toBe('見えている')
           expect(zone(start + 1200)[0]?.kind).toBe('見えていない')
-          expect(animationAt(timeline, start + 1499).actedCards.get(101 + round)).toBe('動いている')
+          expect(animationAt(timeline, start + 1499).actedCards.get(trackingOf(player, round + 1))).toBe('動いている')
         }
         const end = 1500 + 1500 * repeats
         expect(headings(timeline, end)).toEqual(['スマッシュ判定 終了'])
@@ -88,7 +91,7 @@ describe('スマッシュ判定の場面の並び（総合ルール 第3部 第1
     }
   }
 
-  it('0.5 秒から、枠を緑に光らせて 0.6 秒で回復を数える。それまでは、判定の前の盤面を表示する', () => {
+  it('0.5 秒から、枠を緑に光らせて 0.6 秒で回復を数える。それまでは、判定の前の盤面を表示する（総合ルール 第3部 第18章 1）', () => {
     const before = duel({ 先攻: 2500 })
     const timeline = playing(before, [arrivalOf(before, judgmentStarted(before, '先攻'))])
 
@@ -99,7 +102,7 @@ describe('スマッシュ判定の場面の並び（総合ルール 第3部 第1
     expect(animationAt(timeline, 1100).playerEffects.get('先攻')).toEqual({ glow: '回復', number: undefined })
   })
 
-  it('めくった後に優先権が来たら、ゾーンに置いた所で追いつき、続きが届いたら 0.15 秒置いて裏返す', () => {
+  it('めくった後に優先権が来たら、ゾーンに置いた所で追いつき、続きが届いたら 0.15 秒置いて裏返す（総合ルール 第3部 第19章 1）', () => {
     const before = judgmentStarted(duel({ 先攻: 1000 }), '先攻')
     const revealed = cardRevealed(before, instance('めくった', '先攻'), 101)
     const waiting = playing(before, [arrivalOf(before, revealed)])
@@ -115,7 +118,7 @@ describe('スマッシュ判定の場面の並び（総合ルール 第3部 第1
     expect(animationAt(flipped, 60_450).actedCards.size).toBe(0)
   })
 
-  it('めくっている途中に次の盤面が届いても、動き直さず、置いた後に続けて裏返す', () => {
+  it('めくっている途中に次の盤面が届いても、動き直さず、置いた後に続けて裏返す（総合ルール 第3部 第20章 1）', () => {
     const before = judgmentStarted(duel({ 先攻: 1000 }), '先攻')
     const revealed = cardRevealed(before, instance('めくった', '先攻'), 101)
     const timeline = playing(before, [arrivalOf(before, revealed), arrivalOf(revealed, cardFlipped(revealed))], 400)
@@ -191,7 +194,7 @@ const resolved = (via: '希望' | 'プレイ', ...instructions: readonly Extract
   ...instructions.map((instruction) => ({ kind: '命令を実行した', controller: '先攻', instruction }) as const),
 ]
 
-describe('「希望」（総合ルール 第3部 第19章 1）', () => {
+describe('「希望」の解決（総合ルール 第3部 第19章 1）', () => {
   const before = judgmentStarted(duel({ 先攻: 1000 }), '先攻')
   const revealed = cardRevealed(before, { ...instance('めくった', '先攻'), card: strategyFace('テスト・めくった') }, 101)
 
@@ -235,9 +238,13 @@ describe('「希望」（総合ルール 第3部 第19章 1）', () => {
     expect(headings(timeline, 3050)).toEqual(['スマッシュ判定 開始'])
     expect(animationAt(timeline, 3050).board?.smashJudgments).toHaveLength(1)
     expect(animationAt(timeline, 3550)).toMatchObject({ board: { damage: { 後攻: 0 } } })
+    // 相手のカードが動いている間も、元の判定でめくったカードは置いたまま。裏返す所も同じ。
+    const both = new Map([[101, '置いた'], [201, '動いている']])
     expect(actAt(timeline, 4550)).toBe('めくる')
+    expect(animationAt(timeline, 4550).actedCards).toEqual(both)
+    expect(actAt(timeline, 5750)).toBe('裏返す')
+    expect(animationAt(timeline, 5750).actedCards).toEqual(both)
     expect(animationAt(timeline, 6050).act?.act).toEqual({ kind: '判定の終了', player: '後攻', repeats: 1 })
-    // 元の判定でめくったカードは、置いたまま。
     expect(animationAt(timeline, 6050).actedCards).toEqual(new Map([[101, '置いた']]))
     expect(animationAt(timeline, 7050).act?.act).toMatchObject({ kind: '裏返す', player: '先攻' })
     expect(animationAt(timeline, 7500).act?.act).toEqual({ kind: '判定の終了', player: '先攻', repeats: 1 })
@@ -330,6 +337,23 @@ describe('演出を打ち切る時（ADR-0083）', () => {
 
     expect(skipped).toMatchObject({ board: flipped, caughtUp: true, act: undefined, headings: [], nextChangeAt: undefined })
     expect([skipped.actedCards.size, skipped.playerEffects.size, skipped.rotations.size]).toEqual([0, 0, 0])
+  })
+
+  it('めくる演出を見せていない盤面でも、表向きに置いてあるカードは「置いた」になる。めくる演出は再生しない（総合ルール 第3部 第19章 1）', () => {
+    const rejoined = receiveBoards(NO_TIMELINE, { perspective: revealed, eventBreaks: [], animateFrom: revealed.log.length }, 0)
+    const { eventBreaks: _eventBreaks, ...old } = arrivalOf(started, revealed)
+
+    for (const shown of [rejoined, playing(started, [old])]) {
+      expect(animationAt(shown, 0)).toMatchObject({ caughtUp: true, act: undefined, actedCards: new Map([[101, '置いた']]) })
+    }
+  })
+
+  it('ログの先頭が欠けていても、終わる判定のめくる枚数を、直前の盤面から取得する（総合ルール 第3部 第17章 3）', () => {
+    const last = cardFlipped(cardRevealed(judgmentStarted(duel({ 先攻: 3000 }), '先攻'), instance('めくった', '先攻'), 101))
+    const ending = { ...last, log: [] }
+    const ended = playing(ending, [arrivalOf(ending, judgmentEnded(ending))])
+
+    expect(animationAt(ended, 0).act?.act).toEqual({ kind: '判定の終了', player: '先攻', repeats: 3 })
   })
 
   it('めくったカードが最後の盤面でも表向きなら、飛ばした後も置いたままにする', () => {
