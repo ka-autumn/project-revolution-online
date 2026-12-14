@@ -296,7 +296,7 @@ function reveal(judgment, round, name) {
   let slot
   let flight
   let spot
-  // 表向きの間はスマッシュではない（総合ルール 第2部 第21章 7-2）ので、枚数は裏返した時に変更する
+  // 表向きの間はスマッシュではない（総合ルール 第2部 第21章 7-2）ので、枚数は裏返し始める時に変更する
   const redraw = () => fillSummary(summary, 'スマッシュ', [...zoneNode.querySelectorAll('.zone__cards .card--back')])
   return [
     (time) => {
@@ -327,13 +327,20 @@ function reveal(judgment, round, name) {
     (time) => time + MS.reveal.rest,
     (time) => {
       showJudgment(judgment, 2, round)
+      // 裏返し始める時に、裏向きのスマッシュとして枚数に含める。動いている間は、置いた先のカードを隠しておく
+      const face = slot
+      slot = back()
+      slot.style.visibility = 'hidden'
+      face.replaceWith(slot)
+      addCount(zoneNode, 1)
+      redraw()
       const half = MS.reveal.flip / 2
       glide(flight, [pose(flight, spot), pose(flight, spot, { squash: 0 })], half, { easing: 'ease-in' })
       at(time + half, () => {
         const hidden = fly(back(), spot.w, 3)
         flight.remove()
         glide(hidden, [pose(hidden, spot, { squash: 0 }), pose(hidden, spot)], half, { easing: 'ease-out' })
-        at(time + MS.reveal.flip, () => { hidden.remove(); slot.replaceWith(back()); addCount(zoneNode, 1); redraw() })
+        at(time + MS.reveal.flip, () => { hidden.remove(); slot.style.visibility = '' })
       })
       // 置いたカードが見える所まで済ませてから、次へ進む
       return time + MS.reveal.flip
