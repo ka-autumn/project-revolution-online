@@ -6,7 +6,7 @@ import type { Connection, Link } from './connection.js'
 /**
  * 切れたら自分で繋ぎ直すところ（ADR-0016、#172）。
  *
- * 本物のソケットは張らない。**見たいのは繋ぎ直しの筋道**——いつ張り直すか、何を送り直すか、
+ * 本物のソケットは張らない。見たいのは繋ぎ直しの筋道——いつ張り直すか、何を送り直すか、
  * いつ諦めるか——であって、WebSocket そのものの振る舞いではない。張るところを差し替えて、
  * 開いた・切れたをテストから起こす。
  */
@@ -245,19 +245,19 @@ describe('サーバとの繋がり', () => {
     expect(messages).toEqual([{ kind: '相手を待っている', room: ROOM }])
   })
 
-  // ADR-0080・ADR-0081。途中の盤面と演出の起点は、まだ画面が使わない。古いサーバからは届かず、
+  // ADR-0080・ADR-0081。フェイズの中の途中の盤面（`eventBreaks`）は、まだ画面が使わない。古いサーバからは届かず、
   // 新しいサーバからは届くが、どちらでも盤面のメッセージとして受け取れる。
   it('途中の盤面と演出の起点がある盤面も、無い盤面も、そのまま渡す', () => {
     const { messages } = start()
     latest().connects()
     const board = { kind: '盤面', perspective: {}, actions: [], passOutcome: undefined }
-    const withBreaks = { ...board, phaseBreaks: [{}], animateFrom: 3 }
+    const withBreaks = { ...board, phaseBreaks: [{}], eventBreaks: [{ logLength: 2 }], animateFrom: 3 }
     latest().delivers(board as unknown as ToClient)
     latest().delivers(withBreaks as unknown as ToClient)
 
     expect(messages).toEqual([
       { kind: '盤面', perspective: {}, actions: [] },
-      { kind: '盤面', perspective: {}, actions: [], phaseBreaks: [{}], animateFrom: 3 },
+      { kind: '盤面', perspective: {}, actions: [], phaseBreaks: [{}], eventBreaks: [{ logLength: 2 }], animateFrom: 3 },
     ])
   })
 })

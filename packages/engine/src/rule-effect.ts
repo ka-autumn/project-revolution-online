@@ -2,7 +2,7 @@ import { pendingBattle } from './battle.js'
 import { bpOf } from './card.js'
 import { bpModification } from './continuous.js'
 import type { BpModification } from './continuous.js'
-import { hasEnded, librarySize } from './duel.js'
+import { hasEnded, librarySize, withEventBreak } from './duel.js'
 import type { CardId, CardInstance, Defeat, DefeatCondition, DuelResult, DuelState } from './duel.js'
 import { record } from './log.js'
 import { PLAYERS, opponentOf } from './player.js'
@@ -64,10 +64,12 @@ export function checkRuleEffects(state: DuelState): DuelState {
 
   // すべてのルールエフェクトが同時に発生する（総合ルール 第4部 第14章 2）ので、
   // 1 枚ずつ捨札に置いていっても、途中の盤面でどれを捨札に置くかを決め直さない。
-  return record(moveToZone(state, discarded, '捨札'), {
-    kind: 'ルールで捨札に置かれた',
-    cards: discarded,
-  })
+  return withEventBreak(
+    record(moveToZone(state, discarded, '捨札'), {
+      kind: 'ルールで捨札に置かれた',
+      cards: discarded,
+    }),
+  )
 }
 
 /**

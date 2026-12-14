@@ -1,5 +1,5 @@
 import type { ActivationCost, ActivationTiming } from './ability.js'
-import { cannot, done } from './action.js'
+import { cannot, done, publicOutcome } from './action.js'
 import type { ActionOutcome } from './action.js'
 import { activatedAbilitiesOf } from './card.js'
 import { payActivationEnergies } from './cost.js'
@@ -9,7 +9,7 @@ import type { UnitOnSquare } from './effect.js'
 import { recordAction } from './log.js'
 import type { Player } from './player.js'
 import { activePlayerMayAct, grantPriorityToInactive } from './priority.js'
-import { resolveEffect } from './resolve.js'
+import { resolveEffectRecording } from './resolve.js'
 import type { Chooser } from './resolve.js'
 import { moveToZone } from './zone-move.js'
 
@@ -18,14 +18,14 @@ import { moveToZone } from './zone-move.js'
  *
  * 見るのはスクエアにいるユニットの能力だけである。ユニットのテキストはスクエアに置かれて
  * いる間だけ有効であり（同 第7章 10 に引かれているルール）、スクエアにあってもユニット以外の
- * カードはそこにある間テキストが有効にならない（同 第14章 4-3）。**手札にある間に働く能力は
- * ここを通らない。** キーワード能力「勇気」（同 第5部 第2章 1）がそれにあたるが、あちらは
+ * カードはそこにある間テキストが有効にならない（同 第14章 4-3）。手札にある間に働く能力は
+ * ここを通らない。 キーワード能力「勇気」（同 第5部 第2章 1）がそれにあたるが、あちらは
  * 手札にある時に効果を発揮するという規定を「勇気」自身が持っているので、その規定と一緒に足す。
  *
  * 起動できるのはそのカードの支配者だけである（同 第4部 第2章 2）。どの時に起動できるかは
  * 能力が名指しする（`ability.ts` の `ACTIVATION_TIMINGS`）。
  *
- * **バンクを使用しない**（同 5）。コストをすべて支払い（同 1）、その場で効果を解決する。
+ * バンクを使用しない（同 5）。コストをすべて支払い（同 1）、その場で効果を解決する。
  * 行動を行った後、非アクティブプレイヤーが優先権を獲得する（同 第5章 2）。
  *
  * `ability` はそのカードが持つ起動型能力の並びの位置である（`card.ts` の
@@ -33,6 +33,16 @@ import { moveToZone } from './zone-move.js'
  * 指せるようにしている。
  */
 export function activateAbility(
+  state: DuelState,
+  card: CardId,
+  ability: number,
+  chooser: Chooser,
+): ActionOutcome {
+  return publicOutcome(activateAbilityRecording(state, card, ability, chooser))
+}
+
+/** `activateAbility` と同じ行動を行い、書き留めた途中の盤面（`DuelState.eventBreaks`）を残す。呼ぶのは `legal-action.ts` である。 */
+export function activateAbilityRecording(
   state: DuelState,
   card: CardId,
   ability: number,
@@ -56,7 +66,7 @@ export function activateAbility(
   // 解決する時にはもうスクエアにいない（総合ルール 第4部 第8章 2-5、`resolve.ts` の
   // `duelView`）。
   const self: UnitOnSquare = { id: instance.id, square, card: unit, controller: instance.controller }
-  const resolved = resolveEffect(recordAction(paid, state, '起動型能力を起動する', instance.id), activated.effect, {
+  const resolved = resolveEffectRecording(recordAction(paid, state, '起動型能力を起動する', instance.id), activated.effect, {
     controller: instance.controller,
     via: '起動',
     source: instance.id,
@@ -80,7 +90,7 @@ export function activateAbility(
  * 発動（`play.ts` の `activateTrap`）と同じ形である。
  *
  * 起動する経路は能力の種類ごとに分かれている（スクエアにいるユニットは `activateAbility`、
- * 「勇気」は `courage.ts` の `activateCourage`）が、**どの時に起動できるかの判定はここ 1 つ**
+ * 「勇気」は `courage.ts` の `activateCourage`）が、どの時に起動できるかの判定はここ 1 つ
  * にまとめてある。engine が持つと決めたのはこの判定である。
  */
 export function mayActivate(state: DuelState, timing: ActivationTiming, controller: Player): boolean {

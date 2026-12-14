@@ -16,6 +16,8 @@ import {
   setOrientationInEnergyZone,
   setOrientationOnSquare,
   topOfLibrary,
+  withEventBreak,
+  withoutEventBreaks,
 } from './duel.js'
 import type { CardId, CardInstance, DuelState, MovedFrom, TriggeredInstance } from './duel.js'
 import type {
@@ -59,7 +61,7 @@ import { discardedFromSquares, moveToZone } from './zone-move.js'
 /**
  * 何のために選ばせているか。
  *
- * **ルールの判断には使わない。** 選ぶ人に「いま何を聞かれているのか」を伝えるためだけに持つ。
+ * ルールの判断には使わない。 選ぶ人に「いま何を聞かれているのか」を伝えるためだけに持つ。
  * 候補だけを見せても、それがコストの支払いなのか効果の対象なのかは分からない。
  *
  * 述語をいくつも足すかわりに数え上げているのは、選ばせる場所が数えられるためである
@@ -126,7 +128,7 @@ export type ChoicePurpose = (typeof CHOICE_PURPOSES)[number]
 
 /**
  * N 枚を続けて選ばせる時の、何枚目か（ADR-0052、支配者が選ぶ形は ADR-0055）。`nth` は 1 から数える。1 枚だけ選ばせる時は渡さない。
- * 画面が N 枚をまとめて選ばせるために使う。**返す答えを左右しない。**
+ * 画面が N 枚をまとめて選ばせるために使う。返す答えを左右しない。
  */
 export interface ChoiceSeries {
   readonly nth: number
@@ -149,15 +151,15 @@ export interface ChoiceMay {
  * `purpose` は選ぶ人に見せるためのもので、返す答えを左右しない。答えを自動で決める実装
  * （`legal-action.ts` の `chooseFirst`、`self-play.ts` の `randomChooser`）は受け取らなくてよい。
  *
- * `board` は**その選択が起きている盤面**である。行動が終わるまで盤面は確定しない（ADR-0008）
+ * `board` はその選択が起きている盤面である。行動が終わるまで盤面は確定しない（ADR-0008）
  * ので、選ぶ人に見せてよいのはこれであって、行動を始める前の盤面ではない（#142）。戻れるか
  * どうかもここから決まる——行動を始めてから新しく見えたものがあれば、見たうえで取り消せて
  * しまうので戻せない（`protocol.ts` の `blockerSince`）。
  *
- * `source` は**選ばせている当のカード**である（#122）。`purpose` は種類しか言えず、効果が
+ * `source` は選ばせている当のカードである（#122）。`purpose` は種類しか言えず、効果が
  * 選ばせる場面はどれも `効果の対象` になる（何のための対象かはカードのテキストが決めることで、
  * テキストは engine に無い）。どのカードの効果かが分かれば場面は絞れるので、それだけを渡す。
- * `purpose` と同じく**返す答えを左右しない。**
+ * `purpose` と同じく返す答えを左右しない。
  *
  * 渡すのは効果が選ばせる場面だけである。作成された誘発型能力は発生源を持たない
  * （`EffectContext.source`）ので、その時は渡らない。
@@ -192,7 +194,7 @@ export const CONFIRMATION = Object.freeze({ kind: '確認' } as const)
 export interface EffectContext {
   /** 能力の支配者（総合ルール 第4部 第7章 1）。味方・敵はこのプレイヤーから見た呼び方になる。 */
   readonly controller: Player
-  /** どの経路の解決か（#104）。**入口が言う。**ここで推測しない。 */
+  /** どの経路の解決か（#104）。入口が言う。ここで推測しない。 */
   readonly via: ResolutionVia
   /** 発生源のカード。作成された誘発型能力（`duel.ts` の `CreatedAbilityInstance`）は持たない。 */
   readonly source?: CardId
@@ -236,17 +238,27 @@ export interface EffectContext {
  * 誘発型能力がバンクを経由して解決されるまでの流れ（総合ルール 第4部 第7章 2）は
  * まだ実装していない。この関数は、そこにたどり着いた後の 1 つの効果だけを扱う。
  *
- * 解決を始めたことを、その効果が出す命令より先に残す（#95・#104）。**解決の入口はすべて
- * ここを通る**ので、出すところをここ 1 つに寄せている。入口ごとに書くと、足し忘れても型が
+ * 解決を始めたことを、その効果が出す命令より先に残す（#95・#104）。解決の入口はすべて
+ * ここを通るので、出すところをここ 1 つに寄せている。入口ごとに書くと、足し忘れても型が
  * 通ってしまう。どの命令がどの能力から出たものかは、ログの並びで分かる。
  */
 export function resolveEffect(state: DuelState, effect: Effect, context: EffectContext): DuelState {
-  let current = record(state, {
-    kind: '能力を解決した',
-    controller: context.controller,
-    via: context.via,
-    source: context.loggedSource ?? context.source,
-  })
+  return withoutEventBreaks(resolveEffectRecording(state, effect, context))
+}
+
+/**
+ * `resolveEffect` と同じ解決を行い、その間に書き留めた途中の盤面（`DuelState.eventBreaks`）を返す盤面に
+ * 残す（ADR-0081）。外へは公開しない。
+ */
+export function resolveEffectRecording(state: DuelState, effect: Effect, context: EffectContext): DuelState {
+  let current = withEventBreak(
+    record(state, {
+      kind: '能力を解決した',
+      controller: context.controller,
+      via: context.via,
+      source: context.loggedSource ?? context.source,
+    }),
+  )
   // 効果に見せたユニット。効果は自分で盤面を探せないので、対象にできるのはここを
   // 通って渡したものだけである（ADR-0002）。
   const shown = new Set<CardId>()
@@ -259,7 +271,10 @@ export function resolveEffect(state: DuelState, effect: Effect, context: EffectC
     if (step.done === true) return current
 
     const outcome = apply(current, step.value, context, shown)
-    current = recorded(current, outcome, step.value, context.controller)
+    const next = recorded(current, outcome, step.value, context.controller)
+    // 選ぶ・聞く・見るだけで盤面が変化しない命令は書き留めない。ログも積まれた時に限るのは、途中の盤面の
+    // ログの件数が必ず増える決まり（`DuelState.eventBreaks`）を崩さないためである。
+    current = next.log.length > current.log.length && changesBoard(current, next) ? withEventBreak(next) : next
     sent = outcome.value
   }
 }
@@ -279,6 +294,29 @@ export function conditionHolds(state: DuelState, instance: TriggeredInstance): b
   const context = { controller: instance.controller, self: instance.self }
   const duel = effectView(() => state, context, new Set())
   return condition(duel)
+}
+
+/**
+ * 盤面のうち、ログと途中の盤面の並びの他に変化したところがあるか。
+ *
+ * 参照ではなく中身を比較する。0 ダメージを与える命令のように、盤面を作り直しても中身が同じになる命令があるためである。
+ */
+function changesBoard(before: DuelState, after: DuelState): boolean {
+  return (Object.keys(after) as readonly (keyof DuelState)[]).some(
+    (key) => key !== 'log' && key !== 'phaseBreaks' && key !== 'eventBreaks' && !hasSameContent(before[key], after[key]),
+  )
+}
+
+/** 同じ中身か。関数は参照で比較する。盤面は `Map`・`Set` を持たないので、オブジェクトと配列だけをたどる。 */
+function hasSameContent(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
+
+  const keys = Object.keys(a)
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => key in b && hasSameContent((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]))
+  )
 }
 
 interface Outcome {
@@ -307,7 +345,7 @@ interface Outcome {
 /**
  * 実行した命令をログに残す（#95）。
  *
- * **盤面が変わらなかった命令は残さない。** 実行できない行動は実行されない（総合ルール
+ * 盤面が変わらなかった命令は残さない。 実行できない行動は実行されない（総合ルール
  * 第1部 第1章 3）ので、対象がすでにその場を離れていれば何も起きていない。engine の中の
  * 手続きは、何も起こらない時に渡された盤面をそのまま返す（`duel.ts` の `moveToZoneWithoutTriggers`・
  * `dealDamage` ほか）ので、入れ替わったかどうかで見分けられる。
@@ -337,7 +375,7 @@ function recorded(before: DuelState, outcome: Outcome, instruction: Instruction,
  * 命令を 1 つ実行する。
  *
  * 実行できない行動は実行されない（総合ルール 第1部 第1章 3）が、効果はそのまま続く。
- * **効果が途中で打ち切られることはない。** 解決はテキストに書かれている順番の通りに
+ * 効果が途中で打ち切られることはない。 解決はテキストに書かれている順番の通りに
  * 指示に従うものであり（同 第4部 第8章 2-2）、実行できない指示があってもそれを飛ばして
  * 次へ進むだけだからである。
  */

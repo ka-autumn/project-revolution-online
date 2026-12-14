@@ -16,7 +16,7 @@ import type { Player } from './player.js'
 import { CONFIRMATION } from './resolve.js'
 import type { ChoiceMay, ChoicePurpose, ChoiceSeries, Chooser } from './resolve.js'
 import { instanceToWire } from './wire.js'
-import type { WireCardFace, WireCardInstance, WirePerspective } from './wire.js'
+import type { WireCardFace, WireCardInstance, WireEventBreak, WirePerspective } from './wire.js'
 import { PLAYER_ZONES } from './zone.js'
 import type { PlayerZone } from './zone.js'
 
@@ -914,6 +914,20 @@ export type ToClient =
        */
       readonly phaseBreaks?: readonly WirePerspective[]
       /**
+       * この盤面に至るまでの、フェイズの中で起きたことの途中の盤面（ADR-0081）。古いものから並ぶ。
+       *
+       * エンジンが、スマッシュで受けたダメージ・効果の解決の始まり・盤面が変化した命令・バトルダメージの応酬・
+       * ルールエフェクトによる捨札・スマッシュ判定の各ステップを反映し終えるたびに書き留めた盤面である。
+       * `phaseBreaks` と同じく、受け取るプレイヤーに見えている範囲に落とし、ログの件数の順に `phaseBreaks` と
+       * 合わせて追跡の識別子（ADR-0079）を振っている。要素はログを持たない（`WireEventBreak`）。
+       *
+       * 受け取るプレイヤーにまだ送っていない分のうち、この盤面よりログが少ないものだけが含まれる。ログの件数が
+       * 同じものは、この盤面で足りるので含めない。入り直した時は空になる。
+       *
+       * 古いサーバからは届かない。古い画面は知らないプロパティとして無視する。
+       */
+      readonly eventBreaks?: readonly WireEventBreak[]
+      /**
        * 演出をログの何件目から見せてよいか（ADR-0080）。これより前のログの演出は見せない。
        *
        * デュエルを始めた時は 0、入り直した時は、その時点のログの件数である。それ以外の盤面では、
@@ -1074,6 +1088,11 @@ export type ActionProgress =
        * 初手を配る前の盤面は含まない（デュエルの準備が返す）。
        */
       readonly phaseBreaks: readonly DuelState[]
+      /**
+       * 適用の間に書き留めた、フェイズの中で起きたことの途中の盤面（`DuelState.eventBreaks`、ADR-0081）。
+       * 古いものから並ぶ。ログの件数が `state` と同じものが、末尾に含まれることがある。
+       */
+      readonly eventBreaks: readonly DuelState[]
     }
   | {
       readonly kind: '選んでほしい'
@@ -1089,6 +1108,8 @@ export type ActionProgress =
       readonly board: DuelState
       /** `board` に至るまでに書き留めた、演出の切れ目の盤面（ADR-0081）。`board` は含まない。 */
       readonly phaseBreaks: readonly DuelState[]
+      /** `board` に至るまでに書き留めた、フェイズの中で起きたことの途中の盤面（ADR-0081）。 */
+      readonly eventBreaks: readonly DuelState[]
     }
 
 const CHOICE_NEEDED = '選択が要る'
@@ -1494,12 +1515,19 @@ function runWithAnswers(
     // 知らない盤面になる。
     if (remaining.length > 0) throw new Error(`行動が終わっても答えが余った: ${remaining.length} 個`)
 
-    return { progress: { kind: '進んだ', state: advanced.state, phaseBreaks: advanced.phaseBreaks } }
+    const { state: advancedState, phaseBreaks, eventBreaks } = advanced
+    return { progress: { kind: '進んだ', state: advancedState, phaseBreaks, eventBreaks } }
   } catch (thrown) {
     if (isChoiceNeeded(thrown)) {
       const { board } = thrown
       return {
-        progress: { kind: '選んでほしい', choice: thrown.choice, board: { ...board, phaseBreaks: [] }, phaseBreaks: board.phaseBreaks },
+        progress: {
+          kind: '選んでほしい',
+          choice: thrown.choice,
+          board: { ...board, phaseBreaks: [], eventBreaks: [] },
+          phaseBreaks: board.phaseBreaks,
+          eventBreaks: board.eventBreaks,
+        },
         blocker: thrown.blocker,
       }
     }

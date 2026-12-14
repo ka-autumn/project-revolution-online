@@ -1,4 +1,4 @@
-import { cannot, done } from './action.js'
+import { cannot, done, publicOutcome } from './action.js'
 import type { ActionOutcome } from './action.js'
 import { mayActivate, payActivationCost } from './activate.js'
 import { areaOf } from './board.js'
@@ -12,7 +12,7 @@ import { recordAction } from './log.js'
 import { opponentOf } from './player.js'
 import type { Player } from './player.js'
 import { deferringRights, grantPriorityToInactive } from './priority.js'
-import { resolveEffect } from './resolve.js'
+import { resolveEffectRecording } from './resolve.js'
 import type { Chooser } from './resolve.js'
 
 /**
@@ -32,7 +32,7 @@ import type { Chooser } from './resolve.js'
  * すでに満たされている場合も、できごとごとに 1 件ずつ足す（`checkIntrusion` と同じ。
  * ADR-0039）。
  *
- * **エネルギーの条件もここで判定する。** 起動条件は「置かれた時、……ならば」という 1 つの
+ * エネルギーの条件もここで判定する。 起動条件は「置かれた時、……ならば」という 1 つの
  * まとまりなので、できごとが起きたその瞬間に判定される。エネルギーの条件は「このカード」の
  * 色とレベルを見るため、手札にある「勇気」を 1 枚ずつ見て、満たしたものを覚えておく。1 枚も
  * 満たさなければ起動条件は満たされず、何も持たない。
@@ -62,7 +62,7 @@ export function checkCourageCondition(state: DuelState, placed: UnitOnSquare): D
  * 条文の「優先権を持った時に」は見ていない。優先権を持っているプレイヤーだけがこれを呼ぶ
  * ためで、トラップの発動する権利（`trap.ts` の `trapRightsOf`）と同じ扱いである。
  *
- * 満たされた条件を並びで返すのは、**起動しても条件が消えない**ためである。同一のイベントに
+ * 満たされた条件を並びで返すのは、起動しても条件が消えないためである。同一のイベントに
  * よって複数の勇気を起動できる（同 3）ので、1 つ起動しても残りの勇気は同じ条件で起動できる。
  */
 export function courageRightsOf(state: DuelState, player: Player): readonly CourageConditionMet[] {
@@ -93,20 +93,20 @@ export function loseCourageRightOnPass(state: DuelState, player: Player): DuelSt
  * であることもバンクが空であることも要らない（同 2「自分のメインフェイズ中に限らずいつでも」、
  * `activate.ts` の `mayActivate`）。
  *
- * **スクエアにいるユニットの起動型能力とは別の行動になっている**（`activate.ts` の
+ * スクエアにいるユニットの起動型能力とは別の行動になっている（`activate.ts` の
  * `activateAbility`）。起動できるゾーンも、権利を要ることも、効果の対象の決まり方も違うため
  * である。共通なのは、起動できる時の判定（`mayActivate`）とコストの支払い
  * （`payActivationCost`）の 2 つだけで、どちらも `activate.ts` から使う。
  *
  * 起動できるのは、そのカードについて起動条件が満たされて権利を得ている間だけである。エネルギー
  * の条件は起動条件が満たされたその瞬間に判定済みなので（`checkCourageCondition`）、ここでは
- * 見ない。**その後にエネルギーが減っていても起動できる。**
+ * 見ない。その後にエネルギーが減っていても起動できる。
  *
  * コストを支払い（「このカードと同じ色のエネルギーを１支払い、このカードを捨札にする」）、
  * その味方エリアか中央エリアに置かれた相手のユニットにＸダメージを与える。起動型能力はバンクを
  * 使用しない（同 第4部 第2章 5）ので、その場で解決される。
  *
- * **起動しても起動条件は残る。** 同一のイベントによって複数の勇気を起動できる（同 第5部
+ * 起動しても起動条件は残る。 同一のイベントによって複数の勇気を起動できる（同 第5部
  * 第2章 3）ためである。行動の後は非アクティブプレイヤーに優先権が戻る（同 第4部 第5章 2）ので、
  * 権利を持つ側はパスを挟まずに続けて起動できる。
  *
@@ -114,6 +114,11 @@ export function loseCourageRightOnPass(state: DuelState, player: Player): DuelSt
  * まだ実装していない。できごとの同一性を盤面が持っていないためである。
  */
 export function activateCourage(state: DuelState, card: CardId, chooser: Chooser): ActionOutcome {
+  return publicOutcome(activateCourageRecording(state, card, chooser))
+}
+
+/** `activateCourage` と同じ行動を行い、書き留めた途中の盤面（`DuelState.eventBreaks`）を残す。呼ぶのは `legal-action.ts` である。 */
+export function activateCourageRecording(state: DuelState, card: CardId, chooser: Chooser): ActionOutcome {
   const player = state.turn.priority
   const instance = findInZone(state, player, '手札', card)
   if (instance === undefined) return cannot('そのゾーンにない')
@@ -141,7 +146,7 @@ export function activateCourage(state: DuelState, card: CardId, chooser: Chooser
   const { placed } = met
   // このカードを公開し、コストとして捨札に置いている（同 第5部 第2章 2）ので、行った手の行は相手にも
   // 名指しされる（`log.ts` の `recordAction`）。
-  const resolved = resolveEffect(
+  const resolved = resolveEffectRecording(
     recordAction(paid, state, '「勇気」を起動する', card),
     function* () {
       yield* damageUnit(placed, ability.amount)

@@ -45,11 +45,21 @@ export interface CardTracking {
  *   （プランゾーンを含む。総合ルール 第2部 第21章 3-1）にあった。シャッフルより先に山札を離れた
  *   カードも、どれが抜き出されたかを見分けられない。
  *
+ * `lastBoard` は、途中の盤面を順に通す時に、一緒に送る最後の盤面を渡す（ADR-0081）。シャッフルの有無を、
+ * 前の盤面から `lastBoard` までのログで判定する。抜き出した直後の途中の盤面にはまだシャッフルが無く、`board`
+ * までのログで判定すると、抜き出したカードの番号が続いて、山札の何枚目だったかが分かるためである。
+ * 省略すると `board` までで判定する。
+ *
  * 新しく振る番号は、`board` の並びの順の通し番号である。エンジンの識別子や、見えていない情報の順に
  * 振ると、番号の順から届いていない情報が分かる（#95）。
  */
-export function trackCards(previous: CardTracking | undefined, board: DuelState, viewer: Player): CardTracking {
-  const lost = previous === undefined ? new Set<CardId>() : cardsLostSight(previous.board, board, viewer)
+export function trackCards(
+  previous: CardTracking | undefined,
+  board: DuelState,
+  viewer: Player,
+  lastBoard: DuelState = board,
+): CardTracking {
+  const lost = previous === undefined ? new Set<CardId>() : cardsLostSight(previous.board, board, viewer, lastBoard)
   let issued = previous?.issued ?? 0
   const ids = new Map<CardId, TrackingId>()
   for (const { id } of cardsOnBoard(board)) {
@@ -78,12 +88,12 @@ function cardsOnBoard(board: DuelState): readonly CardInstance[] {
 }
 
 /** 前の盤面からの変化で、`viewer` が見分けられなくなったカード。 */
-function cardsLostSight(previous: DuelState, board: DuelState, viewer: Player): ReadonlySet<CardId> {
+function cardsLostSight(previous: DuelState, board: DuelState, viewer: Player, lastBoard: DuelState): ReadonlySet<CardId> {
   const mixedInHand = PLAYERS.filter((player) => player !== viewer).flatMap((player) =>
     cardsMixedInHand(previous, board, player),
   )
 
-  const shuffled = shuffledSince(previous, board).flatMap((player) =>
+  const shuffled = shuffledSince(previous, lastBoard).flatMap((player) =>
     [previous, board].flatMap((state) =>
       [...cardsIn(state, player, 'プランゾーン'), ...cardsIn(state, player, '山札')].map((card) => card.id),
     ),

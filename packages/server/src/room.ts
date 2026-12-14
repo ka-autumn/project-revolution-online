@@ -37,6 +37,8 @@ import type {
   RoomCode,
   Square,
   ToClient,
+  WireEventBreak,
+  WirePerspective,
   WireRoom,
   WireRoomRules,
 } from '@revolution/engine'
@@ -1320,9 +1322,12 @@ function boards(
     .map(([player, to]) => {
       const board = showing(player)
       const previous = duel.tracking[player]
-      const breaks = breaksToSend(delivering.phaseBreaks ?? [], board, previous, delivering.rejoining === true)
-      // 初手を配る前の盤面、途中の盤面の並び、最後の盤面の順に通す。同じ盤面を 2 度通すと、古い盤面が
-      // 巻き戻りとして扱われ、追跡の識別子が振り直される（ADR-0079）。
+      const rejoining = delivering.rejoining === true
+      const phases = breaksToSend(delivering.phaseBreaks ?? [], board, previous, rejoining)
+      const events = eventBreaksToSend(delivering.eventBreaks ?? [], board, previous, rejoining)
+      // 初手を配る前の盤面、途中の盤面（2 つの並びを合わせてログの件数の順）、最後の盤面の順に通す。同じ盤面を 2 度通すと、古い盤面が
+      // 巻き戻りとして扱われ、追跡の識別子が振り直される（ADR-0079）。途中の盤面には、最後の盤面（`board`）も渡す。
+      // この後のシャッフルを知らないと、抜き出したカードの番号が続くためである。
       let tracking = previous
       const beforeDealing =
         delivering.starting === true && delivering.beforeDealing !== undefined
@@ -1335,10 +1340,18 @@ function boards(
               perspectiveOf(beforeDealing, player, trackingIdOf((tracking = trackCards(tracking, beforeDealing, player)))),
               duel.presentationOf,
             )
-      const phaseBreaks = breaks.map((each) => {
-        tracking = trackCards(tracking, each, player)
-        return toWire(perspectiveOf(each, player, trackingIdOf(tracking)), duel.presentationOf)
-      })
+      // 2 つの並びは、ログの件数が重複しない（`DuelState.eventBreaks`）。並びごとに通すと、古い盤面が後から
+      // 通って、追跡の識別子が振り直される。
+      const wires = new Map(
+        [...phases, ...events]
+          .sort((a, b) => a.log.length - b.log.length)
+          .map((each) => {
+            tracking = trackCards(tracking, each, player, board)
+            return [each, toWire(perspectiveOf(each, player, trackingIdOf(tracking)), duel.presentationOf)] as const
+          }),
+      )
+      const phaseBreaks = phases.map((each) => wires.get(each)!)
+      const eventBreaks = events.map((each) => eventBreakOf(wires.get(each)!))
       tracking = trackCards(tracking, board, player)
       const message: SentBoard = {
         kind: '盤面',
@@ -1348,6 +1361,7 @@ function boards(
         // これから（`duel.state` に対して）だからである（#130）。
         passOutcome: passOutcome(duel.state),
         phaseBreaks,
+        eventBreaks,
         animateFrom: animateFromOf(board, previous, delivering),
         ...(beforeDealingWire === undefined ? {} : { beforeDealing: beforeDealingWire }),
       }
@@ -1368,7 +1382,7 @@ function boards(
  * 初手を配る前の盤面（`beforeDealing`）は、デュエルを始めた時のメッセージにだけ含まれる。
  */
 type SentBoard = Extract<ToClient, { readonly kind: '盤面' }> &
-  Required<Pick<Extract<ToClient, { readonly kind: '盤面' }>, 'phaseBreaks' | 'animateFrom'>>
+  Required<Pick<Extract<ToClient, { readonly kind: '盤面' }>, 'phaseBreaks' | 'eventBreaks' | 'animateFrom'>>
 
 /**
  * 盤面を送る時の、途中の盤面と演出の起点の扱い（ADR-0080・ADR-0081）。
@@ -1389,6 +1403,8 @@ interface Delivering {
   readonly beforeDealing?: DuelState
   /** 送ってよい途中の盤面の候補（エンジンが、その手の間に書き留めたもの）。送った分は、さらに落とす。 */
   readonly phaseBreaks?: readonly DuelState[]
+  /** 送ってよい、フェイズの中の途中の盤面の候補（`DuelState.eventBreaks`）。扱いは `phaseBreaks` と同じ。 */
+  readonly eventBreaks?: readonly DuelState[]
 }
 
 /**
@@ -1399,7 +1415,8 @@ interface Delivering {
  *   選ぶ人がどう戻しても取り消されないので送る。
  * - その席に最後に送った盤面のログの件数以下の分は、もう送った（または、その盤面より前に済んだ）ので送らない。
  *   この判定は、区切りごとにログが少なくとも 1 件増えること（フェイズの区切りは `進行が変わった` を積んだ後に
- *   書き留める）に頼っている。ログを積まない区切りを追加すると、直前の盤面と同じ件数になって、送り損ねる。
+ *   書き留める。フェイズの中の盤面は `DuelState.eventBreaks` の決まり）に頼っている。ログを積まない区切りを
+ *   追加すると、直前の盤面と同じ件数になって、送り損ねる。
  * - 入り直した時と、最後に送った盤面が無い席（サーバの立て直しの後）には、送らない。
  */
 export function breaksToSend(
@@ -1411,6 +1428,25 @@ export function breaksToSend(
   if (rejoining || previous === undefined) return []
   const sentLogLength = previous.board.log.length
   return candidates.filter((each) => each.log.length <= board.log.length && each.log.length > sentLogLength)
+}
+
+/**
+ * `board` と一緒に送る、フェイズの中の途中の盤面（`DuelState.eventBreaks`）。`breaksToSend` の分から、ログの件数が
+ * `board` と同じものも除く。同じ時点のことは `board` で足りるためである。
+ */
+function eventBreaksToSend(
+  candidates: readonly DuelState[],
+  board: DuelState,
+  previous: CardTracking | undefined,
+  rejoining: boolean,
+): readonly DuelState[] {
+  return breaksToSend(candidates, board, previous, rejoining).filter((each) => each.log.length < board.log.length)
+}
+
+/** 見る人ごとに落とした途中の盤面を、通信の形式（`WireEventBreak`）にする。 */
+function eventBreakOf(wire: WirePerspective): WireEventBreak {
+  const { log, namedInLog: _namedInLog, ...shown } = wire
+  return { ...shown, logLength: log.length }
 }
 
 /** 盤面のメッセージの `animateFrom`。 */
@@ -1449,12 +1485,13 @@ function boardsWhileChoosing(
 ): Sending {
   const held = earliestReturnableBoard(duel, progress)
   // 選ばないほうの途中の盤面は、送る盤面（held）より前の分だけが送られる（`breaksToSend`）。戻せる間は、
-  // held が行動を始める前か選ぶ人が答え始めた時点なので、この手の区切りは、通常はそれより後になり、
+  // held が行動を始める前か選ぶ人が答え始めた時点なので、戻すと取り消される盤面は、それより後になり、
   // 送られない。
   const chooser = progress.choice.player
   return boards(duel, (player) => (player === chooser ? progress.board : held), recipients, {
     rejoining,
     phaseBreaks: progress.phaseBreaks,
+    eventBreaks: progress.eventBreaks,
   })
 }
 
@@ -1635,6 +1672,7 @@ function advance(rooms: Rooms, room: Room, duel: DuelInRoom, pending: PendingAct
 
   const advanced = boards({ ...duel, state: progress.state, pending: undefined }, undefined, PLAYERS, {
     phaseBreaks: progress.phaseBreaks,
+    eventBreaks: progress.eventBreaks,
   })
   return {
     rooms: withRoom(rooms, { ...room, duel: advanced.duel }),

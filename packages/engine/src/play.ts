@@ -1,4 +1,4 @@
-import { cannot, done } from './action.js'
+import { cannot, done, publicOutcome } from './action.js'
 import type { ActionOutcome, ActionViolation } from './action.js'
 import { triggerAllyAppearance, triggerAppearance } from './bank.js'
 import { areaOf } from './board.js'
@@ -24,7 +24,7 @@ import { recordAction } from './log.js'
 import type { ResolutionVia } from './log.js'
 import type { Player } from './player.js'
 import { activePlayerMayAct, grantPriorityToInactive } from './priority.js'
-import { resolveEffect } from './resolve.js'
+import { resolveEffectRecording } from './resolve.js'
 import type { Chooser } from './resolve.js'
 import { checkIntrusion, trapRightsOf, unitsOfOccasion } from './trap.js'
 import type { PlayerZone } from './zone.js'
@@ -66,6 +66,11 @@ export interface PlayDeclaration {
  * （同 第2部 第20章 3-1）ので `playAsTrap` を使う。
  */
 export function playCard(state: DuelState, declaration: PlayDeclaration, chooser: Chooser): ActionOutcome {
+  return publicOutcome(playCardRecording(state, declaration, chooser))
+}
+
+/** `playCard` と同じ行動を行い、書き留めた途中の盤面（`DuelState.eventBreaks`）を残す。呼ぶのは `legal-action.ts` である。 */
+export function playCardRecording(state: DuelState, declaration: PlayDeclaration, chooser: Chooser): ActionOutcome {
   if (!activePlayerMayAct(state, 'メインフェイズ')) return cannot('行える時ではない')
 
   const player = state.turn.active
@@ -123,6 +128,11 @@ export function playCard(state: DuelState, declaration: PlayDeclaration, chooser
  * 相手に見せない情報として扱うのは、視点ごとに盤面を射影する側の仕事である（ADR-0004）。
  */
 export function playAsTrap(state: DuelState, card: CardId): ActionOutcome {
+  return publicOutcome(playAsTrapRecording(state, card))
+}
+
+/** `playAsTrap` と同じ行動を行い、書き留めた途中の盤面（`DuelState.eventBreaks`）を残す。呼ぶのは `legal-action.ts` である。 */
+export function playAsTrapRecording(state: DuelState, card: CardId): ActionOutcome {
   if (!activePlayerMayAct(state, 'メインフェイズ')) return cannot('行える時ではない')
 
   const player = state.turn.active
@@ -151,6 +161,11 @@ export function playAsTrap(state: DuelState, card: CardId): ActionOutcome {
  * （同 3-11）。
  */
 export function activateTrap(state: DuelState, card: CardId, chooser: Chooser): ActionOutcome {
+  return publicOutcome(activateTrapRecording(state, card, chooser))
+}
+
+/** `activateTrap` と同じ行動を行い、書き留めた途中の盤面（`DuelState.eventBreaks`）を残す。呼ぶのは `legal-action.ts` である。 */
+export function activateTrapRecording(state: DuelState, card: CardId, chooser: Chooser): ActionOutcome {
   // 勝敗が決まったデュエルは即座に終了する（総合ルール 第3部 第3章 3）ので、そこから先に
   // 優先権は発生しない。他の行動は `activePlayerMayAct` が同じことを見ている。
   if (hasEnded(state)) return cannot('行える時ではない')
@@ -309,7 +324,7 @@ function resolveInResolveZone(
   // 効果へ渡すためである。残した発動条件は、トラップがリゾルブゾーンを離れる時に取り除かれる。
   const withOccasion = occasion === undefined ? moved : { ...moved, trapConditionsMet: [...moved.trapConditionsMet, occasion] }
   const placed = recordAction(withOccasion, state, action, id)
-  const resolved = resolveEffect(placed, effect, { controller, via, source: id, chooser, handed })
+  const resolved = resolveEffectRecording(placed, effect, { controller, via, source: id, chooser, handed })
 
   const stillResolving = cardsInResolveZone(resolved).some((each) => each.id === id)
   return stillResolving ? moveToZone(resolved, [id], '捨札') : resolved

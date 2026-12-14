@@ -249,6 +249,15 @@ export interface WirePerspective {
 }
 
 /**
+ * フェイズの中で起きたことの途中の盤面（ADR-0081）。見る人に見えている範囲に落とした盤面から、ログ（`log`）と
+ * 名指しされたカード（`namedInLog`）を除き、その時点のログの件数（`logLength`）を追加したものである。
+ *
+ * ログを除くのは、送る量を抑えるためである。途中の盤面のログは、一緒に届く盤面（`perspective`）のログの先頭
+ * `logLength` 件と同じなので、受け取る側はそこから切り出せる。
+ */
+export type WireEventBreak = Omit<WirePerspective, 'log' | 'namedInLog'> & { readonly logLength: number }
+
+/**
  * 受け取る側から見た決着のデータ（ADR-0082）。エンジンの `DuelResult` との違いは、`defeats` を
  * 省略できることだけである。画面とサーバは別々にデプロイされ、`defeats` は古いサーバからは
  * 届かない。受ける側は、無ければ敗北の理由が分からないものとして扱う。
