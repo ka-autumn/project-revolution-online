@@ -63,17 +63,16 @@ export function isCountedOnPhone({ place }: OrientedCard): boolean {
   return place.startsWith('エネルギーゾーン:') || place.startsWith('スマッシュゾーン:')
 }
 
-/** `frozen` のカードだけをフリーズの向きにした盤面。 */
-export function withFrozenCards(board: WirePerspective, frozen: ReadonlySet<TrackingId>): WirePerspective {
-  const isFrozen = (id: TrackingId | undefined): boolean => id !== undefined && frozen.has(id)
+/** `orientations` のカードだけを、その向きにした盤面。 */
+export function withOrientations(board: WirePerspective, orientations: ReadonlyMap<TrackingId, Orientation>): WirePerspective {
+  const given = (id: TrackingId | undefined): Orientation | undefined => (id === undefined ? undefined : orientations.get(id))
   const zonesOf = (player: Player): WirePerspective['zones'][Player] => {
     const zones = { ...board.zones[player] }
     for (const zone of TURNING_ZONES) {
       zones[zone] = zones[zone].map((card) => {
-        if (!isFrozen(card.trackingId)) return card
-        return card.kind === '見えている'
-          ? { ...card, instance: { ...card.instance, orientation: 'フリーズ' } }
-          : { ...card, orientation: 'フリーズ' }
+        const orientation = given(card.trackingId)
+        if (orientation === undefined) return card
+        return card.kind === '見えている' ? { ...card, instance: { ...card.instance, orientation } } : { ...card, orientation }
       })
     }
 
@@ -82,7 +81,7 @@ export function withFrozenCards(board: WirePerspective, frozen: ReadonlySet<Trac
 
   return {
     ...board,
-    squares: board.squares.map((cards) => cards.map((card) => (isFrozen(card.trackingId) ? { ...card, orientation: 'フリーズ' } : card))),
+    squares: board.squares.map((cards) => cards.map((card) => ({ ...card, orientation: given(card.trackingId) ?? card.orientation }))),
     zones: { 先攻: zonesOf('先攻'), 後攻: zonesOf('後攻') },
   }
 }

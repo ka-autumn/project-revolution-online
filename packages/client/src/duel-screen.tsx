@@ -6,15 +6,17 @@ import { applyBoardTabStops, listenBoardKeyboard } from './board-keyboard.js'
 import type { BoardPicking } from './board-picking.js'
 import type { ShownDraw } from './card-draw.js'
 import type { CardRotation } from './card-orientation.js'
-import { BoardGrid, CardRotationsContext, DrawFlights, Drawer, Hand, MakerCatalogContext, PlayerPanel, Procedure } from './duel-board.js'
+import { ActFlights } from './act-flights.js'
+import { ActedCardsContext, BoardGrid, CardRotationsContext, DrawFlights, Drawer, Hand, MakerCatalogContext, PlayerPanel, Procedure } from './duel-board.js'
 import type { ListZone } from './duel-board.js'
 import { DetailPanel, LogPanel, Peek, Phases, newDetailStore, phoneTurnLine } from './duel-side.js'
-import type { DetailStore, PeekProps } from './duel-side.js'
+import type { DetailStore, JudgmentStepsProps, PeekProps } from './duel-side.js'
 import { markDialog } from './dialog-focus.js'
 import { SkipAnimationButton } from './duel-overlay.js'
+import type { ActedCard, PlayerEffect, ShownAct } from './phase-acts.js'
 import { PhoneBackdrop, PhoneClose, PhoneOpen, phoneSheetAttributes } from './phone-parts.js'
 import type { DuelSheet, PhoneControl } from './phone.js'
-import { zoneOf } from './view-model.js'
+import { judgmentStepViews, zoneOf } from './view-model.js'
 import type { BoardView, CardView, SideView } from './view-model.js'
 
 /*
@@ -51,6 +53,7 @@ const KEEPS_PICKING = [
 /** 回っているカードが無い時の値。描き直すたびに作成すると、盤面の部品が毎回描き直しになる。 */
 const NO_ROTATIONS: ReadonlyMap<TrackingId, CardRotation> = new Map()
 const NO_DRAWS: readonly ShownDraw[] = []
+const NO_ACTED_CARDS: ReadonlyMap<TrackingId, ActedCard> = new Map()
 
 /** 押されたものが、カードを選んでいる間の「押せるもの」か。そうなら選びかけを外さない。 */
 function keepsPicking(target: EventTarget | null): boolean {
@@ -76,6 +79,10 @@ export interface DuelScreenProps {
   readonly rotations?: ReadonlyMap<TrackingId, CardRotation> | undefined
   /** 山札から手札へ動いているカードと、着いて光っているカード。 */
   readonly draws?: readonly ShownDraw[] | undefined
+  /** 今の場面の中の動き（スマッシュと、スマッシュ判定）と、その途中の盤面のカード・プレイヤーの枠。 */
+  readonly act?: ShownAct | undefined
+  readonly actedCards?: ReadonlyMap<TrackingId, ActedCard> | undefined
+  readonly playerEffects?: ReadonlyMap<Player, PlayerEffect> | undefined
   /**
    * 流れている演出を飛ばす（ADR-0083）。渡した時だけ、左の列の先頭に「演出を飛ばす」のボタンを置く（画面では
    * 右下に浮かぶ）。CPU とのデュエルの演出の間だけ渡す。
@@ -292,6 +299,19 @@ function useLayerMarks(root: { readonly current: HTMLElement | null }, sources: 
 }
 
 /**
+ * 左の列に表示する、スマッシュ判定のステップの一覧。判定を進めている間と、判定の終了を知らせている間だけ表示する。
+ * バトルの途中に始まった判定は表示し、判定の途中に始まったバトルの間は表示しない（後から始まったほうを表示する）。
+ */
+function judgmentStepsOf(view: BoardView, shown: ShownAct | undefined): JudgmentStepsProps | undefined {
+  if (shown?.act.kind === '判定の終了') {
+    const { player, repeats } = shown.act
+    return { whose: player === view.own.player ? '自分' : '相手', steps: judgmentStepViews({ repeats, step: '終了', round: repeats }) }
+  }
+  const judgment = view.smashJudgments.at(-1)
+  return view.procedure !== 'スマッシュ判定' || judgment === undefined ? undefined : { whose: judgment.whose, steps: judgmentStepViews(judgment) }
+}
+
+/**
  * 対戦画面ひととおり（ADR-0027）。
  *
  * `picking` を渡すと、押せるカードと置き先が盤面の上で分かるようになる（#94）。渡さなければ
@@ -325,14 +345,15 @@ export function DuelScreen(props: DuelScreenProps) {
   }, [props.clickMode])
 
   const phoneMode = phone !== undefined
+  const steps = judgmentStepsOf(view, props.act)
   const left = (
     <aside key="left" class="duel__left">
       {props.onSkipAnimation !== undefined && <SkipAnimationButton key="skip" onSkip={props.onSkipAnimation} keyHint={!phoneMode} />}
-      <PlayerPanel side={view.opponent} name={props.opponentName} picking={props.picking} />
+      <PlayerPanel side={view.opponent} name={props.opponentName} picking={props.picking} effect={props.playerEffects?.get(view.opponent.player)} />
       <section class={sheet === '行える手' ? 'panel controls phone-sheet--open' : 'panel controls'} {...(sheet === '行える手' ? phoneSheetAttributes('行える手') : {})}>
         <p class="controls__turn">{view.turnNumber}</p>
         <p class="controls__priority">{view.priority}</p>
-        <Phases phases={view.phases} />
+        <Phases phases={view.phases} judgment={steps} />
         <div class="controls__actions">
           {props.controls}
           {/* 操作の帯には、優先権の 1 行・一番よく押す手のボタンと、一覧を開くボタンだけを表示する。 */}
@@ -343,7 +364,7 @@ export function DuelScreen(props: DuelScreenProps) {
         {/* 操作パネルがそのままシートになる（見た目は `style.css`）。閉じるボタンは一番下に置く。 */}
         {phone !== undefined && sheet === '行える手' && <PhoneClose label="閉じる" onClose={closeSheet} />}
       </section>
-      <PlayerPanel side={view.own} name={props.ownName} picking={props.picking} />
+      <PlayerPanel side={view.own} name={props.ownName} picking={props.picking} effect={props.playerEffects?.get(view.own.player)} />
     </aside>
   )
 
@@ -360,10 +381,16 @@ export function DuelScreen(props: DuelScreenProps) {
   )
   const ownHand = handOf(view.own)
   const opponentHand = handOf(view.opponent)
-  const procedure = <Procedure key="procedure" battle={view.battle} smashJudgments={view.smashJudgments} />
+  // 判定の終了を知らせている間は、判定を済ませた盤面なので、元の手順の帯も表示しない。見出しが消えた後に表示する。
+  const ending = props.act?.act.kind === '判定の終了'
+  const procedure = (
+    <Procedure key="procedure" battle={view.battle} smashJudgments={view.smashJudgments} procedure={ending ? undefined : view.procedure} />
+  )
   const board = (
     <CardRotationsContext.Provider key="board" value={props.rotations ?? NO_ROTATIONS}>
-      <BoardGrid view={view} draws={draws} picking={props.picking} onOpenPile={props.onOpenPile} keyboard={props.clickMode} phone={phoneMode} />
+      <ActedCardsContext.Provider value={props.actedCards ?? NO_ACTED_CARDS}>
+        <BoardGrid view={view} draws={draws} picking={props.picking} onOpenPile={props.onOpenPile} keyboard={props.clickMode} phone={phoneMode} />
+      </ActedCardsContext.Provider>
     </CardRotationsContext.Provider>
   )
   // クリックモードでは、自分の手札を盤面より先に置く。キーボードでたどる順を、手札 → 盤面にするため
@@ -422,6 +449,7 @@ export function DuelScreen(props: DuelScreenProps) {
           right,
         ]}
         {draws.some(({ state }) => state === '移動中') && <DrawFlights key="flights" draws={draws} viewer={view.own.player} />}
+        {props.act !== undefined && <ActFlights key="act" shown={props.act} view={view} />}
         {props.overlay}
         {props.viewingPile}
         {props.choosePicker}

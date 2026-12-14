@@ -425,6 +425,35 @@ export interface PhaseView {
   readonly status: '済み' | '今' | 'これから'
 }
 
+/** スマッシュ判定のステップの一覧の 1 行（左の列。フェイズの一覧の代わりに表示する）。 */
+export interface JudgmentStepView {
+  readonly text: string
+  /** 回復ステップに添える、回復する量。 */
+  readonly note?: string | undefined
+  /** 1 行に 2 つ並べるステップの、どちら側か。`横いっぱい` は 1 行に 1 つ。 */
+  readonly side: '左' | '右' | '横いっぱい'
+  readonly status: PhaseView['status']
+}
+
+/**
+ * スマッシュ判定のステップを、めくる枚数の分だけ全部並べる（総合ルール 第3部 第17章 3）。`step` が `終了` の時は、
+ * 判定が終わったことを知らせている間である。
+ */
+export function judgmentStepViews(judgment: Pick<SmashJudgmentView, 'repeats' | 'round'> & { readonly step: SmashJudgmentStep | '終了' }): readonly JudgmentStepView[] {
+  const { repeats, step, round = 1 } = judgment
+  const steps: readonly Omit<JudgmentStepView, 'status'>[] = [
+    { text: '回復ステップ', note: `${repeats * 1000} 回復`, side: '横いっぱい' },
+    ...Array.from({ length: repeats }, (_, at): readonly Omit<JudgmentStepView, 'status'>[] => [
+      { text: `第${at + 1}希望ステップ`, side: '左' },
+      { text: `第${at + 1}確定ステップ`, side: '右' },
+    ]).flat(),
+    { text: 'スマッシュ判定 終了', side: '横いっぱい' },
+  ]
+  const current = { 回復ステップ: 0, 希望ステップ: round * 2 - 1, 確定ステップ: round * 2, 終了: steps.length - 1 }[step]
+
+  return steps.map((each, at) => ({ ...each, status: at < current ? '済み' : at === current ? '今' : 'これから' }))
+}
+
 /** フェイズの一覧。いまのフェイズより前を「済み」、同じものを「今」、後を「これから」にする。 */
 function phaseViews(current: Phase): readonly PhaseView[] {
   const index = PHASES.indexOf(current)
@@ -460,6 +489,11 @@ export interface BoardView {
    * 進行中にもう 1 つ発生しうる（総合ルール 第3部 第17章 2-2）ので、1 つではなく並びで持つ。
    */
   readonly smashJudgments: readonly SmashJudgmentView[]
+  /**
+   * 今進めている手順。バトルとスマッシュ判定が両方あれば、後から始まったほうである（総合ルール 第3部 第11章 2-2・
+   * 第17章 2-1）。どちらも無ければ `undefined`。
+   */
+  readonly procedure: 'バトル' | 'スマッシュ判定' | undefined
   /** バンクで解決を待っている能力（総合ルール 第2部 第21章 11-1）。 */
   readonly bank: readonly AbilityView[]
   /** 誘発したが、まだバンクに置かれていない能力（同 第4部 第3章 3）。 */
@@ -1216,6 +1250,25 @@ function smashJudgmentViews(
     round: judgment.round === 0 ? undefined : judgment.round,
     faceUp: judgment.faceUp === undefined ? undefined : nameOf(names, judgment.faceUp),
   }))
+}
+
+/**
+ * 今進めている手順。後から始まった手順を先に処理するので、ログの、まだ終わっていない手順のうち最後に始まったものになる
+ * （総合ルール 第3部 第11章 2-1・2-2、第17章 2-1・2-2）。
+ */
+function currentProcedure(board: WirePerspective): BoardView['procedure'] {
+  const { battles, smashJudgments } = board
+  if (battles.length === 0 || smashJudgments.length === 0) {
+    return battles.length > 0 ? 'バトル' : smashJudgments.length > 0 ? 'スマッシュ判定' : undefined
+  }
+
+  const running: ('バトル' | 'スマッシュ判定')[] = []
+  for (const { event } of board.log) {
+    if (event.kind === 'バトルが始まった') running.push('バトル')
+    else if (event.kind === 'スマッシュ判定が始まった') running.push('スマッシュ判定')
+    else if (event.kind === 'バトルが終わった' || event.kind === 'スマッシュ判定が終わった') running.pop()
+  }
+  return running.at(-1) ?? 'バトル'
 }
 
 /** 解決を待っている能力の並び。 */
@@ -2528,6 +2581,7 @@ export function boardView(board: WirePerspective, choosing = false): BoardView {
     phases: phaseViews(board.turn.phase),
     battle: battleView(board, names),
     smashJudgments: smashJudgmentViews(board, names),
+    procedure: currentProcedure(board),
     bank: abilityViews(board, board.bank, names),
     triggered: abilityViews(board, board.triggered, names),
     opponent: sideView(board, opponent, pending),

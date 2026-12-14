@@ -34,6 +34,7 @@ import {
   DECKS_PER_PAGE,
   grantedKeywordText,
   lobbyView,
+  judgmentStepViews,
   logLines,
   opponentLine,
   opponentName,
@@ -932,6 +933,57 @@ describe('バトル', () => {
  */
 describe('スマッシュ判定', () => {
   const board = emptyBoard('先攻')
+
+  /** バトルとスマッシュ判定が両方ある時の、今進めている手順（総合ルール 第3部 第11章 2-2・第17章 2-1）。 */
+  describe('今進めている手順', () => {
+    const battle = { square: { row: 1, column: 1 }, step: '第1バトルステップ', attacker: 'a', attacked: 'b' } as unknown as WirePerspective['battles'][number]
+    const judgment = { player: '後攻', step: '回復ステップ', repeats: 1, round: 0 } as unknown as WirePerspective['smashJudgments'][number]
+    const started = { kind: 'スマッシュ判定が始まった', player: '後攻', repeats: 1 } as const
+    const fought = { kind: 'バトルが始まった', square: { row: 1, column: 1 }, attacker: 'a', attacked: 'b' } as const
+    const procedureOf = (values: Partial<WirePerspective>) => boardView({ ...emptyBoard('先攻'), ...values }).procedure
+
+    it('どちらか 1 つだけなら、それになる', () => {
+      expect(procedureOf({})).toBeUndefined()
+      expect(procedureOf({ battles: [battle] })).toBe('バトル')
+      expect(procedureOf({ smashJudgments: [judgment] })).toBe('スマッシュ判定')
+    })
+
+    it('両方あれば、後から始まったほうになる', () => {
+      const both = { battles: [battle], smashJudgments: [judgment] }
+
+      expect(procedureOf({ ...both, log: logged([fought, started]) })).toBe('スマッシュ判定')
+      expect(procedureOf({ ...both, log: logged([started, fought]) })).toBe('バトル')
+    })
+
+    it('終わった手順は含めない', () => {
+      const log = logged([started, fought, started, { kind: 'スマッシュ判定が終わった', player: '後攻' }])
+
+      expect(procedureOf({ battles: [battle], smashJudgments: [judgment], log })).toBe('バトル')
+    })
+  })
+
+  describe('スマッシュ判定のステップの一覧（総合ルール 第3部 第17章 3）', () => {
+    it('めくる枚数の分を省略せずに並べ、今のステップより前を済みにする', () => {
+      const steps = judgmentStepViews({ repeats: 2, step: '確定ステップ', round: 1 })
+
+      expect(steps.map(({ text, status }) => `${text}:${status}`)).toEqual([
+        '回復ステップ:済み',
+        '第1希望ステップ:済み',
+        '第1確定ステップ:今',
+        '第2希望ステップ:これから',
+        '第2確定ステップ:これから',
+        'スマッシュ判定 終了:これから',
+      ])
+      expect(steps[0]?.note).toBe('2000 回復')
+    })
+
+    it('回復ステップと終了では、最初と最後が今になる', () => {
+      const currentOf = (judgment: Parameters<typeof judgmentStepViews>[0]) => judgmentStepViews(judgment).filter(({ status }) => status === '今').map(({ text }) => text)
+
+      expect(currentOf({ repeats: 3, step: '回復ステップ', round: undefined })).toEqual(['回復ステップ'])
+      expect(currentOf({ repeats: 3, step: '終了', round: 3 })).toEqual(['スマッシュ判定 終了'])
+    })
+  })
 
   /** 判定 1 つが進行している盤面。届く形は変えていない（`wire.ts` の `smashJudgments`）。 */
   function judging(judgment: Partial<WirePerspective['smashJudgments'][number]> = {}): WirePerspective {

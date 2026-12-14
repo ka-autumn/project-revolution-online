@@ -1,8 +1,24 @@
-import type { Phase, Player, TrackingId, WireLoggedEvent, WirePerspective } from '@revolution/engine'
+import type { CardId, Orientation, Phase, Player, TrackingId, WireEventBreak, WireLoggedEvent, WirePerspective } from '@revolution/engine'
 import { continuedDraws, drawEndsAt, drawsOf, shownDrawsAt } from './card-draw.js'
 import type { ShownDraw, TimedDraw } from './card-draw.js'
-import { isCountedOnPhone, orientedCardsOf, withFrozenCards } from './card-orientation.js'
+import { isCountedOnPhone, orientedCardsOf, withOrientations } from './card-orientation.js'
 import type { CardRotation, OrientedCard } from './card-orientation.js'
+import {
+  JUDGMENT_END_MS,
+  JUDGMENT_RECOVER_AT_MS,
+  JUDGMENT_START_MS,
+  SMASH_HOME_AT_MS,
+  actChangesAt,
+  actDurationOf,
+  actOf,
+  actStateAt,
+  boardSwitchesAt,
+  rangesOf,
+  stillPlaced,
+  trackingIdsOf,
+  withDamage,
+} from './phase-acts.js'
+import type { ActedCard, PlayerEffect, SceneAct, ShownAct } from './phase-acts.js'
 import { cutInViews, nameOf, namesIn } from './view-model.js'
 import type { CutInView } from './view-model.js'
 
@@ -62,12 +78,23 @@ export interface Scene {
    * 時刻で、場面の始まりからのミリ秒。
    */
   readonly releases?: { readonly player: Player; readonly at: number } | undefined
+  /**
+   * 場面の中で起こす動き（スマッシュと、スマッシュ判定。`phase-acts.ts`）。`board` へは、動きの途中の決まった時刻に
+   * 切り替え、それまでは `before` を表示する。
+   */
+  readonly act?: SceneAct | undefined
+  readonly before?: WirePerspective | undefined
 }
 
 /** 時刻を決定した場面。`serial` は、表示する要素を場面ごとに別にするための通し番号。 */
 export interface TimedScene extends Scene {
   readonly serial: number
   readonly startsAt: number
+  /**
+   * 場面が終わった時に、めくってスマッシュゾーンに表向きで置いたままのカード。めくる所と裏返す所は別の盤面の
+   * メッセージで届くので、その間も覚えておく。
+   */
+  readonly placed: readonly CardId[]
 }
 
 /**
@@ -116,6 +143,7 @@ export const NO_TIMELINE: AnimationTimeline = { scenes: [], rotations: [], draws
 export interface BoardArrival {
   readonly perspective: WirePerspective
   readonly phaseBreaks?: readonly WirePerspective[] | undefined
+  readonly eventBreaks?: readonly WireEventBreak[] | undefined
   readonly beforeDealing?: WirePerspective | undefined
   readonly animateFrom?: number | undefined
 }
@@ -143,19 +171,7 @@ export function receiveBoards(timeline: AnimationTimeline, arrival: BoardArrival
     return shownAtOnce(timeline, board, now)
   }
 
-  let seen = Math.max(previous?.log.length ?? 0, animateFrom)
-  const scenes: FrameScene[] = []
-  let before = previous
-  for (const frame of [...(arrival.phaseBreaks ?? []), board]) {
-    // 見せたログより前の時点の盤面は、もう表示した後なので並べない。最後の盤面は必ず並べる。
-    if (frame !== board && frame.log.length <= seen) continue
-    const segment = frame.log.slice(seen)
-    seen = Math.max(seen, frame.log.length)
-    // 盤面は最初の場面で切り替わるので、引いたカードもその場面で動き始める。
-    const arrivingFrom = { before, segment }
-    scenes.push(...scenesOfFrame(frame, segment).map((scene, at) => (at === 0 ? { ...scene, arrivingFrom } : scene)))
-    before = frame
-  }
+  const scenes = arrivingScenes(previous, arrival, Math.max(previous?.log.length ?? 0, animateFrom))
 
   const kept = withoutFinished(timeline.scenes, now)
   const last = kept.at(-1)
@@ -165,7 +181,7 @@ export function receiveBoards(timeline: AnimationTimeline, arrival: BoardArrival
   let rotations = timeline.rotations.filter((rotation) => rotation.startsAt + ROTATION_MS > now)
   let draws: readonly TimedDraw[] = timeline.draws.filter((draw) => drawEndsAt(draw) > now)
   for (const { arrivingFrom, ...scene } of scenes) {
-    const each: TimedScene = { ...scene, serial, startsAt }
+    const each: TimedScene = { ...scene, serial, startsAt, placed: stillPlaced(scene.board, [...placedIn(timed), ...revealedIn(scene)]) }
     const shown = shownBefore(timed, each, now)
     rotations = endedBy(rotations, each)
     if (shown !== undefined) rotations.push(...rotationsOf(shown, each))
@@ -177,6 +193,77 @@ export function receiveBoards(timeline: AnimationTimeline, arrival: BoardArrival
   }
 
   return { scenes: timed, rotations, draws, nextSerial: serial }
+}
+
+/** 並びの最後の場面で、めくって表向きに置いたままのカード。 */
+const placedIn = (scenes: readonly TimedScene[]): readonly CardId[] => scenes.at(-1)?.placed ?? []
+
+/** 場面でめくるカード。 */
+const revealedIn = ({ act }: Scene): readonly CardId[] => (act?.kind === 'めくる' ? [act.card.id] : [])
+
+/**
+ * 届いたメッセージを割った場面。`from` 件目より後のログを見せる。
+ *
+ * 途中の盤面は、フェイズの切れ目の盤面と、フェイズの中の途中の盤面の 2 種類が届く（ADR-0081）。どちらもログの件数の順に
+ * 並べる。フェイズの切れ目ごとにログを分け、その中を、スマッシュと判定の動きごとに分ける（`rangesOf`）。範囲の盤面は、
+ * その範囲の終わりまでに書き留めた、最も新しい盤面である。
+ *
+ * 動きを付けない範囲は、途中の盤面が何枚あっても分けない。効果のカットインを命令ごとに分けず、これまでと同じ長さで
+ * 見せるためである。
+ */
+function arrivingScenes(previous: WirePerspective | undefined, { perspective, phaseBreaks = [], eventBreaks }: BoardArrival, from: number): readonly FrameScene[] {
+  // 見せたログより前の時点の盤面は、もう表示した後なので並べない。最後の盤面は必ず並べる。
+  const frames = [...phaseBreaks.filter(({ log }) => log.length > from), perspective]
+  const recorded = [...(eventBreaks ?? []).map((each) => eventBoardOf(each, perspective)), ...frames]
+    .filter((each) => each === perspective || each.log.length > from)
+    .sort((a, b) => a.log.length - b.log.length)
+  const { log } = perspective
+  const scenes: FrameScene[] = []
+  let before = previous
+  let seen = from
+  for (const frame of frames) {
+    const until = Math.max(frame.log.length, seen)
+    // 古いサーバからは途中の盤面が届かない。動きの前後の盤面が無いので、分けずに、これまでと同じ見え方にする。
+    const ranges = eventBreaks === undefined ? [{ kind: 'ほか', from: seen, to: until } as const] : rangesOf(log, seen, until)
+    for (const range of ranges) {
+      const last = range === ranges.at(-1)
+      const board = last ? frame : (recorded.filter((each) => each.log.length > (before?.log.length ?? 0) && each.log.length <= range.to).at(-1) ?? before ?? frame)
+      const act = actOf(range, log, before ?? board, board)
+      const segment = log.slice(range.from, range.to)
+      const shown = act === undefined ? scenesOfFrame(board, range.kind === 'ほか' ? segment : []) : [actScene(act, before ?? board, board)]
+      // 盤面は最初の場面で切り替わるので、引いたカードもその場面で動き始める。
+      const arrivingFrom = { before, segment }
+      scenes.push(...shown.map((scene, at) => (at === 0 ? { ...scene, arrivingFrom } : scene)))
+      before = board
+    }
+    seen = until
+  }
+
+  return scenes
+}
+
+/**
+ * フェイズの中の途中の盤面を、ほかの盤面と同じ形式にしたもの。ログは、一緒に届いた最後の盤面の先頭から切り出す
+ * （ADR-0081）。まだ見せていないできごとは含まれない。
+ */
+function eventBoardOf({ logLength, ...board }: WireEventBreak, { log, namedInLog }: WirePerspective): WirePerspective {
+  return { ...board, log: log.slice(0, logLength), namedInLog }
+}
+
+/** スマッシュと判定の動き 1 つ分の場面。 */
+function actScene(act: SceneAct, before: WirePerspective, board: WirePerspective): Scene {
+  return { board, before, act, durationMs: actDurationOf(act), headings: actHeadings(act), cutIns: [] }
+}
+
+/** 判定の開始と終了の見出し（仕様書の「スマッシュ判定」）。 */
+function actHeadings(act: SceneAct): readonly SceneHeading[] {
+  if (act.kind === '判定の開始') {
+    return [
+      { text: 'スマッシュ判定 開始', from: 0, until: JUDGMENT_START_MS, follows: false },
+      { text: `${act.repeats * 1000} 回復・${act.repeats} 枚めくる`, from: JUDGMENT_RECOVER_AT_MS, until: JUDGMENT_START_MS, follows: true },
+    ]
+  }
+  return act.kind === '判定の終了' ? [{ text: 'スマッシュ判定 終了', from: 0, until: JUDGMENT_END_MS, follows: false }] : []
 }
 
 /** 届いた盤面を割った場面。`arrivingFrom` は、盤面を切り替える場面だけが持つ、1 つ前に届いた盤面と、その間のログ。 */
@@ -214,8 +301,10 @@ function endedBy(rotations: readonly TimedRotation[], { board, serial }: TimedSc
  * リリースフェイズにリリースしたカード（総合ルール 第3部 第5章 1）だけは、場面の `releases` の時刻から 1 枚ずつ
  * ずらす。どのカードがリリースしたかをログの `リリースした` の名指しから決定しないのは、見る人に見えないカード
  * （裏向きのスマッシュなど）の名指しが落ちているためである。
+ *
+ * スマッシュしたユニット（同 第9章 1）は、プレイヤーの枠にぶつかって、元のスクエアに戻ってから回る。
  */
-function rotationsOf(before: WirePerspective, { board, releases, serial, startsAt }: TimedScene): readonly TimedRotation[] {
+function rotationsOf(before: WirePerspective, { board, releases, serial, startsAt, act }: TimedScene): readonly TimedRotation[] {
   if (before === board) return []
 
   const previous = orientedCardsOf(before)
@@ -225,11 +314,18 @@ function rotationsOf(before: WirePerspective, { board, releases, serial, startsA
   })
   const released = turned.filter(([, { controller, orientation }]) => controller === releases?.player && orientation === 'リリース')
   const others = turned.filter((each) => !released.includes(each))
+  const smashing = act?.kind === 'スマッシュ' ? act.unit?.trackingId : undefined
   const releasedAt = startsAt + (releases?.at ?? 0)
   const last = Math.max(released.length - 1, 1)
 
   return [
-    ...others.map(([card, oriented]) => ({ ...oriented, card, scene: serial, startsAt, switchesAt: startsAt })),
+    ...others.map(([card, oriented]) => ({
+      ...oriented,
+      card,
+      scene: serial,
+      startsAt: startsAt + (card === smashing ? SMASH_HOME_AT_MS : 0),
+      switchesAt: startsAt,
+    })),
     ...released.map(([card, oriented], at) => ({
       ...oriented,
       card,
@@ -245,7 +341,8 @@ function rotationsOf(before: WirePerspective, { board, releases, serial, startsA
  * 打ち切り、最後に届いた盤面をすぐに表示する場面 1 つに置き換える。見出しとカットインは全部消える。
  *
  * 打ち切った場面が終わらせるはずだった変化は、最後の盤面に済んだ状態で含まれている。回りかけ・動きかけのカードも、
- * 順番を待っているカードも残さず、ここで最後の盤面に揃える（対戦画面の仕様書の「その場で飛ばす」）。
+ * 順番を待っているカードも残さず、ここで最後の盤面に揃える（対戦画面の仕様書の「その場で飛ばす」）。めくって表向きに
+ * 置いたカードは、最後の盤面でも表向きの間は、置いたままにする。
  *
  * 並びに盤面がまだ無ければ、そのまま返す。次に届いた盤面は、`receiveBoards` がいつもどおり場面に割る。
  */
@@ -257,7 +354,17 @@ export function skipAnimations(timeline: AnimationTimeline, now: number): Animat
 /** `board` をすぐに表示する場面 1 つだけの並び。演出を打ち切る時に使う。 */
 function shownAtOnce(timeline: AnimationTimeline, board: WirePerspective, now: number): AnimationTimeline {
   return {
-    scenes: [{ board, durationMs: 0, headings: [], cutIns: [], serial: timeline.nextSerial, startsAt: now }],
+    scenes: [
+      {
+        board,
+        durationMs: 0,
+        headings: [],
+        cutIns: [],
+        serial: timeline.nextSerial,
+        startsAt: now,
+        placed: stillPlaced(board, timeline.scenes.flatMap(({ placed }) => placed)),
+      },
+    ],
     rotations: [],
     draws: [],
     nextSerial: timeline.nextSerial + 1,
@@ -396,6 +503,8 @@ export interface ShownHeading {
   readonly text: string
   readonly follows: boolean
   readonly shownFor: number
+  /** 先の見出しの下に場所だけを空けておく、まだ表示していない後の見出しか。先の見出しの位置を動かさないために置く。 */
+  readonly pending: boolean
   /** 表示し始めてから消えるまでの長さ。 */
   readonly lifetime: number
 }
@@ -409,8 +518,8 @@ export interface ShownCutIn {
 /** ある時刻に表示するもの。 */
 export interface AnimationFrame {
   /**
-   * 表示する盤面。まだ盤面が届いていなければ `undefined`。リリースフェイズで順番を待っているカードは、まだ
-   * フリーズの向きにしてある。
+   * 表示する盤面。まだ盤面が届いていなければ `undefined`。回る順番を待っているカードは回る前の向きに、数え上げて
+   * いるダメージは前の値にしてある。
    */
   readonly board: WirePerspective | undefined
   /** 表示している場面の、届いたままの盤面。どの盤面まで進んだかを見分けるのに使う。 */
@@ -421,6 +530,12 @@ export interface AnimationFrame {
   readonly draws: readonly ShownDraw[]
   readonly headings: readonly ShownHeading[]
   readonly cutIns: readonly ShownCutIn[]
+  /** 今の場面の中の動き。無ければ `undefined`。 */
+  readonly act: ShownAct | undefined
+  /** 動きの途中の盤面のカード。 */
+  readonly actedCards: ReadonlyMap<TrackingId, ActedCard>
+  /** 動きの途中のプレイヤーの枠。 */
+  readonly playerEffects: ReadonlyMap<Player, PlayerEffect>
   /** 最後に届いた盤面に追いつき、その場面も終わったか。追いつくまでは手を表示しない。 */
   readonly caughtUp: boolean
   /** 表示するものが次に変化する時刻。変化しなければ `undefined`。呼ぶ側はこの時刻に描き直す。 */
@@ -446,6 +561,9 @@ export function animationAt(timeline: AnimationTimeline, now: number, options: T
       draws: [],
       headings: [],
       cutIns: [],
+      act: undefined,
+      actedCards: new Map(),
+      playerEffects: new Map(),
       caughtUp: true,
       nextChangeAt: undefined,
     }
@@ -457,13 +575,14 @@ export function animationAt(timeline: AnimationTimeline, now: number, options: T
   const playing = elapsed >= 0 && elapsed < scene.durationMs
   const headings: ShownHeading[] = playing
     ? scene.headings.flatMap((heading, at) =>
-        heading.from <= elapsed && elapsed < heading.until
+        isShownHeading(scene.headings, at, elapsed)
           ? [
               {
                 key: `${scene.serial}:${at}`,
                 text: heading.text,
                 follows: heading.follows,
                 shownFor: elapsed - heading.from,
+                pending: elapsed < heading.from,
                 lifetime: heading.until - heading.from,
               },
             ]
@@ -474,29 +593,54 @@ export function animationAt(timeline: AnimationTimeline, now: number, options: T
   const turning = turningAt(timeline, scene, now, options)
   const drawing = shownDrawsAt(timeline.draws, scene, now, options.reducedMotion ?? false)
 
+  const reducedMotion = options.reducedMotion ?? false
+  const act = playing ? scene.act : undefined
+  const state = act === undefined ? undefined : actStateAt(act, elapsed, reducedMotion)
+  const arrived = act !== undefined && elapsed < boardSwitchesAt(act, reducedMotion) ? (scene.before ?? scene.board) : scene.board
+  const damaged = state?.damage === undefined ? arrived : withDamage(arrived, state.damage.player, state.damage.value)
+  const actedCards = new Map<TrackingId, ActedCard>(trackingIdsOf(arrived, scene.placed).map((id) => [id, '置いた']))
+  if (state?.card?.trackingId !== undefined) actedCards.set(state.card.trackingId, state.card.state)
+
   // 次に変化する時刻: この場面の中で見出しが出入りする時刻、この場面の終わり、次の場面の始まり、カードの向きが
-  // 変化する時刻、引いたカードが動き始める・着く・光り終わる時刻のうち、最も早いもの。
+  // 変化する時刻、引いたカードが動き始める・着く・光り終わる時刻、場面の中の動きで要素が出入りする時刻のうち、最も早いもの。
   const ahead = [
     ...scene.headings.flatMap((heading) => [heading.from, heading.until]).map((at) => scene.startsAt + at),
     scene.startsAt + scene.durationMs,
     ...(scenes[index + 1] === undefined ? [] : [scenes[index + 1]!.startsAt]),
     ...turning.changesAt,
     ...drawing.changesAt,
+    ...(scene.act === undefined ? [] : actChangesAt(scene.act, reducedMotion).map((at) => scene.startsAt + at)),
   ].filter((at) => at > now)
   const isLast = index === scenes.length - 1
 
   return {
-    board: turning.waiting.size === 0 ? scene.board : withFrozenCards(scene.board, turning.waiting),
-    arrivedBoard: scene.board,
+    board: turning.waiting.size === 0 ? damaged : withOrientations(damaged, turning.waiting),
+    arrivedBoard: arrived,
     rotations: turning.rotations,
     draws: drawing.draws,
     headings,
     cutIns,
+    act:
+      act === undefined
+        ? undefined
+        : { key: `${scene.serial}`, act, startedAt: scene.startsAt, endsAt: scene.startsAt + scene.durationMs, reducedMotion },
+    actedCards,
+    playerEffects: new Map(state?.player === undefined ? [] : [[state.player.player, state.player.effect]]),
     // 回っているカードと引いたカードは条件に含めない。見出しのある場面の分は場面の中で終わり、それ以外は操作を
     // 待たせない。
     caughtUp: isLast && !playing && elapsed >= 0,
     nextChangeAt: ahead.length === 0 ? undefined : Math.min(...ahead),
   }
+}
+
+/**
+ * `elapsed` の時刻に、見出しを置くか。後の見出し（`follows`）は、先の見出しを表示している間は、まだ表示しない時刻でも
+ * 場所だけを空けておく。
+ */
+function isShownHeading(headings: readonly SceneHeading[], at: number, elapsed: number): boolean {
+  const heading = headings[at]!
+  const from = heading.follows ? (headings[at - 1]?.from ?? heading.from) : heading.from
+  return from <= elapsed && elapsed < heading.until
 }
 
 /** ある時刻の、順番を待っているカードと、回っているカード。`changesAt` は、それが変化する時刻。 */
@@ -505,8 +649,8 @@ function turningAt(
   scene: TimedScene,
   now: number,
   { reducedMotion = false, zonesAsCounts = false }: TurningOptions,
-): { readonly waiting: ReadonlySet<TrackingId>; readonly rotations: ReadonlyMap<TrackingId, CardRotation>; readonly changesAt: readonly number[] } {
-  const waiting = new Set<TrackingId>()
+): { readonly waiting: ReadonlyMap<TrackingId, Orientation>; readonly rotations: ReadonlyMap<TrackingId, CardRotation>; readonly changesAt: readonly number[] } {
+  const waiting = new Map<TrackingId, Orientation>()
   const rotations = new Map<TrackingId, CardRotation>()
   const changesAt: number[] = []
   for (const rotation of timeline.rotations) {
@@ -515,7 +659,7 @@ function turningAt(
     const atOnce = reducedMotion || (zonesAsCounts && isCountedOnPhone(rotation))
     const from = atOnce ? switchesAt : startsAt
     if (now < from) {
-      waiting.add(card)
+      waiting.set(card, rotation.orientation === 'リリース' ? 'フリーズ' : 'リリース')
       rotations.delete(card)
       changesAt.push(from)
     } else if (!atOnce && now < startsAt + ROTATION_MS) {

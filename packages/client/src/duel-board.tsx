@@ -16,6 +16,7 @@ import { LEVEL_ICON_URL } from './card-face.js'
 import type { FaceOptions } from './card-face.js'
 import type { CardRotation } from './card-orientation.js'
 import { FLIGHT_ATTRIBUTE } from './draw-motion.js'
+import type { ActedCard, PlayerEffect } from './phase-acts.js'
 import { Keywords } from './granted-keyword.js'
 import { dataAttributeNameOf } from './phone.js'
 import { drawnCardView, zoneOf } from './view-model.js'
@@ -40,6 +41,16 @@ export const MakerCatalogContext = createContext<MakerCatalog>({})
  */
 export const CardRotationsContext = createContext<ReadonlyMap<TrackingId, CardRotation>>(new Map())
 
+/**
+ * 場面の中の動き（スマッシュと、スマッシュ判定）の途中のカード（ADR-0080）。参照するのは、回っているカードと同じく
+ * 盤面のカードだけである。
+ */
+export const ActedCardsContext = createContext<ReadonlyMap<TrackingId, ActedCard>>(new Map())
+
+/** 別の要素で動かしている間の、盤面のカードのクラス。隠しておき、動かす先の位置を測るのに使う（`act-motion.ts`）。 */
+export const MOVING_CARD = 'card--動いている'
+const ACTED_CLASS: Readonly<Record<ActedCard, string>> = { 動いている: MOVING_CARD, 置いた: 'card--めくった' }
+
 /** 中身を一覧で開ける置き場。捨札・リムーブは PC でも開ける。エネルギー・スマッシュは、スマートフォンだけが一覧で開く（ADR-0034）。 */
 export type ListZone = '捨札' | 'リムーブゾーン' | 'エネルギーゾーン' | 'スマッシュゾーン'
 
@@ -63,7 +74,9 @@ export function Card({ card, picking, options, style, extraClasses, decorative }
 }) {
   const makerCatalog = useContext(MakerCatalogContext)
   const rotations = useContext(CardRotationsContext)
+  const acted = useContext(ActedCardsContext)
   const rotation = card.trackingId === undefined ? undefined : rotations.get(card.trackingId)
+  const state = card.trackingId === undefined ? undefined : acted.get(card.trackingId)
 
   return (
     <BoardCard
@@ -73,7 +86,7 @@ export function Card({ card, picking, options, style, extraClasses, decorative }
       options={options}
       style={style}
       rotation={rotation}
-      extraClasses={extraClasses}
+      extraClasses={state === undefined ? extraClasses : [...(extraClasses ?? []), ACTED_CLASS[state]]}
       decorative={decorative}
     />
   )
@@ -89,7 +102,7 @@ function Button({ label, onPress }: { readonly label: string; readonly onPress: 
 }
 
 /** 山札の裏面。 */
-function BackCard() {
+export function BackCard() {
   return (
     <div class="card card--back">
       <div class="card__face" />
@@ -153,9 +166,14 @@ function ZoneSymbol({ symbol, frozen }: { readonly symbol: TallySymbol; readonly
  * エネルギー・スマッシュを、カードを並べずに押すボタンにする（スマートフォン、ADR-0034）。左端に名前と枚数を
  * 縦に積み、右に種類ごとの「マーク＋枚数」を置く（算出方法は `zone-tally.ts`）。押すと中のカードを大きく並べた一覧を
  * 開く。読み上げの名前には、枚数とフリーズしている枚数、種類ごとの枚数を表示する。
+ *
+ * スマッシュ判定でめくったカードは、裏返るまで、ボタンの真ん中に小さく重ねる。カードを並べないので、めくったカードの
+ * 行き先が無いためである。
  */
 function ZoneSummary({ zone, name, onOpen }: { readonly zone: ZoneView; readonly name: TallyZone; readonly onOpen: () => void }) {
   const tally = zoneTally(name, zone.cards)
+  const acted = useContext(ActedCardsContext)
+  const revealed = zone.cards.filter((card) => card.trackingId !== undefined && acted.has(card.trackingId))
 
   return (
     // 0 枚なら開いても見るものが無い。捨札・リムーブのつまみと同じく、押せない。
@@ -175,6 +193,13 @@ function ZoneSummary({ zone, name, onOpen }: { readonly zone: ZoneView; readonly
               <ZoneSymbol symbol={kind.symbol} frozen={kind.frozen} />
               <b class="">{String(kind.count)}</b>
             </span>
+          ))}
+        </span>
+      )}
+      {revealed.length > 0 && (
+        <span class="zone__revealed" aria-hidden="true">
+          {revealed.map((card) => (
+            <Card key={card.trackingId} card={card} decorative />
           ))}
         </span>
       )}
@@ -742,15 +767,9 @@ export function BoardGrid({ view, draws, picking, onOpenPile, keyboard, phone }:
   )
 }
 
-/** 進行中の手順の帯（バトル・スマッシュ判定）の材料。 */
-export function Procedure({ battle, smashJudgments }: Pick<BoardView, 'battle' | 'smashJudgments'>) {
-  const judgment = smashJudgments.at(-1)
-  if (battle === undefined && judgment === undefined) return <div class="procedure" />
-
-  // バトルとスマッシュ判定が同時に進行することもある（総合ルール 第3部 第17章 2-2）が、帯は
-  // 1 つしか無いので、バトルを優先する——バトルが起きているスクエアは `square--バトル中` で
-  // 別に示している（`SquareBlock`）ので、ここで両方言わなくても手順が見えなくなることはない。
-  if (battle !== undefined) {
+/** 進行中の手順の帯。バトルとスマッシュ判定が両方ある時は、後から始まったほう（`procedure`）だけを表示する。 */
+export function Procedure({ battle, smashJudgments, procedure }: Pick<BoardView, 'battle' | 'smashJudgments' | 'procedure'>) {
+  if (procedure === 'バトル' && battle !== undefined) {
     return (
       <div class="procedure procedure--出ている">
         <span class="procedure__kind">バトル</span>
@@ -758,15 +777,17 @@ export function Procedure({ battle, smashJudgments }: Pick<BoardView, 'battle' |
       </div>
     )
   }
-  if (judgment === undefined) return <div class="procedure" />
+  const judgment = smashJudgments.at(-1)
+  if (procedure !== 'スマッシュ判定' || judgment === undefined) return <div class="procedure" />
 
-  const round = judgment.round === undefined ? '' : `・${judgment.repeats} 回中 ${judgment.round} 回目`
-  const faceUp = judgment.faceUp === undefined ? '' : `・規定により表向き: ${judgment.faceUp}`
-
+  const { whose, step, round, repeats } = judgment
   return (
     <div class="procedure procedure--出ている">
       <span class="procedure__kind">スマッシュ</span>
-      {`${judgment.whose}のダメージ・${judgment.step}${round}${faceUp}`}
+      <span>
+        {`${whose}のダメージ・${round === undefined ? step : `第${round}${step}`}`}
+        <b class="procedure__count">{round === undefined ? `${repeats * 1000} 回復 → ${repeats} 枚めくる` : `${round}／${repeats} 枚目`}</b>
+      </span>
     </div>
   )
 }
@@ -780,6 +801,9 @@ function Silhouette() {
   )
 }
 
+/** その場で数えている間の、ダメージの数値のクラス。 */
+export const COUNTING_NUMBER = 'player__counting'
+
 function partnerOf(side: SideView): FaceUpCard | undefined {
   const card = zoneOf(side, 'パートナーゾーン').cards[0]
   return card?.kind === '表' ? card : undefined
@@ -790,13 +814,21 @@ function partnerOf(side: SideView): FaceUpCard | undefined {
  *
  * パートナーゾーンが空ならパートナーの場所ごと詰める——パートナーバトルでない対局では
  * このゾーンが常に空になるので、呼ぶ側で対局の形式を気にしなくてよい。
+ *
+ * `effect` は、ダメージを受けた時と回復した時の演出の途中の状態。数えている間の数値は、`act-motion.ts` が時計から計算
+ * して設定するので、中身の無い別の要素にする。同じ要素の文字を書き換えると、数え終わった後に元の値が残る。
  */
-export function PlayerPanel({ side, name, picking }: { readonly side: SideView; readonly name: string; readonly picking: BoardPicking | undefined }) {
+export function PlayerPanel({ side, name, picking, effect }: {
+  readonly side: SideView
+  readonly name: string
+  readonly picking: BoardPicking | undefined
+  readonly effect?: PlayerEffect | undefined
+}) {
   const tag = `${side.whose}・${side.player}`
   const partner = partnerOf(side)
 
   return (
-    <section class={`panel player player--${side.whose}`} aria-label={tag}>
+    <section class={`panel player player--${side.whose}${effect?.glow === undefined ? '' : ` player--${effect.glow}`}`} aria-label={tag}>
       <div class="player__portrait" aria-hidden="true">
         <Silhouette />
       </div>
@@ -804,7 +836,14 @@ export function PlayerPanel({ side, name, picking }: { readonly side: SideView; 
         <span class="player__whose">{tag}</span>
         <p class="player__name">{name}</p>
         <p class="player__damage">
-          ダメージ <strong class="">{String(side.damage)}</strong>
+          ダメージ{' '}
+          {effect?.number === '数えている' ? (
+            <strong key="counting" class={COUNTING_NUMBER} />
+          ) : (
+            <strong key="number" class="" style={effect?.number === '隠す' ? { visibility: 'hidden' } : undefined}>
+              {String(side.damage)}
+            </strong>
+          )}
         </p>
       </div>
       {partner !== undefined && (

@@ -9,7 +9,7 @@ import type { AimKind } from './input-model.js'
 import { peekGuide, peekStats } from './phone-peek.js'
 import type { PeekPlace } from './phone-peek.js'
 import { PhoneClose, phoneSheetAttributes } from './phone-parts.js'
-import type { BoardView, CardView, PhaseView } from './view-model.js'
+import type { BoardView, CardView, JudgmentStepView, PhaseView } from './view-model.js'
 
 /*
  * 対戦画面の右の列（ログとカードの詳細）、フェイズの一覧、スマートフォンの帯（ADR-0027・ADR-0034・ADR-0078）。
@@ -18,14 +18,55 @@ import type { BoardView, CardView, PhaseView } from './view-model.js'
 
 type FaceUpCard = CardView & { readonly kind: '表' }
 
-/** フェイズの一覧。済んだもの・今のものを見分けられるようにする（ADR-0027）。 */
-export function Phases({ phases }: { readonly phases: readonly PhaseView[] }) {
+/** 左の列に、フェイズの一覧の代わりに表示する、スマッシュ判定のステップの一覧。 */
+export interface JudgmentStepsProps {
+  /** 誰の判定か。 */
+  readonly whose: '自分' | '相手'
+  readonly steps: readonly JudgmentStepView[]
+}
+
+const stepClass = (base: string, status: PhaseView['status']): string => (status === 'これから' ? base : `${base} ${base}--${status}`)
+
+/**
+ * スマッシュ判定のステップの一覧。フェイズの一覧に重ねるので、枠の位置と大きさは変化しない。収まらない枚数の時は、
+ * 今のステップと、その次の行が見える位置まで動かす。
+ */
+function JudgmentSteps({ whose, steps }: JudgmentStepsProps) {
+  const node = useRef<HTMLOListElement>(null)
+  useLayoutEffect(() => {
+    const list = node.current
+    const current = list?.querySelector<HTMLElement>('.phases__item--今')
+    if (list === null || current === null || current === undefined) return
+    list.scrollTop = current.offsetTop - list.clientHeight + current.offsetHeight * (steps.at(-1)?.status === '今' ? 1 : 2)
+  })
+
   return (
-    <ol class="phases" aria-label="フェイズ">
+    <ol ref={node} class="phases phases--手順" aria-label="スマッシュ判定のステップ">
+      <li class="phases__procedure">
+        <span class="procedure__kind">スマッシュ判定</span>
+        {`${whose}のダメージ`}
+      </li>
+      {steps.map(({ text, note, side, status }) => (
+        <li key={text} class={`${stepClass('phases__item', status)} phases__item--${side}`} aria-current={status === '今' ? 'step' : undefined}>
+          {text}
+          {note !== undefined && <b class="phases__recover">{note}</b>}
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+/**
+ * フェイズの一覧。済んだもの・今のものを見分けられるようにする（ADR-0027）。`judgment` を渡すと、その上に判定の
+ * ステップの一覧を重ねる。フェイズの一覧は、枠の大きさを保つために、見えない状態で残す。
+ */
+export function Phases({ phases, judgment }: { readonly phases: readonly PhaseView[]; readonly judgment?: JudgmentStepsProps | undefined }) {
+  const list = (
+    <ol key="phases" class={judgment === undefined ? 'phases' : 'phases phases--隠す'} aria-label="フェイズ" aria-hidden={judgment === undefined ? undefined : 'true'}>
       {phases.map((phase) => (
         <li
           key={phase.phase}
-          class={phase.status === 'これから' ? 'phases__item' : `phases__item phases__item--${phase.status}`}
+          class={stepClass('phases__item', phase.status)}
           aria-current={phase.status === '今' ? 'step' : undefined}
         >
           {phase.phase}
@@ -33,6 +74,13 @@ export function Phases({ phases }: { readonly phases: readonly PhaseView[] }) {
         </li>
       ))}
     </ol>
+  )
+
+  return (
+    <div class="phases-frame">
+      {list}
+      {judgment !== undefined && <JudgmentSteps key="judgment" {...judgment} />}
+    </div>
   )
 }
 
