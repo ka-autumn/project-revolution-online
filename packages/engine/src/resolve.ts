@@ -296,10 +296,26 @@ export function conditionHolds(state: DuelState, instance: TriggeredInstance): b
   return condition(duel)
 }
 
-/** 盤面のうち、ログと途中の盤面の並びの他に変化したところがあるか。 */
+/**
+ * 盤面のうち、ログと途中の盤面の並びの他に変化したところがあるか。
+ *
+ * 参照ではなく中身を比較する。0 ダメージを与える命令のように、盤面を作り直しても中身が同じになる命令があるためである。
+ */
 function changesBoard(before: DuelState, after: DuelState): boolean {
   return (Object.keys(after) as readonly (keyof DuelState)[]).some(
-    (key) => key !== 'log' && key !== 'phaseBreaks' && key !== 'eventBreaks' && before[key] !== after[key],
+    (key) => key !== 'log' && key !== 'phaseBreaks' && key !== 'eventBreaks' && !hasSameContent(before[key], after[key]),
+  )
+}
+
+/** 同じ中身か。関数は参照で比較する。盤面は `Map`・`Set` を持たないので、オブジェクトと配列だけをたどる。 */
+function hasSameContent(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
+
+  const keys = Object.keys(a)
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => key in b && hasSameContent((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]))
   )
 }
 

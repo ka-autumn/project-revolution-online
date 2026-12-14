@@ -11,6 +11,7 @@ import {
   cardsOn,
   checkBoardInvariants,
   choose,
+  damagePlayer,
   damageUnit,
   defineUnit,
   destroy,
@@ -31,7 +32,7 @@ import {
   smash,
   triggeredAbility,
 } from './index.js'
-import type { Card, CardInstance, Deck, DuelState, Effect, Player, Square, UnitCard } from './index.js'
+import type { Card, CardInstance, ChoiceAnswer, Deck, DuelState, Effect, Player, Square, UnitCard } from './index.js'
 
 /** 選択を求められたら常に最初の候補を選ぶ。 */
 const chooseFirst: Chooser = (candidates) => candidates[0]
@@ -39,7 +40,7 @@ const chooseFirst: Chooser = (candidates) => candidates[0]
 const vanilla = defineUnit({ name: 'テスト・バニラ', level: 1, colors: ['赤'], bp: 1000, sp: 1000 })
 const sturdy = defineUnit({ name: 'テスト・大ＢＰ', level: 1, colors: ['赤'], bp: 5000, sp: 1000 })
 
-/** 「希望」で敵を 1 枚破壊する赤いカード（総合ルール 第5部 第3章）。 */
+/** 「希望」で敵を 1 枚破壊する赤いカード（総合ルール 第5部 第3章 2）。 */
 const hopeful = defineUnit({
   name: 'テスト・希望',
   level: 1,
@@ -212,6 +213,24 @@ describe('フェイズの中の途中の盤面: 効果の命令', () => {
     ])
   })
 
+  it('0 ダメージを与える命令は、盤面が変化しないので書き留めず、ログの行は残る', () => {
+    const breaks = resolved(function* (duel) {
+      const [first] = duel.enemies()
+      if (first !== undefined) yield* damageUnit(first, 0)
+      yield* damagePlayer('後攻', 0)
+      if (first !== undefined) yield* damageUnit(first, 1000)
+    })
+    const last = breaks.at(-1)
+
+    expect(breaks.map(damages)).toEqual([
+      [0, 0],
+      [1000, 0],
+    ])
+    expect(lastKinds(breaks)).toEqual(['能力を解決した', '命令を実行した'])
+    // ユニットへの 2 回分の行が残る。プレイヤーへの 0 ダメージは、以前から盤面もログも変化しない。
+    expect(last?.log.filter(({ event }) => event.kind === '命令を実行した')).toHaveLength(2)
+  })
+
   it('選ぶ・見るだけで盤面が変化しない命令は、書き留めない', () => {
     const breaks = resolved(function* (duel) {
       yield* choose(duel.enemies())
@@ -253,10 +272,18 @@ describe('フェイズの中の途中の盤面: 持ち方', () => {
     const board = putOnSquare(stockedDuelState(), centerSquare, unitOf('スマッシュ役', vanilla, '先攻'))
     const ready = pass(passUntil(board, ({ turn }) => turn.phase === 'スマッシュフェイズ').state).state
     const outcome = smash(ready, 'スマッシュ役')
+    // 放棄で確認するのは、途中の盤面が実際に書き留められる放棄である。
+    const facing = putOnSquare(
+      putOnSquare(stockedDuelState(), homeSquare, unitOf('攻撃された', vanilla, '後攻')),
+      homeSquare,
+      unitOf('攻撃した', vanilla, '先攻'),
+    )
+    let exchanging = pass(facing).state
+    while (passPriorityRecording(exchanging, chooseFirst).eventBreaks.length === 0) exchanging = pass(exchanging).state
     const recorded = applyLegalActionRecording(ready, { kind: 'スマッシュする', unit: 'スマッシュ役' }, chooseFirst)
 
     expect(outcome.kind === '行った' && outcome.state.eventBreaks).toEqual([])
-    expect(passPriority(ready, chooseFirst).eventBreaks).toEqual([])
+    expect(passPriority(exchanging, chooseFirst).eventBreaks).toEqual([])
     const effected = resolveEffect(ready, function* () {}, {
       controller: '先攻',
       via: '起動',
@@ -299,6 +326,31 @@ describe('フェイズの中の途中の盤面: 自動対戦', () => {
   )
   const deck: Deck = [attacker, appearingAttacker, ...fillers].flatMap((card) => [card, card, card, card])
 
+  /** 手の前の盤面（`before`）から `after` に至るまでに書き留めた 2 つの並びが、決まりに合うことを確認する。 */
+  function expectRecorded(
+    before: DuelState,
+    after: DuelState,
+    recorded: Pick<Passed, 'eventBreaks'> & { readonly phaseBreaks: readonly DuelState[] },
+    ids: ReturnType<typeof cardIdsOf>,
+  ): void {
+    // それぞれの並びは、並べ替える前からログの件数が増え続ける。
+    for (const each of [recorded.phaseBreaks, recorded.eventBreaks]) {
+      expect(each.every(({ log }, index) => index === 0 || log.length > (each[index - 1]?.log.length ?? 0))).toBe(true)
+    }
+    const breaks = [...recorded.phaseBreaks, ...recorded.eventBreaks]
+    const lengths = breaks.map(({ log }) => log.length)
+
+    // 2 つの並びを合わせて、ログの件数は重複せず、手の前より多い。
+    expect(new Set(lengths).size).toBe(lengths.length)
+    expect(lengths.every((length) => length > before.log.length && length <= after.log.length)).toBe(true)
+    // 途中の盤面のログは、最後の盤面のログの先頭と同じで、見る人ごとに落としても同じである。
+    for (const viewer of ['先攻', '後攻'] as const) {
+      const finalLog = perspectiveOf(after, viewer).log
+      for (const each of breaks) expect(perspectiveOf(each, viewer).log).toEqual(finalLog.slice(0, each.log.length))
+    }
+    for (const each of breaks) expect(checkBoardInvariants(each, ids)).toEqual([])
+  }
+
   /** 1 本の自動対戦で書き留めた盤面の決まりを確認し、盤面ごとの最後のできごとの種類を返す。 */
   function selfPlay(seed: number): readonly string[] {
     const prepared = prepareDuel({ decks: [deck, deck], seed })
@@ -311,25 +363,21 @@ describe('フェイズの中の途中の盤面: 自動対戦', () => {
     for (let step = 0; step < 600 && state.result === undefined; step += 1) {
       const actions = legalActions(state)
       const action = picker.chooser(actions, '先攻', '効果の対象', state) as (typeof actions)[number]
-      const applied = applyWithAnswers(state, action, [])
-      const recorded =
-        applied.kind === '進んだ' ? applied : applyLegalActionRecording(state, action, picker.chooser)
-      const next = recorded.state
-      const breaks = [...recorded.phaseBreaks, ...recorded.eventBreaks].sort((a, b) => a.log.length - b.log.length)
-      const lengths = breaks.map(({ log }) => log.length)
-
-      // 2 つの並びを合わせて、ログの件数は重複せず、手の前より多い。
-      expect(new Set(lengths).size).toBe(lengths.length)
-      expect(lengths.every((length) => length > state.log.length && length <= next.log.length)).toBe(true)
-      // 途中の盤面のログは、最後の盤面のログの先頭と同じで、見る人ごとに落としても同じである。
-      const finalLog = perspectiveOf(next, '後攻').log
-      for (const each of breaks) {
-        expect(perspectiveOf(each, '後攻').log).toEqual(finalLog.slice(0, each.log.length))
-        expect(checkBoardInvariants(each, ids)).toEqual([])
+      const answers: ChoiceAnswer[] = []
+      let progress = applyWithAnswers(state, action, answers)
+      // 選択で止まった盤面までの分も、同じ決まりに合う。
+      while (progress.kind === '選んでほしい') {
+        expect(progress.board.eventBreaks).toEqual([])
+        expectRecorded(state, progress.board, progress, ids)
+        const { candidates } = progress.choice
+        const chosen = picker.chooser(candidates, '先攻', '効果の対象', state)
+        answers.push(Math.max(0, candidates.indexOf(chosen as (typeof candidates)[number])))
+        progress = applyWithAnswers(state, action, answers)
       }
+      expectRecorded(state, progress.state, progress, ids)
 
-      kinds.push(...recorded.eventBreaks.map(({ log }) => log.at(-1)?.event.kind ?? ''))
-      state = next
+      kinds.push(...progress.eventBreaks.map(({ log }) => log.at(-1)?.event.kind ?? ''))
+      state = progress.state
     }
     return kinds
   }
