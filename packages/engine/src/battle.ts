@@ -151,7 +151,7 @@ export function startBattleIfAny(state: DuelState): DuelState {
     startedAt: state.log.length,
   }
 
-  // バトルを並びに載せる**前に**積む。そうすると、この行は自分自身のバトルの中には入らず、
+  // バトルを並びに載せる前に積む。そうすると、この行は自分自身のバトルの中には入らず、
   // 手順の見出しとして外側に立つ（`log.ts` の `LoggedEvent.during`、#133）。処理中のバトルが
   // あれば、それはこのバトルが終わるまで待機中になる（同 2-1）。
   const held = state.battles.at(-1)
@@ -197,7 +197,7 @@ export function advanceBattle(state: DuelState, battle: Battle): DuelState {
  * ステップは勝敗を判定する（同 第16章 1）。フェイズにおける `progress.ts` の
  * `beginCurrentPhase` と同じ位置づけ。
  *
- * **ステップが始まったことをログに積むのはここだけである**（#133）。バトルが始まった時の
+ * ステップが始まったことをログに積むのはここだけである（#133）。バトルが始まった時の
  * 第１バトルステップも、進んだ先のステップも同じくここを通る。始めの処理より前に積むので、
  * そのステップで起きたことが後ろに並ぶ。
  */
@@ -309,7 +309,7 @@ function dealsDamageIn(battle: Battle, unit: UnitInstance): boolean {
  * 誘発する能力をバンクに乗せる。カードから見た「勝敗そのもの」は盤面に残さない。勝者や
  * 敗者を後から見るカードがまだ書けないためで、参照するのはこの誘発だけである。
  *
- * **判定した勝敗は、その場でログに積む**（#160）。バトルが終わるまで持ち回すと、勝敗の
+ * 判定した勝敗は、その場でログに積む（#160）。バトルが終わるまで持ち回すと、勝敗の
  * 決定後のルールエフェクト（同 2-1・2-2）で捨札に置かれた行のほうが先に並び、勝った結果と
  * して置かれたことが読み取れなくなる。積んでしまえば盤面に残す必要も無い——`winnerOf` を
  * 後から呼び直すと結果が変わってしまう、という持ち回りの理由がここで消える。
@@ -375,7 +375,7 @@ function resolveEndOfBattle(state: DuelState, battle: Battle): DuelState {
  * 「バトルの終わりまで」の効果と「このバトルの間」の効果の終了（同 第16章 3）は、継続効果を
  * まだ盤面が持たないため何もすることがない。
  *
- * **終わらせるのは並びの最後のバトルである。** バトル中にもう 1 つ発生した場合（同 2-1）、
+ * 終わらせるのは並びの最後のバトルである。 バトル中にもう 1 つ発生した場合（同 2-1）、
  * 後から発生したほうが先に終わり、待機していた前のバトルが残りの手順を続ける。`smash.ts` の
  * `endSmashJudgment` と同じ形。
  */
@@ -386,7 +386,7 @@ function endBattle(state: DuelState, battle: Battle): DuelState {
     bank: [...state.bank, ...battle.heldBank],
     triggered: [...state.triggered, ...battle.heldTriggered],
   }
-  // 並びから外した**後に**積む。見出しは手順の外側に立つ（`log.ts` の `LoggedEvent.during`）。
+  // 並びから外した後に積む。見出しは手順の外側に立つ（`log.ts` の `LoggedEvent.during`）。
   // 勝敗はバトル終了ステップの始めに積んである（`beginEndStep`）。ここが閉じるのは
   // バトルという手順そのものである。
   const closed = record(ended, { kind: 'バトルが終わった' })

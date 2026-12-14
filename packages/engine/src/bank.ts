@@ -34,8 +34,8 @@ function triggerSelf(state: DuelState, id: CardId, event: TriggerEvent, occasion
  * 置かれる場合はここを通らない。それは「登場」ではないため誘発しない（同 1-4-a、ADR-0003
  * の元になる CONTEXT.md「登場」）。
  *
- * きっかけ（置かれたスクエアとプレイされたゾーン）をここで受け取る。**プレイされたゾーンは
- * この瞬間にしか分からない。** プランゾーンにあったカードが登場すると、そのプランゾーンは
+ * きっかけ（置かれたスクエアとプレイされたゾーン）をここで受け取る。プレイされたゾーンは
+ * この瞬間にしか分からない。 プランゾーンにあったカードが登場すると、そのプランゾーンは
  * 無くなる（同 第2部 第21章 3-3）ためである。
  */
 export function triggerAppearance(state: DuelState, id: CardId, occasion: AppearanceOccasion): DuelState {

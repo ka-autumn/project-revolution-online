@@ -28,7 +28,7 @@ export type SmashJudgmentStep = (typeof SMASH_JUDGMENT_STEPS)[number]
  * 使用しないルールエフェクトである（同 1、第4部 第14章 4-12）。
  *
  * バトル（`battle.ts` の `Battle`）と同じように、待機させたバンクを持つ（同 第3部 第17章 2）。
- * **効果がプレイヤーにダメージを与える**（`effect.ts` の `damagePlayer`）ので、判定が発生する
+ * 効果がプレイヤーにダメージを与える（`effect.ts` の `damagePlayer`）ので、判定が発生する
  * 時点でバンクが空とは限らない。効果はバンクから解決されるためである。
  */
 export interface SmashJudgment {
@@ -128,7 +128,7 @@ export function startSmashJudgmentIfAny(state: DuelState): DuelState {
     startedAt: state.log.length,
   }
 
-  // 判定を盤面に載せる**前に**積む。そうすると、この行は自分自身の判定の中には入らず、手順の
+  // 判定を盤面に載せる前に積む。そうすると、この行は自分自身の判定の中には入らず、手順の
   // 見出しとして外側に立つ（`log.ts` の `LoggedEvent.during`、#133）。処理中の判定があれば、
   // それはこの判定が終わるまで待機中になる（総合ルール 第3部 第17章 2-2）。
   const held = state.smashJudgments.at(-1)
@@ -183,7 +183,7 @@ export function advanceSmashJudgment(
  * 処理される（同 4、第17章 2）。判定中のバンクはこの時点で空である（空でなければ連続した
  * 放棄にならず、ここへは来ない）。バトルの `endBattle`（`battle.ts`）と同じ形。
  *
- * **終わらせるのは並びの最後の判定である。** 判定中にもう 1 つ発生した場合（同 2-2）、
+ * 終わらせるのは並びの最後の判定である。 判定中にもう 1 つ発生した場合（同 2-2）、
  * 後から発生したほうが先に終わり、待機していた前の判定が残りの手順を続ける。それぞれが
  * 自分の待機中のバンクを持っているので、戻す先を取り違えることはない。
  */
@@ -194,7 +194,7 @@ function endSmashJudgment(state: DuelState, judgment: SmashJudgment): DuelState 
     bank: [...state.bank, ...judgment.heldBank],
     triggered: [...state.triggered, ...judgment.heldTriggered],
   }
-  // 並びから外した**後に**積む。見出しは手順の外側に立つ（`log.ts` の `LoggedEvent.during`）。
+  // 並びから外した後に積む。見出しは手順の外側に立つ（`log.ts` の `LoggedEvent.during`）。
   const closed = record(ended, { kind: 'スマッシュ判定が終わった', player: judgment.player })
   const resumed = closed.smashJudgments.at(-1)
   return resumed === undefined
@@ -256,7 +256,7 @@ function recordStep(state: DuelState, judgment: SmashJudgment): DuelState {
  *
  * 受けたダメージを、この時に発生した希望ステップの回数 1 回につき 1000 回復する。
  *
- * **積むのは実際に減った量である（#157）。** 受けているダメージより多く回復することは
+ * 積むのは実際に減った量である（#157）。 受けているダメージより多く回復することは
  * ないので、回数から決まる回復量をそのまま積むと、減っていない分まで数えてしまう。
  *
  * 1 も減らなければ何も積まない。いまのところそこへは来ない——判定はダメージが 1000 以上
@@ -286,8 +286,8 @@ function beginRecoveryStep(state: DuelState, judgment: SmashJudgment): DuelState
  * の後の優先権でデュエルが終わり、次の希望ステップは始まらないためである。
  *
  * 表向きに置いたことをログに残す。確定ステップで裏返されればスマッシュとして誰からも
- * 見えなくなる（同 第20章 1）ので、このできごとが唯一その正体を見せる機会になる。**名前を
- * 焼き込んで持つ。** 一度見せたものを、裏返された後の見え方から改めて引き直しはしない
+ * 見えなくなる（同 第20章 1）ので、このできごとが唯一その正体を見せる機会になる。名前を
+ * 焼き込んで持つ。 一度見せたものを、裏返された後の見え方から改めて引き直しはしない
  * （`log.ts` の `DuelEvent`）。
  */
 function beginHopeStep(state: DuelState, judgment: SmashJudgment, chooser: Chooser): DuelState {
