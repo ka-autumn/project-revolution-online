@@ -3502,8 +3502,12 @@ describe('フェイズの中の途中の盤面', () => {
     const hoped = passingUntil(smashed.rooms, seatOfA, ({ smashJudgments }) => smashJudgments[0]?.step === '希望ステップ')
 
     for (const participant of ['あ', 'い'] as const) {
-      const [placed] = boardMessage(hoped.deliveries, participant).eventBreaks ?? []
+      const message = boardMessage(hoped.deliveries, participant)
+      const [placed] = message.eventBreaks ?? []
       const cards = placed?.zones[opponentSeatOf(active)].スマッシュゾーン ?? []
+
+      // 「希望」の解決より前の盤面である。
+      expect(message.perspective.log[(placed?.logLength ?? 0) - 1]?.event.kind).toBe('希望ステップでめくった')
 
       expect(cards.filter((card) => card.kind === '見えている')).toHaveLength(1)
     }
