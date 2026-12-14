@@ -229,6 +229,25 @@ test('スマートフォンで、スマッシュが 0 枚の時も、めくっ�
   expect(await opacityOf(`${summary} .card--めくった`)).toBe(1)
 })
 
+test('スマートフォンで、めくったカードは、裏返すまで、左の枚数にも種類ごとの枚数にも含めない', async ({ browser }) => {
+  const { page, board } = await openDuel(browser, 375, 740)
+  const { before, face } = readied(board, 2)
+  const revealed = cardRevealed(judgmentStarted({ ...before, damage: { ...before.damage, [board.viewer]: 1000 } }, board.viewer), face, 40_003)
+  const summary = page.locator('.group--自分 .zone--スマッシュゾーン .zone__summary')
+  const expectCounted = async (count: number) => {
+    await expect(summary.locator('.zone__summary-head strong')).toHaveText(String(count))
+    const kinds = await summary.locator('.zone__kind b').allTextContents()
+    expect(kinds.reduce((sum, each) => sum + Number(each), 0)).toBe(count)
+    await expect(summary).toHaveAttribute('aria-label', new RegExp(`スマッシュゾーン（${count}、`))
+  }
+
+  await show(page, revealed)
+  await expect(summary.locator('.card--めくった')).toHaveCount(1)
+  await expectCounted(2)
+  await show(page, cardFlipped(revealed))
+  await expectCounted(3)
+})
+
 for (const repeats of [1, 3, 5]) {
   test(`${repeats} 枚の判定で、今のステップがいつも一覧の枠の中に見える`, async ({ browser }) => {
     const { page, board } = await openDuel(browser, 1280, 800)

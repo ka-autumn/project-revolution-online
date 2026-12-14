@@ -117,8 +117,18 @@ describe('スマッシュを種類ごとに数える', () => {
     expect(zoneTally('スマッシュゾーン', []).kinds).toEqual([])
   })
 
-  it('表向きに置かれた 1 枚（希望ステップ）も、スマッシュの 1 枚として数える', () => {
-    expect(zoneTally('スマッシュゾーン', [energy('赤'), smash()]).kinds.map((kind) => kind.count)).toEqual([2, 0])
+  it('表向きに置かれている間のカードは、スマッシュではないので枚数に含めない（総合ルール 第2部 第21章 7-2）', () => {
+    const tally = zoneTally('スマッシュゾーン', [smash(), smash('フリーズ'), energy('赤')])
+
+    expect(tally.kinds.map((kind) => kind.count)).toEqual([1, 1])
+    expect(tally.label).toBe('スマッシュゾーン（2、うちフリーズ 1）の一覧を開く')
+  })
+
+  it('表向きの 1 枚だけなら、0 枚のゾーンと同じく何も表示しない（総合ルール 第2部 第21章 7-2）', () => {
+    const tally = zoneTally('スマッシュゾーン', [energy('赤')])
+
+    expect(tally.kinds).toEqual([])
+    expect(tally.label).toBe('スマッシュゾーン（0、うちフリーズ 0）の一覧を開く')
   })
 })
 
