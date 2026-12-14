@@ -4,7 +4,7 @@ import type { Square } from './board.js'
 import { bpOf, hasPep } from './card.js'
 import { bpModification } from './continuous.js'
 import type { UnitCard } from './card.js'
-import { cardsOn, dealDamage } from './duel.js'
+import { cardsOn, dealDamage, withEventBreak } from './duel.js'
 import type { BankedAbility, CardId, CardInstance, DuelState } from './duel.js'
 import { record } from './log.js'
 import { checkAttack } from './trap.js'
@@ -284,7 +284,9 @@ function exchangeBattleDamage(state: DuelState, battle: Battle): DuelState {
     state,
   )
 
-  return withBattle(damaged, { ...battle, dealtDamage: [...battle.dealtDamage, ...dealers.map((unit) => unit.id)] })
+  return withEventBreak(
+    withBattle(damaged, { ...battle, dealtDamage: [...battle.dealtDamage, ...dealers.map((unit) => unit.id)] }),
+  )
 }
 
 /**
@@ -357,7 +359,7 @@ function resolveEndOfBattle(state: DuelState, battle: Battle): DuelState {
   ])
   const moved = moveToZone(state, discarded, '捨札')
   const resolved =
-    discarded.length === 0 ? moved : record(moved, { kind: 'ルールで捨札に置かれた', cards: discarded })
+    discarded.length === 0 ? moved : withEventBreak(record(moved, { kind: 'ルールで捨札に置かれた', cards: discarded }))
 
   const triggered = trigger(resolved, 'バトルの終わりに')
   return withBattle(triggered, { ...battle, endOfBattleTriggered: true })

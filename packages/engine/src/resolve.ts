@@ -16,6 +16,8 @@ import {
   setOrientationInEnergyZone,
   setOrientationOnSquare,
   topOfLibrary,
+  withEventBreak,
+  withoutEventBreaks,
 } from './duel.js'
 import type { CardId, CardInstance, DuelState, MovedFrom, TriggeredInstance } from './duel.js'
 import type {
@@ -241,12 +243,22 @@ export interface EffectContext {
  * 通ってしまう。どの命令がどの能力から出たものかは、ログの並びで分かる。
  */
 export function resolveEffect(state: DuelState, effect: Effect, context: EffectContext): DuelState {
-  let current = record(state, {
-    kind: '能力を解決した',
-    controller: context.controller,
-    via: context.via,
-    source: context.loggedSource ?? context.source,
-  })
+  return withoutEventBreaks(resolveEffectRecording(state, effect, context))
+}
+
+/**
+ * `resolveEffect` と同じ解決を行い、その間に書き留めた途中の盤面（`DuelState.eventBreaks`）を返す盤面に
+ * 残す（ADR-0081）。外へは公開しない。
+ */
+export function resolveEffectRecording(state: DuelState, effect: Effect, context: EffectContext): DuelState {
+  let current = withEventBreak(
+    record(state, {
+      kind: '能力を解決した',
+      controller: context.controller,
+      via: context.via,
+      source: context.loggedSource ?? context.source,
+    }),
+  )
   // 効果に見せたユニット。効果は自分で盤面を探せないので、対象にできるのはここを
   // 通って渡したものだけである（ADR-0002）。
   const shown = new Set<CardId>()
@@ -259,7 +271,10 @@ export function resolveEffect(state: DuelState, effect: Effect, context: EffectC
     if (step.done === true) return current
 
     const outcome = apply(current, step.value, context, shown)
-    current = recorded(current, outcome, step.value, context.controller)
+    const next = recorded(current, outcome, step.value, context.controller)
+    // 選ぶ・聞く・見るだけで盤面が変化しない命令は書き留めない。ログも積まれた時に限るのは、途中の盤面の
+    // ログの件数が必ず増える決まり（`DuelState.eventBreaks`）を崩さないためである。
+    current = next.log.length > current.log.length && changesBoard(current, next) ? withEventBreak(next) : next
     sent = outcome.value
   }
 }
@@ -279,6 +294,13 @@ export function conditionHolds(state: DuelState, instance: TriggeredInstance): b
   const context = { controller: instance.controller, self: instance.self }
   const duel = effectView(() => state, context, new Set())
   return condition(duel)
+}
+
+/** 盤面のうち、ログと途中の盤面の並びの他に変化したところがあるか。 */
+function changesBoard(before: DuelState, after: DuelState): boolean {
+  return (Object.keys(after) as readonly (keyof DuelState)[]).some(
+    (key) => key !== 'log' && key !== 'phaseBreaks' && key !== 'eventBreaks' && before[key] !== after[key],
+  )
 }
 
 interface Outcome {

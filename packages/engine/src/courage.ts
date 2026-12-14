@@ -1,4 +1,4 @@
-import { cannot, done } from './action.js'
+import { cannot, done, publicOutcome } from './action.js'
 import type { ActionOutcome } from './action.js'
 import { mayActivate, payActivationCost } from './activate.js'
 import { areaOf } from './board.js'
@@ -12,7 +12,7 @@ import { recordAction } from './log.js'
 import { opponentOf } from './player.js'
 import type { Player } from './player.js'
 import { deferringRights, grantPriorityToInactive } from './priority.js'
-import { resolveEffect } from './resolve.js'
+import { resolveEffectRecording } from './resolve.js'
 import type { Chooser } from './resolve.js'
 
 /**
@@ -114,6 +114,11 @@ export function loseCourageRightOnPass(state: DuelState, player: Player): DuelSt
  * まだ実装していない。できごとの同一性を盤面が持っていないためである。
  */
 export function activateCourage(state: DuelState, card: CardId, chooser: Chooser): ActionOutcome {
+  return publicOutcome(activateCourageRecording(state, card, chooser))
+}
+
+/** `activateCourage` と同じ行動を行い、書き留めた途中の盤面（`DuelState.eventBreaks`）を残す。呼ぶのは `legal-action.ts` である。 */
+export function activateCourageRecording(state: DuelState, card: CardId, chooser: Chooser): ActionOutcome {
   const player = state.turn.priority
   const instance = findInZone(state, player, '手札', card)
   if (instance === undefined) return cannot('そのゾーンにない')
@@ -141,7 +146,7 @@ export function activateCourage(state: DuelState, card: CardId, chooser: Chooser
   const { placed } = met
   // このカードを公開し、コストとして捨札に置いている（同 第5部 第2章 2）ので、行った手の行は相手にも
   // 名指しされる（`log.ts` の `recordAction`）。
-  const resolved = resolveEffect(
+  const resolved = resolveEffectRecording(
     recordAction(paid, state, '「勇気」を起動する', card),
     function* () {
       yield* damageUnit(placed, ability.amount)

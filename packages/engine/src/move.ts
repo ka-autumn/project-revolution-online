@@ -1,5 +1,5 @@
 import type { MovementOccasion } from './ability.js'
-import { cannot, done } from './action.js'
+import { cannot, done, publicOutcome } from './action.js'
 import type { ActionOutcome } from './action.js'
 import { triggerMovement } from './bank.js'
 import { indexOfSquare, squareInDirection, squaresBeside } from './board.js'
@@ -38,6 +38,16 @@ import { duelView, unitsOnSquares } from './view.js'
  * 支配者が発動する権利を得る（同 第2部 第20章 3-6）。
  */
 export function moveUnit(
+  state: DuelState,
+  unit: CardId,
+  destination: Square,
+  chooser: Chooser,
+): ActionOutcome {
+  return publicOutcome(moveUnitRecording(state, unit, destination, chooser))
+}
+
+/** `moveUnit` と同じ行動を行い、書き留めた途中の盤面（`DuelState.eventBreaks`）を残す。呼ぶのは `legal-action.ts` である。 */
+export function moveUnitRecording(
   state: DuelState,
   unit: CardId,
   destination: Square,

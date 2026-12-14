@@ -11,6 +11,8 @@ import {
   locateOnSquares,
   setOrientationOnSquare,
   topOfLibrary,
+  withEventBreak,
+  withoutEventBreaks,
 } from './duel.js'
 import type { CardId, DuelState } from './duel.js'
 import { record, recordAction } from './log.js'
@@ -91,6 +93,11 @@ export function cannot(violation: ActionViolation): ActionOutcome {
   return { kind: '行えない', violation }
 }
 
+/** 公開している行動の関数が返す結果。盤面の途中の盤面を空にする（`duel.ts` の `withoutEventBreaks`）。 */
+export function publicOutcome(outcome: ActionOutcome): ActionOutcome {
+  return outcome.kind === '行った' ? done(withoutEventBreaks(outcome.state)) : outcome
+}
+
 /**
  * 自分の手札を 1 枚選んで、持ち主のエネルギーゾーンに表向きにリリース状態で置く
  * （総合ルール 第3部 第7章 1）。この特別な行動はバンクを使用しない。
@@ -101,6 +108,11 @@ export function cannot(violation: ActionViolation): ActionOutcome {
  * 特別な行動を行った後、非アクティブプレイヤーが優先権を獲得する（同 第4部 第5章 2）。
  */
 export function placeEnergy(state: DuelState, card: CardId): ActionOutcome {
+  return publicOutcome(placeEnergyRecording(state, card))
+}
+
+/** `placeEnergy` と同じ行動を行い、書き留めた途中の盤面（`DuelState.eventBreaks`）を残す。呼ぶのは `legal-action.ts` である。 */
+export function placeEnergyRecording(state: DuelState, card: CardId): ActionOutcome {
   if (!activePlayerMayAct(state, 'エネルギーフェイズ')) return cannot('行える時ではない')
   if (state.turn.energyPlaced) return cannot('行える時ではない')
 
@@ -127,6 +139,11 @@ export function placeEnergy(state: DuelState, card: CardId): ActionOutcome {
  * 表返すことは置換効果によって置き換えられることがある（同 第4部 第13章、`turnUpForPlan`）。
  */
 export function plan(state: DuelState, chooser: Chooser): ActionOutcome {
+  return publicOutcome(planRecording(state, chooser))
+}
+
+/** `plan` と同じ行動を行い、書き留めた途中の盤面（`DuelState.eventBreaks`）を残す。呼ぶのは `legal-action.ts` である。 */
+export function planRecording(state: DuelState, chooser: Chooser): ActionOutcome {
   if (!activePlayerMayAct(state, 'メインフェイズ')) return cannot('行える時ではない')
 
   const player = state.turn.active
@@ -260,6 +277,11 @@ const ENEMY_AREA_BONUS = 500
  * 中で解決される効果が与えるダメージから起こる（同 第20章 1 の【例】の「希望」）。
  */
 export function smash(state: DuelState, unit: CardId): ActionOutcome {
+  return publicOutcome(smashRecording(state, unit))
+}
+
+/** `smash` と同じ行動を行い、書き留めた途中の盤面（`DuelState.eventBreaks`）を残す。呼ぶのは `legal-action.ts` である。 */
+export function smashRecording(state: DuelState, unit: CardId): ActionOutcome {
   if (!activePlayerMayAct(state, 'スマッシュフェイズ')) return cannot('行える時ではない')
 
   const player = state.turn.active
@@ -270,11 +292,14 @@ export function smash(state: DuelState, unit: CardId): ActionOutcome {
   // 与えた量をログに残す（#95）。行った手そのものはすぐ上で残しているが、
   // どれだけのダメージになったかはユニットのＳＰと置かれているエリアで決まるので、盤面を
   // 見比べても分からない。
-  const damaged = record(damagePlayer(frozen, opponentOf(player), smashing.damage), {
-    kind: 'ダメージを受けた',
-    player: opponentOf(player),
-    amount: smashing.damage,
-  })
+  // ダメージを反映した、判定が始まる前の盤面を書き留める（ADR-0081）。
+  const damaged = withEventBreak(
+    record(damagePlayer(frozen, opponentOf(player), smashing.damage), {
+      kind: 'ダメージを受けた',
+      player: opponentOf(player),
+      amount: smashing.damage,
+    }),
+  )
   // スマッシュのトラップの発動条件は、この行動でだけ満たされる（ADR-0039）。優先権を得る手前の
   // 片づけ（スマッシュ判定の発生）より前に確かめるので、判定が発生すれば判定は条件より
   // 後に始まり、判定が終わるまで権利が止まる。
@@ -320,6 +345,11 @@ function smashingUnit(
  * バンクを使用せず即座に解決される（同 3-13）。
  */
 export function discardTrap(state: DuelState, card: CardId): ActionOutcome {
+  return publicOutcome(discardTrapRecording(state, card))
+}
+
+/** `discardTrap` と同じ行動を行い、書き留めた途中の盤面（`DuelState.eventBreaks`）を残す。呼ぶのは `legal-action.ts` である。 */
+export function discardTrapRecording(state: DuelState, card: CardId): ActionOutcome {
   if (!activePlayerMayAct(state, 'メインフェイズ')) return cannot('行える時ではない')
 
   const player = state.turn.active

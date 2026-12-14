@@ -382,6 +382,7 @@ export type {
   WireCourageConditionMet,
   WireDuelEvent,
   WireDuelResult,
+  WireEventBreak,
   WireLoggedEvent,
   WirePerspective,
   WireStrategyFace,

@@ -1,15 +1,31 @@
-import { discardTrap, placeEnergy, plan, smash } from './action.js'
+import {
+  discardTrap,
+  discardTrapRecording,
+  placeEnergy,
+  placeEnergyRecording,
+  plan,
+  planRecording,
+  smash,
+  smashRecording,
+} from './action.js'
 import type { ActionOutcome } from './action.js'
-import { activateAbility } from './activate.js'
+import { activateAbility, activateAbilityRecording } from './activate.js'
 import { BATTLE_SPACE } from './board.js'
 import type { Square } from './board.js'
 import { activatedAbilitiesOf } from './card.js'
-import { activateCourage } from './courage.js'
+import { activateCourage, activateCourageRecording } from './courage.js'
 import { cardsIn, cardsOn, hasEnded } from './duel.js'
 import type { CardId, CardInstance, DuelState } from './duel.js'
-import { moveUnit } from './move.js'
+import { moveUnit, moveUnitRecording } from './move.js'
 import type { Player } from './player.js'
-import { activateTrap, playAsTrap, playCard } from './play.js'
+import {
+  activateTrap,
+  activateTrapRecording,
+  playAsTrap,
+  playAsTrapRecording,
+  playCard,
+  playCardRecording,
+} from './play.js'
 import type { PlayDeclaration } from './play.js'
 import { passPriorityRecording } from './progress.js'
 import type { Chooser } from './resolve.js'
@@ -128,22 +144,28 @@ export function applyLegalAction(state: DuelState, action: LegalAction, chooser:
 
 /** 適用した結果の盤面と、その間に書き留めた演出の切れ目の盤面（ADR-0081）。 */
 export interface AppliedAction {
-  /** 適用した後の盤面。`phaseBreaks` は空である。 */
+  /** 適用した後の盤面。`phaseBreaks` と `eventBreaks` は空である。 */
   readonly state: DuelState
   /** フェイズが始まるたびに書き留めた盤面。古いものから並ぶ。最後の盤面（`state`）は含まない。 */
   readonly phaseBreaks: readonly DuelState[]
+  /** フェイズの中で起きたことの途中の盤面（`DuelState.eventBreaks`）。古いものから並ぶ。 */
+  readonly eventBreaks: readonly DuelState[]
 }
 
 /**
- * `applyLegalAction` と同じ行動を適用し、その間に書き留めた演出の切れ目の盤面も返す。外へは公開しない
+ * `applyLegalAction` と同じ行動を適用し、その間に書き留めた途中の盤面も返す。外へは公開しない
  * （`protocol.ts` の `applyWithAnswers` が `ActionProgress` に含める）。
  */
 export function applyLegalActionRecording(state: DuelState, action: LegalAction, chooser: Chooser): AppliedAction {
-  const applied = applyTo(state.phaseBreaks.length === 0 ? state : { ...state, phaseBreaks: [] }, action, chooser)
-  return {
-    state: applied.phaseBreaks.length === 0 ? applied : { ...applied, phaseBreaks: [] },
-    phaseBreaks: applied.phaseBreaks,
-  }
+  const applied = applyTo(withoutBreaks(state), action, chooser)
+  return { state: withoutBreaks(applied), phaseBreaks: applied.phaseBreaks, eventBreaks: applied.eventBreaks }
+}
+
+/** 書き留めた途中の盤面を空にする。どちらも空なら、同じ盤面を返す。 */
+function withoutBreaks(state: DuelState): DuelState {
+  return state.phaseBreaks.length === 0 && state.eventBreaks.length === 0
+    ? state
+    : { ...state, phaseBreaks: [], eventBreaks: [] }
 }
 
 /** 種類ごとに、その行動を行う。 */
@@ -152,25 +174,25 @@ function applyTo(state: DuelState, action: LegalAction, chooser: Chooser): DuelS
     case '優先権を放棄する':
       return passPriorityRecording(state, chooser)
     case 'エネルギーを置く':
-      return outcomeState(placeEnergy(state, action.card))
+      return outcomeState(placeEnergyRecording(state, action.card))
     case 'プランする':
-      return outcomeState(plan(state, chooser))
+      return outcomeState(planRecording(state, chooser))
     case 'スマッシュする':
-      return outcomeState(smash(state, action.unit))
+      return outcomeState(smashRecording(state, action.unit))
     case 'トラップを廃棄する':
-      return outcomeState(discardTrap(state, action.card))
+      return outcomeState(discardTrapRecording(state, action.card))
     case 'カードをプレイする':
-      return outcomeState(playCard(state, action.declaration, chooser))
+      return outcomeState(playCardRecording(state, action.declaration, chooser))
     case 'トラップとしてプレイする':
-      return outcomeState(playAsTrap(state, action.card))
+      return outcomeState(playAsTrapRecording(state, action.card))
     case 'トラップを発動する':
-      return outcomeState(activateTrap(state, action.card, chooser))
+      return outcomeState(activateTrapRecording(state, action.card, chooser))
     case 'ユニットを移動する':
-      return outcomeState(moveUnit(state, action.unit, action.destination, chooser))
+      return outcomeState(moveUnitRecording(state, action.unit, action.destination, chooser))
     case '起動型能力を起動する':
-      return outcomeState(activateAbility(state, action.unit, action.ability, chooser))
+      return outcomeState(activateAbilityRecording(state, action.unit, action.ability, chooser))
     case '「勇気」を起動する':
-      return outcomeState(activateCourage(state, action.card, chooser))
+      return outcomeState(activateCourageRecording(state, action.card, chooser))
   }
 }
 

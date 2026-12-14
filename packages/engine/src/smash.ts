@@ -1,11 +1,11 @@
 import { hopeOf } from './card.js'
 import { satisfiesLevel } from './cost.js'
-import { cardsIn, recoverDamage, topOfLibrary } from './duel.js'
+import { cardsIn, recoverDamage, topOfLibrary, withEventBreak } from './duel.js'
 import type { BankedAbility, CardId, CardInstance, DuelState } from './duel.js'
 import { record } from './log.js'
 import { PLAYERS } from './player.js'
 import type { Player } from './player.js'
-import { resolveEffect } from './resolve.js'
+import { resolveEffectRecording } from './resolve.js'
 import type { Chooser } from './resolve.js'
 import { moveToZone } from './zone-move.js'
 
@@ -227,7 +227,11 @@ function beginStep(state: DuelState, judgment: SmashJudgment, chooser: Chooser):
     case '確定ステップ':
       // 表向きで置かれているカードを裏返す。裏向きになったカードはスマッシュとして扱われる
       // （総合ルール 第3部 第20章 1）。
-      return withJudgment(begun, { ...judgment, faceUp: undefined })
+      {
+        const flipped = withJudgment(begun, { ...judgment, faceUp: undefined })
+        // 裏返すカードが無ければ、盤面は変化しないので書き留めない。
+        return judgment.faceUp === undefined ? flipped : withEventBreak(flipped)
+      }
   }
 }
 
@@ -267,7 +271,7 @@ function beginRecoveryStep(state: DuelState, judgment: SmashJudgment): DuelState
   const applied = withJudgment(recovered, judgment)
   if (amount === 0) return applied
 
-  return record(applied, { kind: 'ダメージを回復した', player, amount }, state)
+  return withEventBreak(record(applied, { kind: 'ダメージを回復した', player, amount }, state))
 }
 
 /**
@@ -298,7 +302,8 @@ function beginHopeStep(state: DuelState, judgment: SmashJudgment, chooser: Choos
     name: top.card.name,
   })
   // 置かれたことで誘発する、作成された誘発型能力（ADR-0065）は、`moveToZone` が誘発させている。
-  return resolveHope(placed, top, chooser)
+  // 「希望」の解決より前の、表向きに置かれた盤面を書き留める。
+  return resolveHope(withEventBreak(placed), top, chooser)
 }
 
 /**
@@ -327,7 +332,7 @@ function resolveHope(state: DuelState, placed: CardInstance, chooser: Chooser): 
   const controller = placed.owner
   if (!satisfiesLevel(state, controller, placed.card)) return state
 
-  return resolveEffect(state, hope.effect, { controller, via: '希望', source: placed.id, chooser })
+  return resolveEffectRecording(state, hope.effect, { controller, via: '希望', source: placed.id, chooser })
 }
 
 /** 処理中のスマッシュ判定を差し替える。 */

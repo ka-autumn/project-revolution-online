@@ -292,6 +292,37 @@ export interface DuelState {
    * （記録は行動と答えだけで、打ち直せば同じ並びになる）。
    */
   readonly phaseBreaks: readonly DuelState[]
+  /**
+   * 1 つの手を適用する間に書き留めている、フェイズの中で起きたことの途中の盤面（ADR-0081）。古いものから並ぶ。
+   *
+   * 書き留めるのは、スマッシュで受けたダメージ・効果の解決の始まり・盤面が変化した命令・バトルダメージの応酬・
+   * ルールエフェクトによる捨札・スマッシュ判定の各ステップを、それぞれ反映し終えた時点である（`withEventBreak` を
+   * 呼ぶ所）。並ぶ盤面のログの件数は、重複せず必ず増える。サーバがどこまで送ったかをログの件数で判定するためである。
+   *
+   * `phaseBreaks` と同じく、手の適用の間だけ持つ途中経過で、公開している関数が返す盤面では空にする。
+   * `phaseBreaks` に混ぜないのは、画面が `phaseBreaks` を見出し 1 つにつき 1 つ並ぶ前提で使っているためである。
+   */
+  readonly eventBreaks: readonly DuelState[]
+}
+
+/** 書き留める盤面。途中の盤面の並びを持たない。 */
+function boardAtBreak(state: DuelState): DuelState {
+  return { ...state, phaseBreaks: [], eventBreaks: [] }
+}
+
+/** いまの盤面を、フェイズの切れ目として書き留める（`DuelState.phaseBreaks`）。 */
+export function withPhaseBreak(state: DuelState): DuelState {
+  return { ...state, phaseBreaks: [...state.phaseBreaks, boardAtBreak(state)] }
+}
+
+/** いまの盤面を、フェイズの中の途中の盤面として書き留める（`DuelState.eventBreaks`）。 */
+export function withEventBreak(state: DuelState): DuelState {
+  return { ...state, eventBreaks: [...state.eventBreaks, boardAtBreak(state)] }
+}
+
+/** 公開している関数が返す盤面。書き留めた途中の盤面が無ければ、同じ盤面を返す。 */
+export function withoutEventBreaks(state: DuelState): DuelState {
+  return state.eventBreaks.length === 0 ? state : { ...state, eventBreaks: [] }
 }
 
 /**
@@ -666,6 +697,7 @@ export function emptyDuelState(): DuelState {
     // 準備を通さずに組む盤面（テスト用）でも、途中のシャッフルが毎回同じ並びになるように固定する。
     random: randomFromSeed(0),
     phaseBreaks: [],
+    eventBreaks: [],
   }
 }
 

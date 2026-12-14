@@ -4,7 +4,7 @@ import { isInDiscardPile, isUntargeted, locateOnSquares } from './duel.js'
 import type { BankedAbility, CardId, CreatedAbilityInstance, DuelState } from './duel.js'
 import type { Effect, OwnDiscardEffect } from './effect.js'
 import { record } from './log.js'
-import { conditionHolds, resolveEffect } from './resolve.js'
+import { conditionHolds, resolveEffectRecording } from './resolve.js'
 import type { Chooser } from './resolve.js'
 import { addTriggered, triggeredBy, triggeredOnSquares } from './trigger.js'
 
@@ -166,7 +166,7 @@ export function resolveFromBank(state: DuelState, chooser: Chooser): DuelState {
  */
 function resolveBanked(state: DuelState, banked: BankedAbility, chooser: Chooser): DuelState {
   if (isCreated(banked)) {
-    return resolveEffect(state, createdEffectOf(banked), {
+    return resolveEffectRecording(state, createdEffectOf(banked), {
       controller: banked.controller,
       via: '誘発',
       loggedSource: banked.createdBy,
@@ -184,7 +184,7 @@ function resolveBanked(state: DuelState, banked: BankedAbility, chooser: Chooser
 
   const { placed } = banked
   if (placed === undefined) {
-    return resolveEffect(state, banked.ability.effect, {
+    return resolveEffectRecording(state, banked.ability.effect, {
       controller: banked.controller,
       via: '誘発',
       source: banked.source,
@@ -198,7 +198,7 @@ function resolveBanked(state: DuelState, banked: BankedAbility, chooser: Chooser
   // 効果は実行する。そのカードを対象にする命令が、実行されないだけである（総合ルール 第1部
   // 第1章 3）。ほかのことをする効果まで止めてしまわないためである。
   const effect = banked.ability.effect as unknown as OwnDiscardEffect
-  return resolveEffect(state, (duel) => effect(duel, placed), {
+  return resolveEffectRecording(state, (duel) => effect(duel, placed), {
     controller: banked.controller,
     via: '誘発',
     source: banked.source,

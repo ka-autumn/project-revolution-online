@@ -1,5 +1,5 @@
 import type { ActivationCost, ActivationTiming } from './ability.js'
-import { cannot, done } from './action.js'
+import { cannot, done, publicOutcome } from './action.js'
 import type { ActionOutcome } from './action.js'
 import { activatedAbilitiesOf } from './card.js'
 import { payActivationEnergies } from './cost.js'
@@ -9,7 +9,7 @@ import type { UnitOnSquare } from './effect.js'
 import { recordAction } from './log.js'
 import type { Player } from './player.js'
 import { activePlayerMayAct, grantPriorityToInactive } from './priority.js'
-import { resolveEffect } from './resolve.js'
+import { resolveEffectRecording } from './resolve.js'
 import type { Chooser } from './resolve.js'
 import { moveToZone } from './zone-move.js'
 
@@ -38,6 +38,16 @@ export function activateAbility(
   ability: number,
   chooser: Chooser,
 ): ActionOutcome {
+  return publicOutcome(activateAbilityRecording(state, card, ability, chooser))
+}
+
+/** `activateAbility` と同じ行動を行い、書き留めた途中の盤面（`DuelState.eventBreaks`）を残す。呼ぶのは `legal-action.ts` である。 */
+export function activateAbilityRecording(
+  state: DuelState,
+  card: CardId,
+  ability: number,
+  chooser: Chooser,
+): ActionOutcome {
   const located = locateOnSquares(state, card)
   if (located === undefined) return cannot('そのゾーンにない')
 
@@ -56,7 +66,7 @@ export function activateAbility(
   // 解決する時にはもうスクエアにいない（総合ルール 第4部 第8章 2-5、`resolve.ts` の
   // `duelView`）。
   const self: UnitOnSquare = { id: instance.id, square, card: unit, controller: instance.controller }
-  const resolved = resolveEffect(recordAction(paid, state, '起動型能力を起動する', instance.id), activated.effect, {
+  const resolved = resolveEffectRecording(recordAction(paid, state, '起動型能力を起動する', instance.id), activated.effect, {
     controller: instance.controller,
     via: '起動',
     source: instance.id,
