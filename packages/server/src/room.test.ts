@@ -5,6 +5,7 @@ import {
   cardsIn,
   choose,
   createUntargetedTriggeredAbility,
+  damagePlayer,
   defineStrategy,
   defineTrap,
   defineUnit,
@@ -12,10 +13,12 @@ import {
   drawCards,
   legalActions,
   mayDo,
+  perspectiveOf,
   placeInZone,
   placeTopOfLibrary,
   prepareDuel,
   shuffleLibrary,
+  toWire,
   triggeredAbility,
 } from '@revolution/engine'
 import type {
@@ -3036,8 +3039,7 @@ describe('途中の盤面と演出の起点', () => {
   })
 
   // 戻せる間に選ばないほうへ送る盤面（`earliestReturnableBoard`）より前の区切りは、選ぶ人がどう戻しても
-  // 取り消されないので送る。後の区切りは送らない。今のエンジンでは、選択と区切りが同じ手に並ばないので、
-  // 合成した盤面で直接試す。
+  // 取り消されないので送る。後の区切りは送らない。ログの件数の境目を狙って確認するので、合成した盤面で直接試す。
   describe('送る途中の盤面の判定', () => {
     const logOf = (count: number): DuelState => ({ log: Array.from({ length: count }) }) as unknown as DuelState
     const trackedAt = (count: number) => ({ board: logOf(count), ids: new Map(), issued: 0 })
@@ -3168,5 +3170,207 @@ describe('途中の盤面と演出の起点', () => {
       expect(JSON.stringify(record)).not.toContain('phaseBreaks')
     }
     expect(after.records).toEqual([{ kind: '打たれた', code: CODE, action: { kind: '優先権を放棄する' }, answers: [] }])
+  })
+})
+
+// ADR-0081。フェイズの中で起きたことの途中の盤面を、盤面と一緒に送る。
+describe('フェイズの中の途中の盤面', () => {
+  type BoardMessage = Extract<ToClient, { readonly kind: '盤面' }>
+  const otherOf = (participant: ParticipantId): ParticipantId => (participant === 'あ' ? 'い' : 'あ')
+  const opponentSeatOf = (seat: Player): Player => (seat === '先攻' ? '後攻' : '先攻')
+
+  function boardMessage(deliveries: readonly Delivery[], participant: ParticipantId): BoardMessage {
+    const message = to(deliveries, participant).find((each) => each.kind === '盤面')
+    if (message?.kind !== '盤面') throw new Error('盤面が届いたはずだった')
+
+    return message
+  }
+
+  const STEPPING_NAME = 'テスト・部屋の段階ごと'
+
+  /** 相手へのダメージを 2 回与えるごとに 1 回選ぶストラテジー。何も新しく見せないので、戻せる。 */
+  const STEPPING: Card = defineStrategy({
+    name: STEPPING_NAME,
+    level: 0,
+    effect: function* (duel) {
+      const hit = function* () {
+        yield* damagePlayer(duel.controller === '先攻' ? '後攻' : '先攻', 10)
+      }
+      yield* hit()
+      yield* hit()
+      yield* choose(['ア', 'イ'])
+      yield* hit()
+      yield* hit()
+      yield* choose(['ウ', 'エ'])
+      yield* hit()
+      yield* hit()
+    },
+  })
+
+  const STEPPING_DECKS = deckSource({ ...CARDS, 'TEST-S': STEPPING })
+
+  const logLengthsOf = (message: BoardMessage) => message.eventBreaks?.map(({ logLength }) => logLength)
+
+  /** 選択を 2 回とも答え、行動が終わるまでに両方に届いた盤面のメッセージと、エンジンが書き留めた盤面。 */
+  function stepping() {
+    const { outcome, acting, before } = playingStrategy(STEPPING_DECKS, STEPPING_NAME)
+    const other = otherOf(acting)
+    const first = send(outcome.rooms, acting, { kind: '選ぶ', answer: 0 })
+    const done = send(first.rooms, acting, { kind: '選ぶ', answer: 0 })
+    const record = done.records.find((each) => each.kind === '打たれた')
+    const state = roomOf(before.rooms, acting)?.duel?.state
+    if (record?.kind !== '打たれた' || state === undefined) throw new Error('1 手として書かれたはずだった')
+    const applied = applyWithAnswers(state, record.action, record.answers)
+    if (applied.kind !== '進んだ') throw new Error('行動が終わるはずだった')
+
+    const engine = applied.eventBreaks.map(({ log }) => log.length)
+    return { outcome, first, done, acting, other, before, applied, engine }
+  }
+
+  it('選ぶ人には、戻れる盤面より後の分が順に届き、送った盤面と合わせて抜けも重複もない', () => {
+    const { outcome, first, done, acting, engine } = stepping()
+    const [start, one, two, three, four, five, six] = engine
+    // 前提: 解決の始まりと、ダメージ 6 回の分がある。
+    expect(engine).toHaveLength(7)
+
+    const messages = [outcome, first, done].map((each) => boardMessage(each.deliveries, acting))
+
+    expect(messages.map(logLengthsOf)).toEqual([[start, one], [three], [five]])
+    expect(messages.map(({ perspective }) => perspective.log.length)).toEqual([two, four, six])
+  })
+
+  it('戻せる間は、選ばないほうには戻すと取り消される盤面が届かず、確定した時にまとめて届く', () => {
+    const { outcome, first, done, other, engine } = stepping()
+
+    expect(logLengthsOf(boardMessage(outcome.deliveries, other))).toEqual([])
+    expect(logLengthsOf(boardMessage(first.deliveries, other))).toEqual([])
+    const message = boardMessage(done.deliveries, other)
+    // 最後のものはログの件数が最後の盤面と同じなので、含めない。
+    expect(logLengthsOf(message)).toEqual(engine.slice(0, -1))
+    expect(message.perspective.log.length).toBe(engine.at(-1))
+  })
+
+  it('戻してから別の答えで進め直すと、選ぶ人には戻った所より後の分が届き直し、選ばないほうには 1 度だけ届く', () => {
+    const { outcome, acting } = playingStrategy(STEPPING_DECKS, STEPPING_NAME)
+    const other = otherOf(acting)
+    const first = send(outcome.rooms, acting, { kind: '選ぶ', answer: 0 })
+    const back = send(first.rooms, acting, { kind: 'ひとつ戻る' })
+    const again = send(back.rooms, acting, { kind: '選ぶ', answer: 1 })
+    const done = send(again.rooms, acting, { kind: '選ぶ', answer: 1 })
+
+    expect(logLengthsOf(boardMessage(back.deliveries, acting))).toEqual([])
+    expect(logLengthsOf(boardMessage(again.deliveries, acting))).toEqual(
+      logLengthsOf(boardMessage(first.deliveries, acting)),
+    )
+    for (const each of [outcome, first, back, again]) {
+      expect(logLengthsOf(boardMessage(each.deliveries, other))).toEqual([])
+    }
+    const lengths = logLengthsOf(boardMessage(done.deliveries, other))
+    expect(lengths).toHaveLength(6)
+    expect(lengths).toEqual([...new Set(lengths)].sort((a, b) => a - b))
+  })
+
+  it('途中の盤面はログと名指しを持たず、最後の盤面のログの先頭 logLength 件が、その時点のログと一致する', () => {
+    const { done, acting, other, applied } = stepping()
+
+    for (const participant of [acting, other]) {
+      const message = boardMessage(done.deliveries, participant)
+      const viewer = message.perspective.viewer
+      for (const each of message.eventBreaks ?? []) {
+        expect(each).not.toHaveProperty('log')
+        expect(each).not.toHaveProperty('namedInLog')
+        const atBreak = applied.eventBreaks.find(({ log }) => log.length === each.logLength)
+        expect(atBreak).toBeDefined()
+        expect(message.perspective.log.slice(0, each.logLength)).toEqual(
+          toWire(perspectiveOf(atBreak as DuelState, viewer)).log,
+        )
+      }
+    }
+  })
+
+  const DRAWN_NAME = 'テスト・部屋の引かせて捨てさせる'
+
+  // 総合ルール 第4部 第10章 2（ADR-0052・ADR-0079）。相手の手札にカードが入り、同じ手の中で手札から出る。
+  it('相手の手札に入ったカードが同じ手の中で出る時、相手の手札の中身もどれが出たかも分からない（#95）', () => {
+    const DRAWN: Card = defineStrategy({
+      name: DRAWN_NAME,
+      level: 0,
+      effect: function* (duel) {
+        const opponent = duel.controller === '先攻' ? '後攻' : '先攻'
+        yield* drawCards(opponent, 1)
+        yield* discardOpponentHand(20)
+        yield* damagePlayer(opponent, 10)
+      },
+    })
+    const { outcome, acting, before } = playingStrategy(deckSource({ ...CARDS, 'TEST-S': DRAWN }), DRAWN_NAME)
+    const message = boardMessage(outcome.deliveries, acting)
+    const opponent = opponentSeatOf(message.perspective.viewer)
+    const [start, drawn, discarded] = message.eventBreaks ?? []
+    const held = boardMessage(before.deliveries, acting).perspective.zones[opponent].手札
+
+    expect(message.eventBreaks).toHaveLength(3)
+    expect(start?.zones[opponent].手札.map(({ trackingId }) => trackingId)).toEqual(
+      held.map(({ trackingId }) => trackingId),
+    )
+    for (const each of [start, drawn]) {
+      expect(each?.zones[opponent].手札.every((card) => card.kind !== '見えている')).toBe(true)
+    }
+    // 捨札に置かれたカードの番号は、手札にあった時のどの番号とも違う。
+    const inHand = new Set((drawn?.zones[opponent].手札 ?? []).map(({ trackingId }) => trackingId))
+    const inDiscard = discarded?.zones[opponent].捨札.map(({ trackingId }) => trackingId) ?? []
+    expect(inDiscard.length).toBeGreaterThan(0)
+    expect(inDiscard.some((id) => inHand.has(id))).toBe(false)
+  })
+
+  it('入り直した時は、選んでいる途中でも、行動が終わった後でも、途中の盤面は空', () => {
+    const { outcome, done, acting, other } = stepping()
+
+    for (const rooms of [outcome.rooms, done.rooms]) {
+      for (const participant of [acting, other]) {
+        const again = send(rooms, participant, entering(CODE))
+        expect(boardMessage(again.deliveries, participant).eventBreaks).toEqual([])
+      }
+    }
+  })
+
+  // ADR-0018。置き場に書くのは行動と答えだけで、途中の盤面は打ち直せば同じものが並ぶ。
+  it('置き場の記録は変化せず、記録から打ち直した盤面は打った盤面と同じで、立て直した後の最初の盤面の途中の盤面は空', () => {
+    const { done, acting } = stepping()
+    const written = done.records.find((each) => each.kind === '打たれた')
+    if (written?.kind !== '打たれた') throw new Error('打たれた記録があるはずだった')
+    expect(Object.keys(written).sort()).toEqual(['action', 'answers', 'code', 'kind'])
+
+    // この手より前の記録は、同じ対戦をエンジンだけでたどって作る。
+    const begun = started(STEPPING_DECKS).records.find((each) => each.kind === '始まった')
+    if (begun?.kind !== '始まった') throw new Error('始まった記録があるはずだった')
+    const [first, second] = [STEPPING_DECKS.from(begun.decks[0]), STEPPING_DECKS.from(begun.decks[1])]
+    if (first === undefined || second === undefined) throw new Error('デッキを取得できるはずだった')
+    const prepared = prepareDuel({ decks: [first.cards, second.cards], seed: begun.seed })
+    if (prepared.kind !== '準備完了') throw new Error('準備できるはずだった')
+
+    let state: DuelState = prepared.state
+    const steps: { action: LegalAction; answers: ChoiceAnswer[] }[] = []
+    const isWritten = (action: LegalAction) => JSON.stringify(action) === JSON.stringify(written.action)
+    while (!legalActions(state).some(isWritten)) {
+      expect(steps.length).toBeLessThan(400)
+      const pass = legalActions(state).find((action) => action.kind === '優先権を放棄する')
+      if (pass === undefined) throw new Error('放棄できるはずだった')
+      const answers: ChoiceAnswer[] = []
+      for (;;) {
+        const progress = applyWithAnswers(state, pass, answers)
+        if (progress.kind === '進んだ') {
+          state = progress.state
+          break
+        }
+        answers.push(0)
+      }
+      steps.push({ action: pass, answers })
+    }
+    steps.push({ action: written.action, answers: [...written.answers] })
+
+    const restored = restore([{ ...begun, kind: '読めた', steps }], STEPPING_DECKS)
+    expect(restored.get(CODE)?.duel?.state).toEqual(roomOf(done.rooms, acting)?.duel?.state)
+    const again = send(restored, acting, entering(CODE))
+    expect(boardMessage(again.deliveries, acting).eventBreaks).toEqual([])
   })
 })
