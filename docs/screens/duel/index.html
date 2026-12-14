@@ -382,11 +382,11 @@ body {
   font-size: 0.85rem;
 }
 
-/* 演出の間は、行える手を表示せず、待つ文だけを表示する（モックではターンの境目・ドローの時） */
+/* 演出の間は、行える手を表示せず、待つ文だけを表示する（モックではターンの境目・ドロー・フェイズの中の演出の時） */
 .actions__none--演出中 { display: none; }
-:is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal, .show-draw-effect) .actions__none--演出中 { display: block; }
-:is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal, .show-draw-effect) .controls__list,
-:is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal, .show-draw-effect) .controls__reason { display: none; }
+:is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal, .show-draw-effect, .duel--演出中) .actions__none--演出中 { display: block; }
+:is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal, .show-draw-effect, .duel--演出中) .controls__list,
+:is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal, .show-draw-effect, .duel--演出中) .controls__reason { display: none; }
 
 /* 選ばせている問いの行と、盤面から押す案内（実装の `choice__title`・`choice__none`） */
 .choice__title {
@@ -2006,7 +2006,7 @@ body {
   .player__name { margin: 0; font-size: 0.85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .player__damage { margin: 0; font-size: 0.7rem; white-space: nowrap; }
   .player__damage strong { font-size: 0.95rem; }
-  .player__whose { font-size: 0.6rem; }
+  .player__whose { flex: none; font-size: 0.6rem; }
   .player__partner { display: flex; align-items: center; gap: 0.2rem; margin-left: auto; }
   .player__partner-label { font-size: 0.55rem; }
   .player__partner .card { --card-width: 1.6rem; }
@@ -2497,7 +2497,7 @@ body {
   .result__reason { font-size: 1rem; text-wrap: balance; word-break: auto-phrase; }
   .result__reason + .result__reason { margin-top: 0.6rem; }
   /* 演出の間は、操作の帯の「行える手」のボタンも表示しない */
-  :is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal, .show-draw-effect) .controls .phone-actions-open { display: none; }
+  :is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal, .show-draw-effect, .duel--演出中) .controls .phone-actions-open { display: none; }
   .mock-switch:hover, .mock-switch:focus-within { max-height: 60vh; overflow-y: auto; }
 }
 .block-logos { display: inline-flex; align-items: center; justify-content: center; gap: 0.1em; flex: 1; }
@@ -2511,6 +2511,7 @@ body {
 <link rel="stylesheet" href="../shared/card-stats.css">
 <link rel="stylesheet" href="../shared/detail-layout.css">
 <link rel="stylesheet" href="../shared/hand-layout.css">
+<link rel="stylesheet" href="staged-mock.css">
 </head>
 <body>
 
@@ -4367,6 +4368,7 @@ if (new URLSearchParams(location.search).has('trap-occasions')) {
   <p>画面を縦向きにしてください</p>
   <p class="rotate-cover__sub">スマートフォンでは縦向きで遊べます</p>
 </div>
+<script src="staged-mock.js"></script>
 <script src="../shared/card-art-mock.js"></script>
 </body>
 </html>
