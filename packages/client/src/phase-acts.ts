@@ -317,6 +317,9 @@ export function actStateAt(act: SceneAct, elapsed: number, reducedMotion: boolea
 
 /**
  * 動く要素がある時間。この間だけ、毎フレーム位置を計算し直す。ほかの時間は、要素が出入りする時の描き直しで足りる。
+ *
+ * めくったカードを止めて見せている間も含める。スマートフォンで画面を縦に送ると、ゾーンの位置が動くので、塗り直さないと
+ * カードだけが元の位置に残るためである。
  */
 export function movingSpanOf(act: SceneAct, reducedMotion: boolean): { readonly from: number; readonly until: number } | undefined {
   switch (act.kind) {

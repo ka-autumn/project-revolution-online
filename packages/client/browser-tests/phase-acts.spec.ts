@@ -103,6 +103,48 @@ for (const { width, height } of SIZES) {
   })
 }
 
+/** 動かす要素（`data-act`）のうち、見えているものの種類。 */
+const visibleParts = (page: Page): Promise<readonly string[]> =>
+  page.locator('[data-act]').evaluateAll((nodes) =>
+    nodes.filter((node) => getComputedStyle(node).visibility === 'visible' && getComputedStyle(node).opacity !== '0').map((node) => (node as HTMLElement).dataset['act']!),
+  )
+
+for (const { width, height } of SIZES) {
+  test(`幅 ${width}px で、動かす要素は、動き始めるまで見えない。裏返し始めるまでは、ゾーンに置いたカードだけが見える`, async ({ browser }) => {
+    const { page, board } = await openDuel(browser, width, height)
+    const { before, face } = readied(board)
+    await frozen(page, before)
+    const damaged = smashed(before, 'ユニットの見本', 1000)
+    const started = judgmentStarted(damaged, board.viewer)
+    await send(page, arrivalOf(before, damaged, started))
+    expect(await visibleParts(page)).toEqual(['飛ぶカード', '数値'])
+    await page.clock.runFor(440)
+    expect(await visibleParts(page)).toEqual(['飛ぶカード', '数値'])
+    await page.clock.runFor(100)
+    expect(await visibleParts(page)).toEqual(['飛ぶカード', '火花', '数値', '増減'])
+    await page.clock.runFor(3000)
+
+    const revealed = cardRevealed(started, face, 40_003)
+    await send(page, arrivalOf(started, revealed))
+    expect(await visibleParts(page)).toEqual(['めくるカード'])
+    expect(distance(await boxOf(page, '[data-act="めくるカード"] .card'), await boxOf(page, '.zone--山札[data-region="own"] .pile > .card'))).toBeLessThan(2)
+    await page.clock.runFor(1100)
+
+    await send(page, arrivalOf(revealed, cardFlipped(revealed)))
+    for (const passed of [0, 70, 70]) {
+      await page.clock.runFor(passed)
+      expect(await visibleParts(page)).toEqual([])
+      await expect(page.locator('.group--自分 .zone--スマッシュゾーン .card--めくった')).toBeVisible()
+    }
+    await page.clock.runFor(30)
+    expect(await visibleParts(page)).toEqual(['表'])
+    await page.clock.runFor(150)
+    expect(await visibleParts(page)).toEqual(['裏'])
+    await page.clock.runFor(150)
+    expect(await visibleParts(page)).toEqual([])
+  })
+}
+
 test('PC で、手順の帯が表示されても非表示になっても、盤面と手札の位置と大きさは変化しない', async ({ browser }) => {
   const { page, board } = await openDuel(browser, 1280, 800)
   const { before } = readied(board)

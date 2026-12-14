@@ -80,9 +80,10 @@ export function createActMotion({ root, clock, isPhone }: {
     if (shown === undefined) return
     const elapsed = clock() - shown.startedAt
     const moving = movingSpanOf(shown.act, shown.reducedMotion)
-    if (moving === undefined || elapsed < moving.from) return
+    if (moving === undefined) return
+    // 動き始める前にも 1 度塗る。塗るまでの要素は画面の左上にあるので、始めから隠しておくためである。
     shaken = paintAct(root, shown, elapsed, (player) => (player === viewer ? '自分' : '相手'), isPhone())
-    if (elapsed < moving.until) frame = requestAnimationFrame(run)
+    if (elapsed >= moving.from && elapsed < moving.until) frame = requestAnimationFrame(run)
   }
 
   return {
