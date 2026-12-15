@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { DetailPanel, LogPanel, Phases, newDetailStore, phoneTurnLine } from './duel-side.js'
 import { faceUpCards } from './layer-test-support.js'
+import { judgmentStepViews } from './view-model.js'
 import type { LogLine, PhaseView } from './view-model.js'
 
 afterEach(cleanup)
@@ -46,6 +47,22 @@ describe('フェイズの一覧', () => {
 
     expect([...container.querySelectorAll('li')].map((node) => node.getAttribute('aria-current'))).toEqual([null, 'step', null])
     expect(container.querySelectorAll('.phases__now')).toHaveLength(1)
+  })
+
+  it('判定のステップの一覧を渡すと、その一覧だけを読み上げの対象にし、フェイズの一覧は見えないまま残す', () => {
+    const phases: PhaseView[] = [{ phase: 'スマッシュフェイズ', status: '今' }]
+    const steps = judgmentStepViews({ repeats: 2, step: '希望ステップ', round: 1 })
+    const { container, rerender } = render(<Phases phases={phases} judgment={{ whose: '相手', steps }} />)
+    const [kept, list] = [...container.querySelectorAll('ol')]
+
+    expect(kept!.getAttribute('aria-hidden')).toBe('true')
+    expect(list!.getAttribute('aria-label')).toBe('スマッシュ判定のステップ')
+    expect(list!.querySelector('[aria-current="step"]')?.textContent).toBe('第1希望ステップ')
+    expect(list!.querySelector('.phases__procedure')?.textContent).toBe('スマッシュ判定相手のダメージ')
+
+    rerender(<Phases phases={phases} />)
+    expect([...container.querySelectorAll('ol')]).toEqual([kept])
+    expect(kept!.hasAttribute('aria-hidden')).toBe(false)
   })
 
   it('スマートフォンの行は、ターンと「フェイズ」を除いたフェイズ名を並べる', () => {

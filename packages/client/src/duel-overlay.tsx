@@ -34,14 +34,18 @@ const BANNER_MOTION_MS = 300
  *
  * 遅れ（`animation-delay`）は、要素を作成した時に表示していた時間から 1 度だけ決定する。描き直すたびに
  * 計算し直すと、動いている途中の `animation` の時刻が飛ぶ。要素の作成が遅れた時（タブが裏に回って
- * いた）は、遅れを負にして、時計どおりの位置から動かす。
+ * いた）は、遅れを負にして、時計どおりの位置から動かす。後の見出しは、表示する前から見えない要素を置いて場所を
+ * 空けておくので、遅れは正になる。
  */
 function Banner({ heading }: { readonly heading: ShownHeading }) {
   const [delays] = useState(
     () => `${-heading.shownFor}ms, ${heading.lifetime - BANNER_MOTION_MS - heading.shownFor}ms`,
   )
   return (
-    <p class={`transition-banner${heading.follows ? ' transition-banner--後' : ''}`} style={{ animationDelay: delays }}>
+    <p
+      class={`transition-banner${heading.follows ? ' transition-banner--後' : ''}${heading.pending ? ' transition-banner--表示前' : ''}`}
+      style={{ animationDelay: delays }}
+    >
       {heading.text}
     </p>
   )

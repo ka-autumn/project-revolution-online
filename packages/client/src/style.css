@@ -2543,6 +2543,58 @@ body {
   font-size: 0.7rem;
 }
 
+/*
+ * スマッシュ判定の間は、フェイズの一覧に、判定のステップの一覧を重ねる。フェイズの一覧は見えないまま残すので、枠の位置と
+ * 大きさは変化しない。収まらない分は、今のステップが見える位置まで部品が動かす（`duel-side.tsx` の `JudgmentSteps`）。
+ */
+.duel .phases-frame {
+  position: relative;
+  flex: none;
+}
+
+.duel .phases--隠す {
+  visibility: hidden;
+}
+
+.duel .phases--手順 {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-content: start;
+  margin-bottom: 0;
+  overflow: hidden;
+}
+
+.duel .phases--手順 .phases__item {
+  gap: 0.35rem;
+  padding-inline: 0.9rem 0;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.duel .phases--手順 .phases__item--横いっぱい {
+  grid-column: 1 / -1;
+}
+
+.duel .phases--手順 .phases__item--右 {
+  padding-left: 0.3rem;
+}
+
+.duel .phases__procedure {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.22rem 0.9rem;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.duel .phases__recover {
+  color: #14803c;
+}
+
 .duel .controls__actions {
   display: flex;
   flex: 1;
@@ -2751,6 +2803,32 @@ body {
   color: #fff;
   background: var(--accent-opponent);
   font-size: 0.75rem;
+}
+
+.duel .procedure__count {
+  padding-left: 0.5rem;
+  color: var(--heading);
+}
+
+/* PC では、盤面の上の縁に重ねる。帯の行の高さは 0 なので、帯が表示されても盤面の位置と大きさは変化しない。 */
+@media (min-width: 769px) {
+  .duel .duel__center > .procedure {
+    position: relative;
+    z-index: 12;
+    align-self: center;
+    height: max-content;
+    max-width: 100%;
+    box-shadow: 0 2px 8px rgb(90 0 0 / 0.3);
+  }
+
+  .duel .duel__center > .procedure > .procedure__kind {
+    flex: none;
+  }
+}
+
+/* スマッシュ判定の文は、カード名を含まず短いので、折り返さない。バトルの帯は、2 体の名前が長い時に折り返す。 */
+.duel .procedure--スマッシュ判定 {
+  white-space: nowrap;
 }
 
 /*
@@ -4100,6 +4178,87 @@ body {
   align-items: flex-start;
 }
 
+/* ---------- 場面の中の動き（スマッシュと、スマッシュ判定） ---------- */
+
+/* 動いている間は別の要素（`act-flights.tsx`）で描くので、盤面のカードは場所だけを残す。手を置いた先は失わない。 */
+.duel .card--動いている {
+  opacity: 0;
+}
+
+.duel .card--めくった .card__face {
+  box-shadow: 0 0 0 3px #ffd23a, 0 0 0 5px #fff, 0 0 18px 8px #fff;
+}
+
+.duel .player--ダメージ {
+  box-shadow: 0 0 0 4px #d81428, 0 0 22px 6px rgb(216 20 40 / 0.7);
+}
+
+.duel .player--回復 {
+  box-shadow: 0 0 0 4px #14803c, 0 0 18px 5px rgb(20 128 60 / 0.6);
+}
+
+/* 山札の上のカードは、置くとゾーンの並びの先頭に入る。裏返るまでは、隣のスマッシュに隠れないようにする。 */
+.duel .zone--スマッシュゾーン .card--めくった {
+  z-index: 1;
+}
+
+/* 初めて見えるカードは、絵が届くまで面が透ける。動いている間に、後ろの盤面が見えないようにする。 */
+.duel .draw-flights__card[data-act] .card:not(.card--back) {
+  border-radius: 6px;
+  background: #fff;
+}
+
+/* ぶつかった枠に重なっても、拡大した数値より奥に表示する。 */
+.duel .draw-flights__card--ユニット {
+  z-index: 10;
+}
+
+.duel .burst {
+  position: absolute;
+  z-index: 11;
+  width: 150px;
+  height: 150px;
+  margin: -75px 0 0 -75px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff 0 18%, rgb(255 214 90 / 0.95) 32%, rgb(224 40 40 / 0.75) 55%, transparent 70%);
+}
+
+/* 拡大した数値（`number-tally.ts`）。位置と大きさは、時刻ごとに設定する。 */
+.duel .tally {
+  position: absolute;
+  z-index: 12;
+  box-sizing: content-box;
+  translate: -50% -50%;
+  padding: 0.05em 0.3em;
+  border: 2px solid #fff;
+  border-radius: 6px;
+  color: #fff;
+  background: rgb(30 20 10 / 0.92);
+  box-shadow: 0 3px 12px rgb(0 0 0 / 0.45);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+  text-align: center;
+  white-space: pre;
+}
+
+.duel .tally--増えた {
+  background: #c4141f;
+}
+
+.duel .gain {
+  position: absolute;
+  z-index: 13;
+  translate: -50% -50%;
+  color: #fff;
+  font-family: var(--heading-font);
+  font-weight: 900;
+  line-height: 1;
+  white-space: nowrap;
+  paint-order: stroke fill;
+  -webkit-text-stroke: 5px #c4141f;
+}
+
 /* ---------- 演出の層 ---------- */
 
 .duel .overlay-layer {
@@ -4142,6 +4301,11 @@ body {
 .duel .transition-banner--後 {
   padding: 0.5rem 0;
   font-size: 1.3rem;
+}
+
+/* 先の見出しだけを表示している間の、後の見出し。場所を空けておき、先の見出しの位置を動かさない。 */
+.duel .transition-banner--表示前 {
+  visibility: hidden;
 }
 
 @keyframes banner-in {
@@ -7130,6 +7294,34 @@ body {
     font-weight: 700;
   }
 
+  /* スマッシュ判定でめくって、裏返るまでのカード。盤面ごと縮めても、34px の幅で見えるように、縮める率で割り戻す。 */
+  .duel .zone--スマッシュゾーン .zone__summary:has(> .zone__revealed) {
+    position: relative;
+    opacity: 1;
+  }
+
+  .duel .zone__revealed {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+  }
+
+  .duel .zone__revealed .card {
+    --card-width: calc(34px / var(--board-zoom, 0.5));
+    flex: none;
+    margin: 0;
+  }
+
+  .duel .burst {
+    width: 100px;
+    height: 100px;
+    margin: -50px 0 0 -50px;
+  }
+
   .duel .zone__summary-head {
     display: flex;
     flex: none;
@@ -7264,7 +7456,7 @@ body {
   }
 
   .duel .controls:not(.phone-sheet--open) .controls__turn,
-  .duel .controls:not(.phone-sheet--open) .phases,
+  .duel .controls:not(.phone-sheet--open) .phases-frame,
   .duel .controls:not(.phone-sheet--open) .leave,
   .duel .controls:not(.phone-sheet--open) .actions .panel__head {
     display: none;

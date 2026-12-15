@@ -20,9 +20,11 @@ const moved = (from: Progress | undefined, to: Progress): DuelEvent => ({ kind: 
 /** 見出しにもカットインにもならないできごと。 */
 const passed = (player: Player): DuelEvent => ({ kind: 'ダメージを受けた', player, amount: 1000 })
 
-/** ある時刻の見出しの文。 */
+/** ある時刻に表示している見出しの文。場所だけを空けている後の見出しは含めない。 */
 function headingsAt(timeline: AnimationTimeline, now: number): readonly string[] {
-  return animationAt(timeline, now).headings.map((heading) => heading.text)
+  return animationAt(timeline, now)
+    .headings.filter((heading) => !heading.pending)
+    .map((heading) => heading.text)
 }
 
 /** ある時刻に表示する盤面のログの件数（どの盤面かを見分ける）。 */
@@ -108,6 +110,14 @@ describe('区切りの盤面を、見出しの開始の時刻ごとに切り替�
     ])
     expect(headingsAt(timeline, start + 1499)).toHaveLength(2)
     expect(headingsAt(timeline, start + 1500)).toEqual(['ドローフェイズ'])
+  })
+
+  it('後の見出しは、先の見出しと同時に場所を空けておき、0.5 秒に同じ要素（key）のまま表示する', () => {
+    const [before, after] = [12_000, 12_500].map((now) => animationAt(timeline, now).headings)
+
+    expect(before).toMatchObject([{ pending: false }, { text: 'リリースフェイズ', pending: true, shownFor: -500 }])
+    expect(after).toMatchObject([{ pending: false }, { text: 'リリースフェイズ', pending: false, shownFor: 0 }])
+    expect(after!.map(({ key }) => key)).toEqual(before!.map(({ key }) => key))
   })
 
   it('ドローフェイズは、0.5 秒から引いたカードの名前を後の見出しに重ねる', () => {

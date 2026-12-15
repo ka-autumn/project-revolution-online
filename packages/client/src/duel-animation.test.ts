@@ -2,6 +2,7 @@
 import type { DuelEvent, LegalAction, Orientation, Player, Progress, ToClient, WireChoice, WirePerspective } from '@revolution/engine'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { arrivalOf, cardFlipped, cardRevealed, decided, facedown, judgmentEnded, judgmentStarted, smashed, withEvents } from './act-test-support.js'
 import { mount } from './index.js'
 import { emptyBoard, instance, logged, withZone } from './test-support.js'
 import { logLines } from './view-model.js'
@@ -144,7 +145,7 @@ const TARGET_CHOICE: WireChoice = {
   candidates: [{ kind: '見えている', card: '捨てた0' }],
 }
 
-const banners = (): readonly string[] => [...root.querySelectorAll('.transition-banner')].map((each) => each.textContent ?? '')
+const banners = (): readonly string[] => [...root.querySelectorAll('.transition-banner:not(.transition-banner--表示前)')].map((each) => each.textContent ?? '')
 const waiting = (): boolean => root.querySelector('.actions__none')?.textContent === '演出が終わるまで待ってください'
 const logTitle = (): string | null | undefined => root.querySelector('.log__title')?.textContent
 
@@ -1171,5 +1172,300 @@ describe('カードを引いた時の移動と光', () => {
     expect(handLabel('自分')).toBe('自分の手札（3）')
     expect(cards('自分')[2]!.dataset.cardId).toBe('う')
     expect(root.querySelector('.draw-flights__card, .card--着く前, .card--引いた, .hand--動いている')).toBeNull()
+  })
+})
+
+describe('スマッシュとスマッシュ判定', () => {
+  const base = boardOf([...OPENING, TO_SMASH], 1)
+  const BEFORE: WirePerspective = {
+    ...base,
+    squares: base.squares.map((each, index) => (index === 4 ? [{ ...instance('飛ぶユニット', '後攻'), trackingId: 11 }] : each)),
+    damage: { 先攻: 500, 後攻: 0 },
+  }
+  // 最初・スマッシュ直後・回復後のダメージを全部違う値にして、どの盤面を表示しているかを見分けられるようにする。
+  const HIT = smashed(BEFORE, '飛ぶユニット', 600)
+  const STARTED = judgmentStarted(HIT, '先攻')
+  const REVEALED = cardRevealed(STARTED, instance('めくった札', '先攻'), 21)
+  const FLIPPED = cardFlipped(REVEALED)
+  const ENDED = judgmentEnded(FLIPPED)
+  const CHOOSING = withEvents(REVEALED, { kind: '能力を解決した', controller: '先攻', via: '希望', source: 'めくった札' })
+  /** 戻った先の盤面。最初の盤面よりログが短い。 */
+  const REWOUND: WirePerspective = { ...BEFORE, log: BEFORE.log.slice(0, -1), damage: { 先攻: 300, 後攻: 0 } }
+  const send = (socket: FakeSocket, before: WirePerspective, ...boards: readonly WirePerspective[]): void =>
+    socket.receive({ ...boardMessage(boards.at(-1)!, {}), ...arrivalOf(before, ...boards) } as ToClient)
+  const damage = (): HTMLElement => root.querySelector('.player--自分 .player__damage strong')!
+  const strip = (): string | undefined => root.querySelector('.procedure--出ている')?.textContent ?? undefined
+  const currentStep = (): string | undefined => root.querySelector('.phases--手順 [aria-current="step"]')?.textContent ?? undefined
+  const smashes = (): string | null | undefined => root.querySelector('.group--自分 .zone--スマッシュゾーン .zone__title')?.getAttribute('aria-label')
+  const LEFTOVERS =
+    '.draw-flights, .card--動いている, .card--めくった, .player--ダメージ, .player--回復, .player__counting, .tally, .gain, .burst'
+  const expectNothingLeft = (): void => {
+    expect(root.querySelector(LEFTOVERS)).toBeNull()
+    expect([...root.querySelectorAll<HTMLElement>('.player')].map((panel) => panel.style.transform)).toEqual(['', ''])
+    expect(damage().style.visibility).toBe('')
+  }
+
+  it('ぶつかるまでの間・数えている間・数え終わった後で、拡大した数値が前の値から新しい値になり、最後に枠の数値が変化する（総合ルール 第3部 第9章 1）', () => {
+    const socket = seated({ opening: BEFORE })
+    send(socket, BEFORE, HIT, STARTED)
+    const tally = (): string | null | undefined => root.querySelector('.tally')?.textContent
+
+    expect([tally(), damage().textContent, damage().style.visibility]).toEqual(['500', '500', 'hidden'])
+    expect(root.querySelector('.player--ダメージ')).toBeNull()
+
+    advance(900)
+    expect(tally()).toBe('500')
+    expect(root.querySelector('.player--ダメージ')).toBe(root.querySelector('.player--自分'))
+
+    advance(330)
+    send(socket, STARTED, STARTED)
+    expect(Number(tally())).toBeGreaterThan(500)
+    expect(Number(tally())).toBeLessThan(1100)
+
+    advance(300)
+    send(socket, STARTED, STARTED)
+    expect(tally()).toBe('1100')
+    expect(root.querySelector('.tally--増えた')).not.toBeNull()
+
+    advance(450)
+    expect(root.querySelector('.tally')).toBeNull()
+    expect([damage().textContent, damage().style.visibility]).toEqual(['1100', ''])
+    expect(banners()).toEqual(['スマッシュ判定 開始'])
+  })
+
+  it('手順の帯と左の列のステップの一覧が、判定の進み方に合わせて切り替わり、終わるとフェイズの一覧に戻る（総合ルール 第3部 第17章 3）', () => {
+    const socket = seated({ opening: HIT })
+    send(socket, HIT, STARTED)
+    expect([strip(), currentStep()]).toEqual([undefined, undefined])
+
+    advance(500)
+    expect([strip(), currentStep()]).toEqual(['スマッシュ自分のダメージ・回復ステップ1000 回復 → 1 枚めくる', '回復ステップ1000 回復'])
+
+    advance(1000)
+    send(socket, STARTED, REVEALED)
+    expect([strip(), currentStep()]).toEqual(['スマッシュ自分のダメージ・第1希望ステップ1／1 枚目', '第1希望ステップ'])
+
+    advance(1050)
+    send(socket, REVEALED, FLIPPED)
+    advance(150)
+    expect([strip(), currentStep()]).toEqual(['スマッシュ自分のダメージ・第1確定ステップ1／1 枚目', '第1確定ステップ'])
+
+    advance(300)
+    send(socket, FLIPPED, ENDED)
+    expect([strip(), currentStep(), banners()]).toEqual([undefined, 'スマッシュ判定 終了', ['スマッシュ判定 終了']])
+
+    advance(1000)
+    expect(root.querySelector('.phases:not(.phases--隠す) [aria-current="step"]')?.textContent).toContain('メインフェイズ')
+    expect(root.querySelector('.phases--手順')).toBeNull()
+    expectNothingLeft()
+  })
+
+  it('めくってゾーンに置いた所で手を選べる時は、置いたまま行える手を表示し、続きが届いたら裏返す（総合ルール 第3部 第19章 1）', () => {
+    const socket = seated({ opening: STARTED })
+    const pass = (): HTMLButtonElement | null => root.querySelector('.controls__actions .button--primary')
+    send(socket, STARTED, REVEALED)
+    expect(waiting()).toBe(true)
+    expect(root.querySelector('.zone--スマッシュゾーン .card--動いている')).not.toBeNull()
+    expect(pass()).toBeNull()
+
+    advance(1050)
+    expect(waiting()).toBe(false)
+    expect(root.querySelector('.draw-flights')).toBeNull()
+    expect(root.querySelector('.zone--スマッシュゾーン .card--めくった')).not.toBeNull()
+    socket.sent.length = 0
+    pass()!.click()
+    expect(socket.sent).toEqual([{ kind: '行動する', action: PASS }])
+
+    advance(5000)
+    send(socket, REVEALED, FLIPPED)
+    expect(waiting()).toBe(true)
+    advance(450)
+    expect(waiting()).toBe(false)
+    expectNothingLeft()
+  })
+
+  it('「希望」の選択の問いは、カットインの後に表示して答えられ、続きの盤面が届いたら裏返す（総合ルール 第3部 第19章 1）', () => {
+    const socket = seated({ opening: STARTED })
+    send(socket, STARTED, REVEALED, CHOOSING)
+    socket.receive({ kind: '選んでほしい', choice: TARGET_CHOICE })
+    const declining = (): HTMLButtonElement | undefined =>
+      [...root.querySelectorAll<HTMLButtonElement>('.picker button, .choice button')].find((button) => button.textContent === '選ばない')
+
+    advance(1050)
+    expect(root.querySelector('.cut-in')).not.toBeNull()
+    expect(root.querySelector('.picker, .choice')).toBeNull()
+
+    advance(2000)
+    expect(root.querySelector('.cut-in')).toBeNull()
+    expect(waiting()).toBe(false)
+    socket.sent.length = 0
+    declining()!.click()
+    expect(socket.sent).toEqual([expect.objectContaining({ kind: '選ぶ' })])
+
+    const declined = withEvents(CHOOSING, { kind: '命令を実行した', controller: '先攻', instruction: { kind: '選ぶ', card: undefined, square: undefined, declined: true } })
+    send(socket, CHOOSING, declined)
+    expect(root.querySelector('.zone--スマッシュゾーン .card--めくった')).not.toBeNull()
+    send(socket, declined, cardFlipped(declined))
+    advance(150)
+    expect(root.querySelector('[data-act="表"]')).not.toBeNull()
+    advance(300)
+    expectNothingLeft()
+    expect(root.querySelector('.zone--スマッシュゾーン .card--back')).not.toBeNull()
+  })
+
+  it('動いている間の要素と、裏返した後の盤面から、どのカードかが分かる属性・名前を読み取れない（#95、総合ルール 第2部 第21章 7-3）', () => {
+    const socket = seated({ opening: STARTED })
+    send(socket, STARTED, REVEALED)
+    const layer = root.querySelector('.draw-flights')!
+    expect(layer.getAttribute('aria-hidden')).toBe('true')
+    expect(layer.querySelector('[data-card-id], [tabindex], .card[aria-label]')).toBeNull()
+
+    advance(1050)
+    send(socket, REVEALED, FLIPPED)
+    advance(450)
+    const board = root.querySelector('.duel__center')!
+    expect(board.outerHTML).not.toContain('めくった札')
+    expect(root.querySelector('.zone--スマッシュゾーン .card--back')?.getAttribute('aria-label')).toBe('裏向きのカード（リリース）')
+  })
+
+  it('7 枚目のスマッシュで決着する時は、裏返り終えてから決着の帯を表示する（総合ルール 第3部 第3章 1）', () => {
+    const socket = seated({ opening: REVEALED })
+    send(socket, REVEALED, FLIPPED, decided(FLIPPED, '先攻'))
+    expect(root.querySelector('.result')).toBeNull()
+
+    advance(449)
+    expect(root.querySelector('.result')).toBeNull()
+    advance(1)
+    expect(root.querySelector('.result__label')?.textContent).toBe('敗北')
+    expect(banners()).toEqual([])
+    expectNothingLeft()
+  })
+
+  /** ぶつかる前・ぶつかって枠が揺れている間・数えている間・回復している間・めくっている間・裏返している間。 */
+  const MOMENTS = [100, 600, 1200, 2600, 3600, 4700]
+
+  it.each(MOMENTS)('%d ミリ秒に、飛ばした時・巻き戻した時・入り直した時は、動きかけの要素も古い盤面も残さない', (moment) => {
+    const latest = ['100', 'スマッシュゾーン（1）', '第1確定ステップ']
+    const stops: readonly (readonly [readonly (string | undefined)[], (socket: FakeSocket) => void])[] = [
+      [latest, () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', bubbles: true }))],
+      [['300', 'スマッシュゾーン（0）', undefined], (socket) => socket.receive(boardMessage(REWOUND, { phaseBreaks: [], animateFrom: REWOUND.log.length }))],
+      [
+        latest,
+        (socket) => {
+          socket.receive({ kind: '席についた', seat: '先攻', room: 'あいことば', opponent: { kind: 'CPU' }, own: 'わたし' })
+          socket.receive(boardMessage(FLIPPED, { animateFrom: FLIPPED.log.length }))
+        },
+      ],
+    ]
+    for (const [expected, stop] of stops) {
+      const socket = seated({ opening: BEFORE })
+      send(socket, BEFORE, HIT, STARTED)
+      send(socket, STARTED, REVEALED)
+      send(socket, REVEALED, FLIPPED)
+      advance(moment)
+      expect(waiting()).toBe(true)
+
+      stop(socket)
+      expectNothingLeft()
+      expect([damage().textContent, smashes(), currentStep()]).toEqual(expected)
+      expect(waiting()).toBe(false)
+      close?.()
+    }
+  })
+
+  it('「演出を表示しない」を有効にした CPU とのデュエルでは、すぐに最後の盤面を表示する', () => {
+    const socket = seated({ opening: BEFORE })
+    socket.receive({ kind: '画面の好み', preferences: { skipAnimations: true } })
+    send(socket, BEFORE, HIT, STARTED)
+
+    expect(waiting()).toBe(false)
+    expect([damage().textContent, smashes(), currentStep()]).toEqual(['100', 'スマッシュゾーン（0）', '回復ステップ1000 回復'])
+    expect(root.querySelector('.draw-flights, .player__counting, .player--ダメージ, .player--回復')).toBeNull()
+  })
+
+  it('動きを減らす設定の端末では、カードも数値も動かさず、めくったカードだけをゾーンの横に表示する', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)',
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+    }))
+    const socket = seated({ opening: BEFORE })
+    send(socket, BEFORE, HIT, STARTED)
+    expect(damage().textContent).toBe('1100')
+    expect(root.querySelector('.player--ダメージ')).not.toBeNull()
+    expect(root.querySelector('.draw-flights, .tally')).toBeNull()
+
+    advance(1980 + 500)
+    expect(damage().textContent).toBe('100')
+    expect(root.querySelector('.player__counting')).toBeNull()
+
+    advance(1000)
+    send(socket, STARTED, REVEALED)
+    expect(root.querySelector('.draw-flights')).not.toBeNull()
+    advance(800)
+    expect(root.querySelector('.zone--スマッシュゾーン .card--動いている')).toBeNull()
+  })
+
+  it('タブが裏に回っていた間に進んだ分は、表に戻った時に、その時刻の状態になる', () => {
+    const socket = seated({ opening: BEFORE })
+    send(socket, BEFORE, HIT, STARTED)
+    advance(100)
+
+    now += 1980 + 500
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(banners()).toEqual(['スマッシュ判定 開始', '1000 回復・1 枚めくる'])
+    expect(root.querySelector('.tally, .player--ダメージ')).toBeNull()
+    expect(Number(damage().textContent)).toBeLessThan(1100)
+  })
+
+  it('スマートフォンでは、めくって置いたカードを、枚数のボタンに重ねる（総合ルール 第3部 第19章 1）', () => {
+    asPhone()
+    const socket = seated({ opening: { ...STARTED, zones: { ...STARTED.zones, 先攻: { ...STARTED.zones.先攻, スマッシュゾーン: [facedown(31)] } } } })
+    send(socket, STARTED, REVEALED)
+    expect(root.querySelector('.zone__revealed .card--動いている')).not.toBeNull()
+
+    advance(1050)
+    expect(root.querySelector('.zone__revealed .card--めくった')).not.toBeNull()
+    send(socket, REVEALED, FLIPPED)
+    advance(450)
+    expect(root.querySelector('.zone__revealed')).toBeNull()
+  })
+
+  it('動く要素がある間だけ、次のフレームで塗り直す', () => {
+    const frames = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
+    const called = (): boolean => {
+      const before = frames.mock.calls.length
+      document.dispatchEvent(new Event('visibilitychange'))
+      return frames.mock.calls.length > before
+    }
+    const socket = seated({ opening: HIT })
+    send(socket, HIT, STARTED)
+    expect(called()).toBe(false)
+    advance(500)
+    expect(called()).toBe(true)
+    advance(600)
+    expect(called()).toBe(false)
+
+    advance(400)
+    send(socket, STARTED, REVEALED)
+    expect(called()).toBe(true)
+    advance(1050)
+    send(socket, REVEALED, FLIPPED)
+    expect(called()).toBe(false)
+    advance(150)
+    expect(called()).toBe(true)
+    advance(300)
+    send(socket, FLIPPED, ENDED)
+    expect(called()).toBe(false)
+  })
+
+  it('スマートフォンで、表向きのカードがある所で入り直しても、演出なしで、枚数のボタンに重ねて表示する（総合ルール 第3部 第19章 1）', () => {
+    asPhone()
+    seated({ opening: REVEALED })
+
+    expect(root.querySelector('.draw-flights')).toBeNull()
+    expect(root.querySelectorAll('.zone__revealed .card--めくった')).toHaveLength(1)
+    expect(root.querySelector('.group--自分 .zone--スマッシュゾーン .zone__summary strong')?.textContent).toBe('0')
   })
 })

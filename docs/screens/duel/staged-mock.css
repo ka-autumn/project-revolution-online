@@ -1,0 +1,131 @@
+/*
+ * 見本：フェイズの中の演出（仕様書の「演出」の、数値の変化・プレイヤーへのダメージ・スマッシュ判定）。
+ * 動きは staged-mock.js が付ける。ここは、止まっている時の見た目だけを書く。
+ */
+
+/* ---------- 手順の帯（PC は盤面の上の縁に重ね、盤面の大きさを変更しない） ---------- */
+
+.procedure--出ている { visibility: visible; }
+.procedure__count { padding-left: 0.5rem; color: var(--heading); }
+
+@media (min-width: 769px) {
+  .duel .duel__center > .procedure {
+    position: relative;
+    z-index: 12;
+    align-self: center;
+    height: max-content;
+    max-width: 100%;
+    box-shadow: 0 2px 8px rgb(90 0 0 / 0.3);
+  }
+
+  .duel .duel__center > .procedure > .procedure__kind { flex: none; }
+}
+
+/* スマッシュ判定の文は、カード名を含まず短いので、折り返さない。バトルの帯は、2 体の名前が長い時に折り返す */
+.procedure--スマッシュ判定 { white-space: nowrap; }
+
+/* ---------- 左の列：手順のステップの一覧（フェイズの一覧と同じ枠・同じ見分け方） ---------- */
+
+/* スマートフォンでは、フェイズの一覧と同じく、「行える手」のシートを開いた時だけ表示する */
+.phases--手順 {
+  grid-template-columns: 1fr 1fr;
+  align-content: start;
+  overflow: hidden;
+}
+
+.controls.sheet--開いている .phases--手順 { display: grid; }
+@media (min-width: 769px) { .phases--手順 { display: grid; } }
+
+.phases--手順 .phases__item { gap: 0.35rem; padding-inline: 0.9rem 0; font-size: 0.78rem; white-space: nowrap; }
+.phases--手順 .phases__item--横いっぱい { grid-column: 1 / -1; }
+.phases--手順 .phases__item--右 { padding-left: 0.3rem; }
+.phases__procedure { grid-column: 1 / -1; display: flex; align-items: center; gap: 0.5rem; padding: 0.22rem 0.9rem; font-size: 0.85rem; font-weight: 700; }
+.phases__recover { color: #14803c; }
+
+/* ---------- 帯 ---------- */
+
+/* 動いているカード（60）より手前、演出の層（80）と同じ高さ */
+.bands {
+  position: fixed;
+  inset: 0;
+  z-index: 79;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.bands .transition-banner { display: block; animation: none; }
+
+/* ---------- ぶつかった所 ---------- */
+
+.burst {
+  position: absolute;
+  z-index: 11;
+  width: 150px;
+  height: 150px;
+  margin: -75px 0 0 -75px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff 0 18%, rgb(255 214 90 / 0.95) 32%, rgb(224 40 40 / 0.75) 55%, transparent 70%);
+}
+
+/* めくったカードの縁の光 */
+.duel .card--めくった .card__face { box-shadow: 0 0 0 3px #ffd23a, 0 0 0 5px #fff, 0 0 18px 8px #fff; }
+
+.duel .player--ダメージ { box-shadow: 0 0 0 4px #d81428, 0 0 22px 6px rgb(216 20 40 / 0.7); }
+.duel .player--回復 { box-shadow: 0 0 0 4px #14803c, 0 0 18px 5px rgb(20 128 60 / 0.6); }
+
+/* ---------- 数値の変化 ---------- */
+
+.tally {
+  position: absolute;
+  z-index: 12;
+  box-sizing: content-box !important;
+  translate: -50% -50%;
+  padding: 0.05em 0.3em;
+  border: 2px solid #fff;
+  border-radius: 6px;
+  color: #fff;
+  background: rgb(30 20 10 / 0.92);
+  box-shadow: 0 3px 12px rgb(0 0 0 / 0.45);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+  text-align: center;
+  white-space: pre;
+}
+
+.tally--増えた { background: #c4141f; }
+
+.gain {
+  position: absolute;
+  z-index: 13;
+  translate: -50% -50%;
+  color: #fff;
+  font-family: var(--heading-font);
+  font-weight: 900;
+  line-height: 1;
+  white-space: nowrap;
+  paint-order: stroke fill;
+  -webkit-text-stroke: 5px #c4141f;
+}
+
+/* 見本の選択。演出の見本を流している間は、盤面を隠さないように、この 1 行だけを画面の右下に残す */
+.staged-choice { display: flex; gap: 0.3rem; align-items: center; width: 100%; white-space: nowrap; }
+.staged-choice select { max-width: 24rem; }
+.mock-switch--演出だけ .staged-choice select { max-width: 9rem; }
+.staged-choice button[aria-pressed="true"] { color: #000; background: #ffd23a; }
+.mock-switch--演出だけ { inset: auto 0 0 auto; width: max-content; max-width: 100vw; transform: none; }
+.mock-switch--演出だけ > :not(.staged-choice) { display: none; }
+
+/* ---------- スマートフォン ---------- */
+
+@media (max-width: 768px) {
+  .mock-switch .staged-choice select { max-width: 7rem; }
+  .mock-switch--演出だけ { inset: 0 0 auto auto; }
+  .mock-switch--演出だけ label { font-size: 0; }
+  .burst { width: 100px; height: 100px; margin: -50px 0 0 -50px; }
+}

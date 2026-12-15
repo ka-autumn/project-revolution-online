@@ -147,20 +147,6 @@
   }
 }
 
-@media (min-width: 769px) {
-  .duel .duel__center:has(> .procedure--出ている),
-  .duel.show-battle .duel__center {
-    grid-template-rows: 2rem 1.9rem minmax(0, 1fr) 6rem;
-  }
-}
-
-@media (min-width: 769px) and (min-height: 800px) {
-  .duel .duel__center:has(> .procedure--出ている),
-  .duel.show-battle .duel__center {
-    grid-template-rows: 2rem 1.9rem minmax(0, 1fr) 9rem;
-  }
-}
-
 .duel .zone--山札 {
   padding-block: .125rem;
 }

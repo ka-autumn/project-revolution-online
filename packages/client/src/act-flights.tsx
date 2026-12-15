@@ -1,0 +1,89 @@
+import type { WireCardInstance } from '@revolution/engine'
+
+import { BackCard, Card } from './duel-board.js'
+import { dataAttributeNameOf } from './phone.js'
+import type { ShownAct } from './phase-acts.js'
+import { drawnCardView } from './view-model.js'
+import type { BoardView, CardView } from './view-model.js'
+
+/** 動かす要素の属性（`data-act`）。値は `ActPart`。 */
+export const ACT_ATTRIBUTE = 'act'
+
+/** 動かす要素の種類。どのカードかは含めない（#95）。 */
+export type ActPart = '飛ぶカード' | '火花' | '数値' | '増減' | 'めくるカード' | '表' | '裏'
+
+const part = (name: ActPart): Record<string, string> => ({ [dataAttributeNameOf(ACT_ATTRIBUTE)]: name })
+
+/**
+ * 場面の中の動き（スマッシュと、スマッシュ判定）で、盤面の上を動く要素の層。置く場所・大きさ・文字は、`act-motion.ts`
+ * が時刻ごとに決定する。山札から手札へ動くカードの層（`DrawFlights`）と同じく、絵だけの飾りで、名前も識別子も持たない。
+ *
+ * 動きを減らす設定では、めくったカードだけを表示する。ほかは、枠の光と、数値・向きの切り替えで伝わる。
+ */
+export function ActFlights({ shown, view }: { readonly shown: ShownAct; readonly view: BoardView }) {
+  const { key, act, reducedMotion } = shown
+  const layer = (parts: preact.ComponentChildren) => (
+    <div key={key} class="draw-flights" aria-hidden="true">
+      {parts}
+    </div>
+  )
+
+  switch (act.kind) {
+    case 'スマッシュ': {
+      if (reducedMotion) return null
+      const unit = act.unit === undefined ? undefined : unitView(view, act.unit)
+      return layer(
+        <>
+          {unit !== undefined && (
+            <div key="unit" class="draw-flights__card draw-flights__card--ユニット" {...part('飛ぶカード')}>
+              <Card card={unit} decorative />
+            </div>
+          )}
+          {act.amount > 0 && (
+            <>
+              <div key="burst" class="burst" {...part('火花')} />
+              <div key="tally" class="tally" {...part('数値')} />
+              <div key="gain" class="gain" {...part('増減')} />
+            </>
+          )}
+        </>,
+      )
+    }
+    case 'めくる':
+      return layer(
+        <div class="draw-flights__card" {...part('めくるカード')}>
+          <Card card={faceOf(act.card, view)} extraClasses={['card--めくった']} decorative />
+        </div>,
+      )
+    case '裏返す':
+      if (reducedMotion) return null
+      return layer(
+        <>
+          <div key="front" class="draw-flights__card" {...part('表')}>
+            <Card card={faceOf(act.card, view)} extraClasses={['card--めくった']} decorative />
+          </div>
+          <div key="back" class="draw-flights__card" {...part('裏')}>
+            <BackCard />
+          </div>
+        </>,
+      )
+    case '判定の開始':
+    case '判定の終了':
+      return null
+  }
+}
+
+const faceOf = (card: WireCardInstance, view: BoardView): CardView => drawnCardView(card, view.own.player)
+
+/**
+ * 飛んでいるユニット。BP などは、スクエアにいる時と同じ値を表示する。追跡の識別子は外す。付けたままにすると、隠して
+ * いるスクエアのカードと同じく、この要素も見えなくなる。
+ */
+function unitView(view: BoardView, { id }: WireCardInstance): CardView | undefined {
+  const unit = view.squares
+    .flat()
+    .flatMap(({ cards }) => cards)
+    .find((card) => card.kind === '表' && card.id === id)
+
+  return unit === undefined ? undefined : { ...unit, trackingId: undefined, orientation: 'リリース' }
+}

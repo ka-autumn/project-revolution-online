@@ -8,8 +8,8 @@ import type { ShownCutIn, ShownHeading } from './animation-clock.js'
 import { DuelOverlay } from './duel-overlay.js'
 import { BUILD_FAILED, ScreenRoot } from './screen-root.js'
 
-const turn: ShownHeading = { key: '0:0', text: '第3ターン：自分のターン', follows: false, shownFor: 0, lifetime: 1500 }
-const release: ShownHeading = { key: '0:1', text: 'リリースフェイズ', follows: true, shownFor: 200, lifetime: 1000 }
+const turn: ShownHeading = { key: '0:0', text: '第3ターン：自分のターン', follows: false, shownFor: 0, pending: false, lifetime: 1500 }
+const release: ShownHeading = { key: '0:1', text: 'リリースフェイズ', follows: true, shownFor: 200, pending: false, lifetime: 1000 }
 const cutIns: readonly ShownCutIn[] = [{ key: '1:0', view: { whose: '相手', heading: 'テスト・一の効果', lines: ['1 行目', '2 行目'] } }]
 
 describe('演出と決着の層', () => {

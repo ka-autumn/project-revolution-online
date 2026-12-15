@@ -56,8 +56,14 @@ function nameOf(symbol: TallySymbol, frozen: boolean): string {
   return `${frozen ? 'フリーズの' : ''}${symbol === '裏' ? '裏向き' : symbol}`
 }
 
-/** カードを種類ごとに数える。 */
-export function zoneTally(zone: TallyZone, cards: readonly CardView[]): ZoneTally {
+/**
+ * カードを種類ごとに数える。
+ *
+ * スマッシュゾーンに表向きで置かれている間のカードは、スマッシュではない（総合ルール 第2部 第21章 7-2）ので含めない。
+ * 含めると、ゾーンの枚数（`view-model.ts` の `ZoneView` の `count`）と食い違う。
+ */
+export function zoneTally(zone: TallyZone, placed: readonly CardView[]): ZoneTally {
+  const cards = zone === 'スマッシュゾーン' ? placed.filter((card) => card.kind === '裏') : placed
   const total = cards.length
   const frozen = cards.filter((card) => card.orientation === 'フリーズ').length
   const countOf = (symbol: TallySymbol, isFrozen: boolean): number =>
