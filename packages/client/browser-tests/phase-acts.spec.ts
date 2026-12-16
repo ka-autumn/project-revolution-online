@@ -174,7 +174,7 @@ function fighting(board: WirePerspective, name?: string): WirePerspective {
 
 // PC では 12 文字なら 1 行に収まるので、折り返す長さでも測る。
 for (const [{ width, height }, name] of [[SIZES[0], '長い名前の見本のユニット'], [SIZES[0], 'もっと長い名前を持っている見本のユニット'], [SIZES[1], '長い名前の見本のユニット']] as const) {
-  test(`幅 ${width}px で、全角 ${name.length} 文字の名前の 2 体がバトルしても、手順の帯は左右にはみ出さず、盤面の位置と大きさは変化しない`, async ({ browser }) => {
+  test(`幅 ${width}px で、全角 ${name.length} 文字の名前の 2 体がバトルしても、手順の帯にカード名を含めず、左右にはみ出さず、盤面の位置と大きさは変化しない`, async ({ browser }) => {
     const { page, board } = await openDuel(browser, width, height)
     const { before } = readied(board)
     const named = fighting(before, name)
@@ -184,7 +184,8 @@ for (const [{ width, height }, name] of [[SIZES[0], '長い名前の見本のユ
 
     await show(page, named)
     const strip = page.locator('.procedure--出ている')
-    await expect(strip).toContainText(`${name} と ${name} がバトル中`)
+    await expect(strip).toContainText('第1バトルステップ')
+    await expect(strip).not.toContainText(name)
     expect(await boxOf(page, '.board')).toEqual(alone)
     const box = (await strip.boundingBox())!
     // PC は真ん中の列、スマートフォンは画面の幅に収める。`.duel__center` は、スマートフォンでは要素の枠を持たない。
