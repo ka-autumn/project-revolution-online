@@ -4400,17 +4400,18 @@ body {
  * バトル中に押したカードの詳細と確認。画面の下に、別々の枠で上下に重ねる。拡大した枠と盤面が隠れないように、
  * 背面は暗くしない（`duel-dialogs.tsx` の `AskDialog` の `inBattle`）。
  */
-.duel .dialog--バトル {
+.duel .dialog.dialog--バトル {
   flex-direction: column;
   justify-content: flex-end;
   gap: 8px;
-  padding: 8px;
+  /* 左の列の幅（`.duel` の `grid-template-columns`）を空けて、盤面の真ん中に置く。 */
+  padding: 8px 8px 8px calc(17rem + var(--gap-lg) * 2);
   background: none;
   backdrop-filter: none;
 }
 
-.duel .dialog--バトル > .dialog__detail--枠,
-.duel .dialog--バトル > .dialog__box {
+.duel .dialog.dialog--バトル > .dialog__detail--枠,
+.duel .dialog.dialog--バトル > .dialog__box {
   box-sizing: border-box;
   width: min(30rem, 100%);
   max-width: none;
@@ -4420,14 +4421,14 @@ body {
   box-shadow: 0 8px 26px rgb(60 20 0 / 0.5);
 }
 
-.duel .dialog--バトル > .dialog__box {
+.duel .dialog.dialog--バトル > .dialog__box {
   min-width: 0;
   max-height: none;
   padding: 0.8rem 1rem;
   border-color: #ff9d00;
 }
 
-.duel .dialog--バトル > .dialog__detail--枠 {
+.duel .dialog.dialog--バトル > .dialog__detail--枠 {
   --detail-card-width: 5.8rem;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -4484,13 +4485,17 @@ body {
 }
 
 @media (max-width: 768px) {
-  .duel .dialog--バトル > .dialog__box {
+  .duel .dialog.dialog--バトル {
+    padding: 8px;
+  }
+
+  .duel .dialog.dialog--バトル > .dialog__box {
     padding: 0.6rem 0.8rem;
     border-width: 2px;
     border-radius: 12px;
   }
 
-  .duel .dialog--バトル > .dialog__detail--枠 {
+  .duel .dialog.dialog--バトル > .dialog__detail--枠 {
     --detail-card-width: 5.2rem;
     padding: 0.6rem 0.8rem;
   }
