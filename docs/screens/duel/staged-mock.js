@@ -1,11 +1,12 @@
 /*
- * 見本：フェイズの中の演出（仕様書の「数値の変化」「プレイヤーへのダメージ」「スマッシュ判定」）。
+ * 見本：フェイズの中の演出（仕様書の「数値の変化」「プレイヤーへのダメージ」「スマッシュ判定」「バトル」「捨札に置かれる
+ * ユニット」）。
  *
  * index.html の本体のスクリプトの後に読み込む。見本は「表示切り替え」の一覧で選ぶ。選ぶとページを開き直すので、
  * 盤面はいつも同じ状態から始まる。URL で直接開く時は `?staged=<見本の名前>` を付ける。
  *
  * - `&still`: 動きを減らす設定の見え方にする（端末の設定を変更せずに見る）
- * - `&at=<ミリ秒>`: その瞬間で止める
+ * - `&at=<ミリ秒>`: その瞬間で止める。手を選ぶ見本は、選ぶところで止まる
  *
  * 長さは、どれもミリ秒。仕様書の値と同じにする。
  */
@@ -15,9 +16,21 @@ const MS = {
   tally: { grow: 200, count: 600, shrink: 180 },
   smash: { back: 180, dash: 270, touch: 70, home: 330, gain: 480, settle: 450 },
   reveal: { move: 300, show: 800, toZone: 250, rest: 150, flip: 300 },
+  battle: { zoom: 250, step: 600, quiet: 300, clash: 300, number: 800, none: 1000 },
+  fall: { move: 500, step: 120, spread: 500, dim: 300 },
+  cutIn: 2000,
 }
 const PLAYER_SIZE = () => (phone.matches ? 30 : 46)
+const TRAP_SCALE = () => (phone.matches ? 2 : 1.8)
+const DAMAGE = '#d81428'
+const BATTLE_STEPS = ['第1バトルステップ', '第1ダメージステップ', '第2バトルステップ', '第2ダメージステップ', 'バトル終了ステップ']
 const other = (whose) => (whose === '自分' ? '相手' : '自分')
+
+Object.assign(cards, {
+  見本・返り討ちの罠: { lv: 2, color: '緑', kind: 'トラップ', trigger: { kind: '攻撃' }, text: ['《攻撃された時》攻撃した敵を捨札に置く。'] },
+  見本・凍える罠: { lv: 2, color: '青', kind: 'トラップ', trigger: { kind: '攻撃' }, text: ['《攻撃された時》敵を 1 枚選び、フリーズする。'] },
+  見本・勇敢な見習い: { lv: 2, color: '黒', kind: 'ユニット', bp: 2500, sp: 1000, keywords: ['勇気'], traits: '騎士・♀', move: ['上'], text: ['勇気－5000（キーワード能力）'] },
+})
 
 const params = new URLSearchParams(location.search)
 const still = reducedMotion.matches || params.has('still')
@@ -56,6 +69,11 @@ function runUntil(time) {
 function holdMotions(time) {
   for (const { animation, from } of motions) if (animation.playState !== 'idle') animation.currentTime = Math.max(0, time - from)
 }
+// 手を待っていた後に、押した時刻から続ける
+function resume(next) {
+  now = clock()
+  next(now)
+}
 
 // 途中の値を付けた動き。`fade` は、動きを減らす設定でも使う（濃さだけが変化するもの）
 function fade(node, frames, duration, options = {}) {
@@ -73,12 +91,16 @@ function shake(node, frames, duration, options) {
   const animation = fade(node, frames, duration, options)
   at(now + duration, () => animation.cancel())
 }
+const shiver = (node) => shake(node, [{ translate: '0 0' }, { translate: '-5px 0' }, { translate: '5px 0' }, { translate: '-3px 0' }, { translate: '0 0' }], 350)
 
-// 段階の並び。段階は、終わる時刻を返す
+// 段階の並び。段階は、終わる時刻を返す。手を待つ段階は何も返さず、選ばれた時に `next` を呼ぶ
 function sequence(steps, time) {
   if (steps.length === 0) return
   const [first, ...rest] = steps
-  at(time, () => sequence(rest, first(now)))
+  at(time, () => {
+    const end = first(now, (later) => sequence(rest, later))
+    if (end !== undefined) sequence(rest, end)
+  })
 }
 
 // ---- 置き場 ----
@@ -93,6 +115,10 @@ const player = (whose) => $(`.player--${whose}`)
 const damageOf = (whose) => player(whose).querySelector('.player__damage strong')
 const smashZone = (whose) => $(`.group--${whose} .zone--スマッシュ`)
 const deckOf = (whose) => [...document.querySelectorAll('.board .zone--山札')].find((node) => (node === ownDeck) === (whose === '自分'))
+const square = (area, line) => document.querySelectorAll(`.board .square--${area}`)['左中右'.indexOf(line)]
+const units = (whose) => [...document.querySelectorAll('.board .square > .card')].filter((node) => whose === undefined || node.dataset.whose === whose)
+const trapZone = (whose) => document.querySelectorAll('.board .zone--トラップ')[whose === '自分' ? 1 : 0]
+const discardButton = (whose) => $(`.drawer--${whose} button[aria-label*="捨札（"]`)
 
 function middle(node) {
   const box = node.getBoundingClientRect()
@@ -117,6 +143,16 @@ function addCount(zoneNode, delta) {
   const title = zoneNode.querySelector('.zone__title')
   for (const text of title.querySelectorAll('span')) text.textContent = text.textContent.replace(/\d+/, (count) => Number(count) + delta)
 }
+function setDamage(node, value) {
+  node.dataset.damage = value
+  node.querySelector('.card__damage')?.remove()
+  node.querySelector('.card__face').append(Object.assign(make('span', 'card__damage'), { textContent: `ダメージ ${value}` }))
+}
+function ring(node, color, duration) {
+  node.style.setProperty('--ring', color)
+  node.classList.add('card--光る')
+  at(now + duration, () => node.classList.remove('card--光る'))
+}
 
 // ---- 見出しの帯（橙） ----
 // 後の帯も、場所は最初から空けておく（`delay` の間は見えないだけにする）
@@ -128,6 +164,85 @@ function banner(text, duration, { small = false, delay = 0 } = {}) {
   const here = { opacity: 1, ...(still ? {} : { transform: 'none' }) }
   fade(node, [{ ...away(60), easing: 'ease-out' }, { ...here, offset: edge }, { ...here, offset: 1 - edge, easing: 'ease-in' }, away(-60)], duration, { easing: 'linear', delay })
   at(now + delay + duration, () => node.remove())
+}
+
+// ---- 効果のカットイン（今の形。見出しと本文を 2 秒） ----
+function cutIn(whose, heading, lines) {
+  return (time) => {
+    const node = make('div', `cut-in cut-in--${whose}`, `<span class="cut-in__whose">${whose}</span><p class="cut-in__heading">${heading}</p><div class="cut-in__lines">${lines.map((line) => `<p class="cut-in__line">${line}</p>`).join('')}</div>`)
+    bands.append(node)
+    at(time + MS.cutIn, () => node.remove())
+    return time + MS.cutIn
+  }
+}
+
+// ---- バトルダメージ ----
+function blow(node, text, { total } = {}) {
+  ring(node, DAMAGE, 450)
+  if (total !== undefined) {
+    setDamage(node, total)
+    const pair = stage?.pairs.find((each) => each.zoomed === node)
+    if (pair) setDamage(pair.original, total)
+  }
+  const { x, y } = middle(node)
+  const label = Object.assign(make('div', 'blow'), { textContent: text })
+  label.style.left = `${x}px`
+  label.style.top = `${y}px`
+  flights.append(label)
+  const big = (scale) => (still ? {} : { transform: `scale(${scale})` })
+  fade(label, [{ opacity: 0, ...big(1.8) }, { opacity: 1, ...big(1), offset: 0.2 }, { opacity: 1, ...big(1), offset: 0.85 }, { opacity: 0, ...big(0.95) }], MS.battle.number)
+  shiver(node)
+  at(now + MS.battle.number, () => label.remove())
+}
+
+// ---- 捨札に置かれるユニット ----
+// スマートフォンでは捨札の束が盤面に無いので、画面の端の「捨札」のつまみへ動かす
+function pileSpot(whose) {
+  if (phone.matches) return { ...middle(discardButton(whose)), w: 24 }
+  return middle($(`.group--${whose} .zone--捨札 .pile .card, .group--${whose} .zone--捨札 .pile .zone__empty`))
+}
+function arrive(name, whose) {
+  const pileNode = $(`.group--${whose} .zone--捨札 .pile`)
+  addCount(pileNode.closest('.zone'), 1)
+  const badge = pileNode.querySelector('.pile__count')
+  if (badge) badge.textContent = Number(badge.textContent) + 1
+  pileNode.querySelector('.card, .zone__empty').replaceWith(card(name, whose))
+  const count = discardButton(whose)?.querySelector('strong')
+  if (count) count.textContent = Number(count.textContent) + 1
+}
+// 持ち主ごとに 0.12 秒ずつずらす（ずれの合計は 0.5 秒まで）。同じスクエアから動く 2 枚は、持ち主が違っても必ずずらす
+function fallTimes(nodes) {
+  const times = new Map()
+  const count = { 自分: 0, 相手: 0 }
+  const squareOf = (node) => stage?.pairs.find((each) => each.zoomed === node)?.original.parentElement ?? node.parentElement
+  for (const node of nodes) {
+    const { whose } = node.dataset
+    const size = nodes.filter((each) => each.dataset.whose === whose).length
+    const own = Math.min(MS.fall.step, MS.fall.spread / Math.max(size - 1, 1)) * count[whose]++
+    const beside = nodes.find((each) => times.has(each) && squareOf(each) === squareOf(node))
+    times.set(node, beside && Math.abs(times.get(beside) - own) < MS.fall.step / 2 ? times.get(beside) + MS.fall.step / 2 : own)
+  }
+  return times
+}
+// `time` から動かす。その 0.3 秒前に暗くする。最後の 1 枚が着く時刻を返す
+function fall(nodes, time) {
+  at(time - MS.fall.dim, () => { for (const node of nodes) node.classList.add('card--倒れる') })
+  const times = fallTimes(nodes)
+  for (const [node, wait] of times) {
+    at(time + wait, () => {
+      const { name, whose } = node.dataset
+      const from = middle(node)
+      const flight = fly(card(name, whose), Math.max(from.w, 40), 5)
+      const turned = node.classList.contains('card--フリーズ') ? 90 : 0
+      glide(flight, [pose(flight, from, { turn: turned }), pose(flight, pileSpot(whose))], MS.fall.move)
+      // 拡大した枠の中では、残ったカードの位置が動かないように、場所を空けておく
+      const pair = stage?.pairs.find((each) => each.zoomed === node)
+      if (pair) { pair.gone = true; pair.original.remove(); node.style.visibility = 'hidden' }
+      else node.remove()
+      at(now + (still ? 0 : MS.fall.move), () => { flight.remove(); arrive(name, whose) })
+    })
+  }
+  return time + Math.max(...times.values()) + MS.fall.move
 }
 
 // ---- 数値の変化 ----
@@ -231,7 +346,6 @@ function smash(unit, amount) {
 // ---- 手順の帯と、左の列のステップの一覧 ----
 function showProcedure(kind, html) {
   strip.classList.toggle('procedure--出ている', kind !== undefined)
-  strip.classList.toggle('procedure--スマッシュ判定', kind === 'スマッシュ')
   if (kind !== undefined) strip.innerHTML = `<span class="procedure__kind">${kind}</span><span>${html}</span>`
 }
 function showSteps(title, items, current) {
@@ -365,9 +479,318 @@ function judge(whose, rounds, names = REVEALED) {
   ]
 }
 
+// ---- バトル ----
+let stage
+// バトルのスクエアの場所（「中央エリア・中」）
+function place() {
+  const node = $('.mock-battle')
+  const area = [...node.classList].find((name) => /^square--.+エリア$/.test(name)).slice('square--'.length)
+  return `${area}・${'左中右'[[...document.querySelectorAll(`.board .square--${area}`)].indexOf(node)]}`
+}
+// 帯の文にカード名を入れない。スマートフォンでは場所を外して、ステップだけにする（`.procedure__place`）
+function showBattle(step) {
+  const node = $('.mock-battle')
+  node.classList.toggle('square--バトル中', step !== undefined)
+  if (step === undefined) {
+    node.querySelector('.square__battle')?.remove()
+    hideSteps()
+    return
+  }
+  if (!node.querySelector('.square__battle')) node.prepend(Object.assign(make('span', 'square__battle'), { textContent: 'バトル中' }))
+  showProcedure('バトル', `<span class="procedure__place">${place()}・</span>${BATTLE_STEPS[step]}`)
+  showSteps(`<span class="procedure__kind">バトル</span>${place()}`, BATTLE_STEPS.map((text) => ({ text, side: '横いっぱい' })), step)
+}
+// 中心はバトルのスクエアに合わせ、盤面の中に収まるように寄せる。自分のトラップゾーン（拡大した大きさ）と、
+// 手順の帯の場所と、押したカードの詳細の枠の場所は、最初から空けておく
+function openStage() {
+  const originals = ['相手', '自分'].map((whose) => $(`.mock-battle .card--${whose}`)).filter(Boolean)
+  const node = make('div', 'stage', '<span class="square__battle">バトル中</span>')
+  const shade = make('div', 'stage-shade')
+  const pairs = originals.map((original) => {
+    const zoomed = original.cloneNode(true)
+    zoomed.classList.remove('card--詳細中')
+    zoomed.addEventListener('mouseenter', () => { if (!phone.matches) renderDetail(original) })
+    zoomed.addEventListener('click', () => { if (phone.matches) openCardSheet(original, true) })
+    node.append(zoomed)
+    return { original, zoomed, gone: false }
+  })
+  duel.append(shade, node)
+  const from = $('.mock-battle').getBoundingClientRect()
+  const board = $('.board').getBoundingClientRect()
+  const trap = trapZone('自分').getBoundingClientRect()
+  const { offsetWidth: width, offsetHeight: height } = node
+  const left = trap.right + 6 + trap.width * (TRAP_SCALE() - 1)
+  const x = Math.max(left, Math.min(board.right - width - 6, from.left + from.width / 2 - width / 2))
+  const top = board.top + (phone.matches ? 22 : 54)
+  const bottom = Math.min(board.bottom - 6, phone.matches ? Infinity : innerHeight - 304)
+  const y = Math.max(top, Math.min(bottom - height, from.top + from.height / 2 - height / 2))
+  node.style.left = `${x}px`
+  node.style.top = `${y}px`
+  shade.style.cssText = `left:${board.left}px;top:${board.top}px;width:${board.width}px;height:${board.height}px`
+  const small = { opacity: 0, transform: `translate(${from.left + from.width / 2 - x - width / 2}px, ${from.top + from.height / 2 - y - height / 2}px) scale(${from.width / width})` }
+  const large = { opacity: 1, transform: 'none' }
+  stage = {
+    node,
+    pairs,
+    open: false,
+    zoomed: (whose) => pairs.find((each) => each.zoomed.dataset.whose === whose).zoomed,
+    frame: () => ({ left: x, right: x + width, top: y, bottom: y + height }),
+    grow() {
+      stage.open = true
+      node.classList.remove('stage--縮めた')
+      glide(node, [small, large], MS.battle.zoom)
+      fade(shade, [{ opacity: 0 }, { opacity: 1 }], MS.battle.zoom)
+      for (const each of pairs) {
+        // 拡大をやめている間に変化した向きを合わせる
+        each.zoomed.classList.toggle('card--フリーズ', each.original.classList.contains('card--フリーズ'))
+        each.original.style.visibility = 'hidden'
+      }
+      if (phone.matches) return
+      strip.classList.add('procedure--拡大')
+      strip.style.left = `${x + width / 2}px`
+      strip.style.top = `${y}px`
+    },
+    shrink() {
+      stage.open = false
+      node.classList.add('stage--縮めた')
+      glide(node, [large, small], MS.battle.zoom)
+      fade(shade, [{ opacity: 1 }, { opacity: 0 }], MS.battle.zoom)
+      for (const each of pairs) if (!each.gone) each.original.style.visibility = ''
+      strip.classList.remove('procedure--拡大')
+      strip.style.left = strip.style.top = ''
+    },
+    close() {
+      stage.shrink()
+      at(now + MS.battle.zoom, () => { node.remove(); shade.remove(); stage = undefined })
+    },
+  }
+  stage.grow()
+}
+const battleStart = (time) => { showBattle(0); openStage(); return time + MS.battle.step }
+const quiet = (step) => (time) => { showBattle(step); return time + MS.battle.quiet }
+// 片方だけが与える時は、与える側だけが動く
+function strike(step, hits) {
+  return (time) => {
+    showBattle(step)
+    const clash = still ? 0 : MS.battle.clash
+    const reach = hits.length > 1 ? 0.3 : 0.4
+    for (const { by, amount, total } of hits) {
+      const attacker = stage.zoomed(by)
+      const target = stage.zoomed(other(by))
+      const dx = middle(target).x - middle(attacker).x
+      attacker.style.zIndex = 5
+      shake(attacker, [{ translate: '0 0' }, { translate: `${-dx * 0.18}px 0`, offset: 0.4 }, { translate: `${dx * reach}px 0`, offset: 0.72 }, { translate: '0 0' }], clash + 120, { easing: 'ease-in' })
+      at(time + clash, () => blow(target, amount, { total }))
+    }
+    const gone = time + clash + MS.battle.number
+    at(gone, () => { for (const each of stage.pairs) each.zoomed.style.zIndex = '' })
+    const dead = hits.filter((hit) => hit.dies).map((hit) => stage.zoomed(other(hit.by)))
+    return dead.length === 0 ? gone + 200 : fall(dead, gone) + 200
+  }
+}
+const noDamage = (time) => {
+  showBattle(3)
+  const frame = stage.frame()
+  const node = Object.assign(make('div', 'no-damage'), { textContent: 'バトルダメージなし' })
+  node.style.left = `${(frame.left + frame.right) / 2}px`
+  node.style.top = `${(frame.top + frame.bottom) / 2 + 12}px`
+  flights.append(node)
+  fade(node, [{ opacity: 0 }, { opacity: 1, offset: 0.15 }, { opacity: 1, offset: 0.85 }, { opacity: 0 }], MS.battle.none)
+  at(time + MS.battle.none, () => node.remove())
+  return time + MS.battle.none
+}
+// 拡大をやめて盤面全体で見せ、終わったら拡大に戻す。盤面のカードを選ぶ選択と、割り込んだ判定に使う
+const aside = (steps) => [
+  (time) => { stage.shrink(); return time + MS.battle.zoom },
+  ...steps,
+  (time) => { stage.grow(); return time + MS.battle.zoom },
+]
+const battleEnd = [
+  (time) => { showBattle(4); return time + MS.battle.step },
+  (time) => { stage.close(); return time + MS.battle.zoom },
+  (time) => { showBattle(); return time },
+]
+
+// ---- バトル中に自分が手を選ぶ（クリックモード） ----
+const EXPAND = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2H14v4.5M14 2 9 7M6.5 14H2V9.5M2 14l5-5"/></svg>'
+// 操作パネルを、クリックモードの「行える手」の表示にする。戻り値で、演出中の表示に戻す
+function openControls({ guide, reason, pass, count }) {
+  duel.classList.remove('duel--演出中')
+  const list = $('.controls__list')
+  list.innerHTML = `<p class="actions__none">${guide}</p>${pass ? '<button type="button" class="button--primary">優先権を放棄する</button>' : ''}`
+  $('.controls__reason').textContent = reason
+  $('.phone-priority').textContent = `自分の優先権・${reason}`
+  const [click, button] = document.querySelectorAll('.controls .mode button')
+  click.className = 'mode--選択中'
+  button.className = ''
+  const open = $('#actions-open')
+  open.hidden = !pass
+  open.textContent = `行える手（${count}）`
+  return () => duel.classList.add('duel--演出中')
+}
+function chooseInBattle({ usable, onUse, onPass }) {
+  return (time, next) => {
+    const zoneNode = trapZone('自分')
+    const trap = zoneNode.querySelector('.card')
+    const nodes = [...(usable.includes('トラップ') ? [trap] : []), ...document.querySelectorAll('.hand--自分 .card')].filter((node) => node === trap || usable.includes(node.dataset.name))
+    const enemy = stage.pairs[0].original.dataset.name
+    const closeControls = openControls({ guide: '操作するカードを選択してください', reason: `相手の「${enemy}」とバトル中です`, pass: true, count: nodes.length + 1 })
+    for (const node of nodes) node.classList.add('card--押せる', 'card--使える')
+    zoneNode.style.setProperty('--trap-scale', TRAP_SCALE())
+    if (nodes.includes(trap)) zoneNode.classList.add('zone--使える', 'zone--大きい')
+    glide(zoneNode, [{ transform: 'none' }, { transform: `scale(${TRAP_SCALE()})` }], MS.battle.zoom).finished.then((animation) => animation.cancel()).catch(() => {})
+
+    const look = Object.assign(make('button', 'stage__look'), { type: 'button', textContent: '盤面を見る' })
+    stage.node.append(look)
+    const battleSquare = $('.mock-battle')
+    const toggle = () => {
+      const away = stage.open
+      now = clock()
+      if (away) stage.shrink()
+      else stage.grow()
+      // 盤面を見ている間は、隣のスクエアを隠さないように、トラップゾーンも元の大きさに戻す
+      zoneNode.classList.toggle('zone--大きい', !away && nodes.includes(trap))
+      look.hidden = away
+      strip.classList.toggle('procedure--戻る', away)
+      battleSquare.classList.toggle('square--戻る', away)
+      strip.querySelector('.procedure__return')?.remove()
+      battleSquare.querySelector('.square__expand')?.remove()
+      if (!away) return
+      strip.append(Object.assign(make('span', 'procedure__return'), { textContent: 'バトルに戻る' }))
+      battleSquare.append(make('span', 'square__expand', EXPAND))
+    }
+    look.addEventListener('click', toggle)
+
+    let dialog
+    const finish = (steps) => {
+      if (!stage.open) toggle()
+      document.removeEventListener('click', press, true)
+      dialog?.remove()
+      look.remove()
+      for (const node of nodes) node.classList.remove('card--押せる', 'card--使える')
+      zoneNode.classList.remove('zone--使える', 'zone--大きい')
+      closeControls()
+      resume((later) => sequence([...steps, (end) => { next(end) }], later + 50))
+    }
+    const press = (event) => {
+      if (dialog?.contains(event.target) || event.target.closest('.mock-switch')) return
+      const stop = () => { event.stopPropagation(); event.preventDefault() }
+      if (!stage.open && (battleSquare.contains(event.target) || strip.contains(event.target))) { stop(); toggle(); return }
+      const node = nodes.includes(trap) && zoneNode.contains(event.target) ? trap : nodes.find((each) => each.contains(event.target))
+      if (node) {
+        stop()
+        dialog?.remove()
+        dialog = askToUse(node, node === trap, () => finish(onUse(node)), () => { dialog.remove(); dialog = undefined })
+      } else if (event.target.closest('.controls__list .button--primary')) {
+        stop()
+        finish(onPass)
+      }
+    }
+    document.addEventListener('click', press, true)
+  }
+}
+// カードの詳細と確認を、別々の枠で画面の下に重ねる
+function askToUse(node, isTrap, yes, no) {
+  const { name } = node.dataset
+  const { kind, lv, color, text } = cards[name]
+  const box = make('div', 'ask', `
+    <div class="ask__detail"><div><b class="ask__name">${name}</b><span class="ask__meta">${kind}　Lv${lv}　${color}</span><p class="ask__text">${text.join('<br>')}</p></div></div>
+    <div class="ask__confirm" role="dialog" aria-label="確認"><p>${name}${isTrap ? 'を発動しますか？' : 'の「勇気」を起動しますか？'}</p><button type="button" class="button--primary">${isTrap ? '発動する' : '起動する'}</button><button type="button">やめる</button></div>`)
+  box.querySelector('.ask__detail').prepend(card(name, '自分'))
+  const board = $('.board').getBoundingClientRect()
+  box.style.setProperty('--ask-center', `${phone.matches ? innerWidth / 2 : board.left + board.width / 2}px`)
+  const [use, quit] = box.querySelectorAll('button')
+  use.addEventListener('click', yes)
+  quit.addEventListener('click', no)
+  duel.append(box)
+  return box
+}
+// 効果で、盤面のカードを 1 枚選ぶ。`chosen` に、選んだカードを渡す
+function chooseOnBoard({ guide, nodes, chosen }) {
+  return (time, next) => {
+    const candidates = nodes()
+    const closeControls = openControls({ guide, reason: '', pass: false })
+    $('.phone-priority').textContent = guide
+    for (const node of candidates) node.classList.add('card--押せる')
+    const press = (event) => {
+      const node = candidates.find((each) => each.contains(event.target))
+      if (node === undefined) return
+      event.stopPropagation()
+      event.preventDefault()
+      document.removeEventListener('click', press, true)
+      for (const each of candidates) each.classList.remove('card--押せる')
+      closeControls()
+      chosen(node)
+      resume((later) => next(later + 50))
+    }
+    document.addEventListener('click', press, true)
+  }
+}
+
 // ---- 見本の盤面 ----
 const clearBattle = (...whose) => { for (const side of whose) $(`.mock-battle .card--${side}`)?.remove() }
 const setPlayerDamage = (whose, value) => { damageOf(whose).textContent = value }
+function setBattle(enemy, own) {
+  clearBattle('相手', '自分')
+  $('.mock-battle').append(card(enemy, '相手'), card(own, '自分'))
+}
+// 中央エリア・中のバトルを、ほかのスクエアに移す
+function moveBattle(area, line) {
+  const from = $('.mock-battle')
+  const to = square(area, line)
+  const fighters = [...from.querySelectorAll('.card')]
+  from.append(...to.querySelectorAll('.card'))
+  to.append(...fighters)
+  from.classList.remove('mock-battle')
+  to.classList.add('mock-battle')
+}
+function setTrap(name) {
+  trapZone('自分').querySelector('.card').replaceWith(card(name, '自分'))
+}
+function refan(whose) {
+  const hand = $(`.hand--${whose}`)
+  const nodes = [...hand.querySelectorAll('.card')]
+  fan(hand, nodes, whose === '自分' ? 4 : -3)
+  const label = hand.querySelector('.hand__label')
+  label.textContent = label.textContent.replace(/\d+/, nodes.length)
+}
+const both = [{ by: '自分', amount: 4500, total: 5500, dies: true }, { by: '相手', amount: 5000, total: 5000, dies: true }]
+const fight = (...middleSteps) => [battleStart, ...middleSteps, ...battleEnd]
+// 効果で捨札に置いたユニットは、一瞬で切り替える（動かすのは、効果の帯と一緒に実装する）
+const discardAtOnce = (node) => {
+  const pair = stage.pairs.find((each) => each.zoomed === node)
+  pair.gone = true
+  pair.original.remove()
+  node.style.visibility = 'hidden'
+  arrive(node.dataset.name, node.dataset.whose)
+}
+const waitInBattle = (usable = ['トラップ']) => fight(
+  chooseInBattle({
+    usable,
+    onUse: (node) => node.closest('.hand')
+      ? [
+          // 「勇気」のコスト。手札から捨てるカードには動きを付けない
+          (time) => {
+            node.remove()
+            arrive(node.dataset.name, '自分')
+            refan('自分')
+            // 効果で倒れたユニットは、カットインと同時に一瞬で捨札へ切り替える
+            const fallen = square('中央エリア', '左').querySelector('.card')
+            fallen.remove()
+            arrive(fallen.dataset.name, '相手')
+            return time
+          },
+          cutIn('自分', `${node.dataset.name}の効果、起動！`, ['見本・突撃兵にダメージ5000']),
+          quiet(1), quiet(2), strike(3, both),
+        ]
+      : [
+          (time) => { discardAtOnce(stage.zoomed('相手')); return time },
+          cutIn('自分', `${node.dataset.name}を発動！`, ['見本・メカナイトを相手の捨札に置いた']),
+          quiet(1), quiet(2), noDamage,
+        ],
+    onPass: [quiet(1), quiet(2), strike(3, both)],
+  }),
+)
 
 // 自分のスマッシュの枚数を変更する
 function setSmashes(count) {
@@ -393,6 +816,32 @@ const SCENES = {
       setSmashes(6)
       $('.result--敗北 .result__reason').textContent = '自分のスマッシュが 7 枚以上になった'
     }, () => [...judge('自分', 2).slice(0, 4), (time) => { hideSteps(); duel.classList.add('show-result-lose'); return time }]],
+  },
+  バトル: {
+    'battle-both': ['両方が倒れる', () => {}, () => fight(quiet(1), quiet(2), strike(3, both))],
+    'battle-one': ['片方だけが倒れる', () => setBattle('見本・メカナイト', '見本・霧島透'), () => fight(quiet(1), quiet(2), strike(3, [{ by: '自分', amount: 4500, total: 4500 }, { by: '相手', amount: 5000, total: 5000, dies: true }]))],
+    'battle-first': ['「元気」を持つ自分のユニットが、先に倒す', () => {}, () => fight(strike(1, [both[0]]), quiet(2), noDamage)],
+    'battle-weak': ['「元気」を持つ自分のユニットの BP が低い', () => setBattle('見本・メカナイト', '見本・苦労人の騎士'), () => fight(strike(1, [{ by: '自分', amount: 3000, total: 3000 }]), quiet(2), strike(3, [both[1]]))],
+    'battle-corner-enemy': ['盤面の端で起きる（敵エリア・右）', () => moveBattle('敵エリア', '右'), () => fight(quiet(1), quiet(2), strike(3, both))],
+    'battle-wait': ['自分が手を選ぶ（トラップを押す、盤面を見る、優先権を放棄する）', () => setTrap('見本・返り討ちの罠'), () => waitInBattle()],
+    'battle-wait-hand': ['自分が手を選ぶ（バトル中に敵が置かれて、手札の「勇気」も使える）', () => {
+      setTrap('見本・返り討ちの罠')
+      square('中央エリア', '左').append(card('見本・突撃兵', '相手'))
+      document.querySelectorAll('.hand--自分 .card')[2].replaceWith(card('見本・勇敢な見習い', '自分'))
+      refan('自分')
+    }, () => waitInBattle(['トラップ', '見本・勇敢な見習い'])],
+    'battle-pick': ['バトル中に、効果で盤面の敵を選ぶ（今のカットインの後に拡大をやめて選び、選んだ結果を見せたら戻る）', () => setTrap('見本・凍える罠'), () => {
+      let target
+      return fight(
+        cutIn('自分', '見本・凍える罠を発動！', []),
+        ...aside([
+          chooseOnBoard({ guide: 'フリーズする敵を選択してください', nodes: () => units('相手').filter((node) => !node.closest('.mock-battle')), chosen: (node) => { target = node } }),
+          // 選んだ後の盤面に、カットインは無い。フリーズの向きに回るのは、拡大に戻る間も続く
+          (time) => { setFrozen(target, true, !still && stopAt === undefined); return time },
+        ]),
+        quiet(1), quiet(2), strike(3, both),
+      )
+    }],
   },
   プレイヤーへのダメージ: {
     'smash-own': ['自分のユニットがスマッシュ（500。判定は始まらない）', () => { clearBattle('相手'); setStat($('.mock-battle .card'), 'sp', 500); setPlayerDamage('相手', 0) }, () => [smash($('.mock-battle .card'), 500)]],

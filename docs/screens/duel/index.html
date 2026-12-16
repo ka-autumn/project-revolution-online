@@ -2096,6 +2096,8 @@ body {
   }
 
   .procedure { grid-area: proc; padding: 0 0.6rem; font-size: 0.7rem; }
+  /* バトルの手順の帯は、ステップだけにする。場所は、拡大した枠と、光っているスクエアで分かる */
+  .procedure__place { display: none; }
 
   /*
    * 盤面は PC の形のまま、画面の幅に合わせて縮める（縮める率は --board-zoom。モックでは JS が
@@ -2617,7 +2619,7 @@ body {
     <div class="hand hand--相手" aria-label="相手の手札" id="hand-opponent">
       <span class="hand__label">相手の手札（6）</span>
     </div>
-    <div class="procedure"><span class="procedure__kind">バトル</span>中央エリア・中：見本・メカナイト と 見本・霧島透 がバトル中</div>
+    <div class="procedure"><span class="procedure__kind">バトル</span><span><span class="procedure__place">中央エリア・中・</span>第1バトルステップ</span></div>
     <div class="board" id="board"></div>
     <div class="hand hand--自分" aria-label="自分の手札" id="hand-own">
       <span class="hand__label">自分の手札（6）</span>
@@ -2748,7 +2750,7 @@ body {
   <label><input type="checkbox" data-show="show-target-sheet">スマホ：カードを選ぶシート（要「効果でカードを選ぶ」。敵エリアのユニットを押した。押せる相手のユニットを押すと、そのカードのシートが開く）</label>
   <label><input type="checkbox" data-show="show-focus">山札にキーボードの手</label>
   <label><input type="checkbox" data-show="show-cost">コストの選択</label>
-  <label><input type="checkbox" data-show="show-battle">バトル中</label>
+  <label><input type="checkbox" data-show="show-battle">バトル中（拡大していない時の、スクエアと手順の帯。拡大は「フェイズの中の演出」の「バトル」で見る）</label>
   <label><input type="checkbox" data-show="show-transition">切り替わり</label>
   <label><input type="checkbox" data-show="show-cut-in">カットイン（相手）</label>
   <label><input type="checkbox" data-show="show-cut-in-own">カットイン（自分）</label>
