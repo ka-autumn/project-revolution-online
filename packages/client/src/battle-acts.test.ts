@@ -188,7 +188,7 @@ describe('バトルの場面の並び', () => {
 describe('複数のメッセージにまたがるバトル', () => {
   it('間が空いて届いても、拡大したまま止まり、続きが届いたら拡大し直さずに続ける', () => {
     const before = duel()
-    const [[started], [first]] = untilSecondDamage(before)
+    const [started, first] = untilSecondDamage(before).map(([board]) => board!)
     const shown = receiveBoards(NO_TIMELINE, { perspective: before, animateFrom: 0 }, -1)
     const waiting = receiveBoards(shown, arrivalOf(before, started!), 0)
 

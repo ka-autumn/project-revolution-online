@@ -1,6 +1,8 @@
 import type { Player } from '@revolution/engine'
 
 import { ACT_ATTRIBUTE } from './act-flights.js'
+import { BATTLE_MS, CLASH_RETURN_MS, FALL_MS, clashOf } from './battle-acts.js'
+import type { BattleAct } from './battle-acts.js'
 import type { ActPart } from './act-flights.js'
 import { COUNTING_NUMBER, MOVING_CARD } from './duel-board.js'
 import { bezier, clamp, easeIn, easeOut, settling, valuesAt } from './motion-curve.js'
@@ -24,8 +26,8 @@ import {
 import type { SceneAct, ShownAct } from './phase-acts.js'
 
 /*
- * 場面の中の動き（スマッシュと、スマッシュ判定）を画面に塗る（ADR-0080、対戦画面の仕様書の「プレイヤーへのダメージ」と
- * 「スマッシュ判定」）。`draw-motion.ts` と同じく、描き直すたびと `requestAnimationFrame` のたびに、時計の時刻から位置を
+ * 場面の中の動き（スマッシュ・スマッシュ判定・バトル）を画面に塗る（ADR-0080、対戦画面の仕様書の「プレイヤーへのダメージ」
+ * 「スマッシュ判定」「バトル」「捨札に置かれるユニット」）。`draw-motion.ts` と同じく、描き直すたびと `requestAnimationFrame` のたびに、時計の時刻から位置を
  * 計算する。進み具合を溜めないので、途中で描き直しても、画面の大きさが変化しても、時計どおりの位置から続く。
  */
 
@@ -67,6 +69,8 @@ export function createActMotion({ root, clock, isPhone }: {
   let frame: number | undefined
   /** ぶつかって揺らしている枠。 */
   let shaken: HTMLElement | undefined
+  /** バトルでぶつかって動かした・光らせたカード。次に塗る前に戻す。 */
+  let touched: readonly HTMLElement[] = []
 
   const cancel = (): void => {
     if (frame !== undefined) cancelAnimationFrame(frame)
@@ -77,12 +81,20 @@ export function createActMotion({ root, clock, isPhone }: {
     // 揺れている枠の数値の位置を測らないように、先に戻す。動きが終わった後と、飛ばした後も、ここで戻る。
     shaken?.style.removeProperty('transform')
     shaken = undefined
+    for (const card of touched) {
+      card.style.removeProperty('translate')
+      card.style.removeProperty('z-index')
+      card.classList.remove(STRUCK_CARD)
+    }
+    touched = []
     if (shown === undefined) return
     const elapsed = clock() - shown.startedAt
     const moving = movingSpanOf(shown.act, shown.reducedMotion)
     if (moving === undefined) return
+    const whoseOf = (player: Player): Whose => (player === viewer ? '自分' : '相手')
     // 動き始める前にも 1 度塗る。塗るまでの要素は画面の左上にあるので、始めから隠しておくためである。
-    shaken = paintAct(root, shown, elapsed, (player) => (player === viewer ? '自分' : '相手'), isPhone())
+    if (isBattleAct(shown.act)) touched = paintBattle(root, shown.act, elapsed, whoseOf, isPhone(), shown.reducedMotion)
+    else shaken = paintAct(root, shown, elapsed, whoseOf, isPhone())
     if (elapsed >= moving.from && elapsed < moving.until) frame = requestAnimationFrame(run)
   }
 
@@ -119,7 +131,7 @@ function paintAct(
     case '裏返す':
       paintFlip(root, elapsed, whoseOf(act.player))
       return undefined
-    case '判定の終了':
+    default:
       return undefined
   }
 }
@@ -270,4 +282,162 @@ function paintFlip(root: HTMLElement, elapsed: number, whose: Whose): void {
   const side = turning < half ? front : back
   side.style.setProperty('--flight-width', `${spot.w}px`)
   place(side, spot, turning < half ? 1 - easeIn(turning / half) : easeOut(clamp((turning - half) / half)))
+}
+
+/** ダメージを受けたユニットの、光っている間のクラス。 */
+const STRUCK_CARD = 'card--打たれた'
+/** ダメージを受けたユニットが光る時間と、震える時間。 */
+const STRUCK_GLOW_MS = 450
+const SHIVER_MS = 350
+
+const BATTLE_KINDS: ReadonlySet<SceneAct['kind']> = new Set(['バトルの開始', 'バトルのステップ', 'バトルダメージ', 'バトルダメージなし', '捨札へ動く', 'バトルの終了', '拡大をやめる', '拡大に戻る'])
+const isBattleAct = (act: SceneAct): act is BattleAct => BATTLE_KINDS.has(act.kind)
+const partsOf = (root: HTMLElement, part: ActPart): readonly HTMLElement[] => [...root.querySelectorAll<HTMLElement>(`[data-${ACT_ATTRIBUTE}="${part}"]`)]
+
+/**
+ * バトルのユニット。拡大した枠があればその中の、無ければ盤面のバトルのスクエアの、`whose` が支配するユニット。
+ * 枠の中のカードも、盤面のカードも、支配者のクラス（`card--自分`・`card--相手`）を持つ。
+ */
+function fighterOf(root: HTMLElement, whose: Whose): HTMLElement | null {
+  return (
+    root.querySelector<HTMLElement>(`.duel > .stage:not([aria-hidden]) .stage__slot--${whose} > .card`) ??
+    root.querySelector<HTMLElement>(`.duel .board .square--バトル中 > .card--${whose}:not(.card--拡大中)`)
+  )
+}
+
+/** バトルの動きを塗る。動かした・光らせたカードを返す（次に塗る前に戻す）。 */
+function paintBattle(root: HTMLElement, act: BattleAct, elapsed: number, whoseOf: (player: Player) => Whose, phone: boolean, reducedMotion: boolean): readonly HTMLElement[] {
+  switch (act.kind) {
+    case 'バトルダメージ':
+      return paintClash(root, act, elapsed, whoseOf, reducedMotion)
+    case 'バトルダメージなし': {
+      const [label] = partsOf(root, 'ダメージなし')
+      const stage = root.querySelector<HTMLElement>('.duel > .stage') ?? root.querySelector<HTMLElement>('.duel .board .square--バトル中')
+      if (label === undefined || stage === null) return []
+      const box = stage.getBoundingClientRect()
+      label.style.left = `${box.left + box.width / 2}px`
+      label.style.top = `${box.top + box.height / 2 + 12}px`
+      const { opacity } = valuesAt(
+        [
+          { at: 0, values: { opacity: 0 } },
+          { at: 0.15, values: { opacity: 1 } },
+          { at: 0.85, values: { opacity: 1 } },
+          { at: 1, values: { opacity: 0 } },
+        ],
+        elapsed / BATTLE_MS.none,
+      )
+      label.style.opacity = String(opacity)
+      return []
+    }
+    case '捨札へ動く':
+      paintFalls(root, act, elapsed, whoseOf, phone)
+      return []
+    default:
+      return []
+  }
+}
+
+/**
+ * ぶつかる動きと、ダメージの数字。両方が与える時は両方が、片方だけが与える時は与える側だけが動く。数字は、ぶつかって
+ * から、ダメージを受けたユニットの上に表示する。
+ */
+function paintClash(
+  root: HTMLElement,
+  act: Extract<BattleAct, { readonly kind: 'バトルダメージ' }>,
+  elapsed: number,
+  whoseOf: (player: Player) => Whose,
+  reducedMotion: boolean,
+): readonly HTMLElement[] {
+  const touched: HTMLElement[] = []
+  const numbers = partsOf(root, 'ダメージ')
+  const clash = clashOf(reducedMotion)
+  const reach = act.hits.length > 1 ? 0.3 : 0.4
+  act.hits.forEach((hit, at) => {
+    const by = whoseOf(hit.by)
+    const attacker = fighterOf(root, by)
+    const target = fighterOf(root, by === '自分' ? '相手' : '自分')
+    const number = numbers[at]
+    if (attacker !== null && target !== null && !reducedMotion && elapsed < clash + CLASH_RETURN_MS) {
+      const dx = centerOf(target.getBoundingClientRect()).x - centerOf(attacker.getBoundingClientRect()).x
+      const { x } = valuesAt(
+        [
+          { at: 0, values: { x: 0 }, ease: easeIn },
+          { at: 0.4, values: { x: -dx * 0.18 }, ease: easeIn },
+          { at: 0.72, values: { x: dx * reach }, ease: easeIn },
+          { at: 1, values: { x: 0 } },
+        ],
+        elapsed / (clash + CLASH_RETURN_MS),
+      )
+      attacker.style.translate = `${x}px 0`
+      attacker.style.zIndex = '5'
+      touched.push(attacker)
+    }
+    const struck = elapsed - clash
+    if (target !== null && struck >= 0 && struck < STRUCK_GLOW_MS) {
+      target.classList.add(STRUCK_CARD)
+      if (!reducedMotion && struck < SHIVER_MS) {
+        const points = [0, -5, 5, -3, 0]
+        const { x } = valuesAt(points.map((each, index) => ({ at: index / (points.length - 1), values: { x: each } })), struck / SHIVER_MS)
+        target.style.translate = `${x}px 0`
+      }
+      touched.push(target)
+    }
+    if (number === undefined) return
+    // 消える時刻は、動きを減らす設定でも同じにする（場面の長さを変更しない）。
+    const shownFor = BATTLE_MS.clash + BATTLE_MS.number - clash
+    const showing = target !== null && struck >= 0 && struck < shownFor
+    number.style.visibility = showing ? 'visible' : 'hidden'
+    if (!showing) return
+    const center = centerOf(target.getBoundingClientRect())
+    const { opacity, scale } = valuesAt(
+      [
+        { at: 0, values: { opacity: 0, scale: reducedMotion ? 1 : 1.8 } },
+        { at: 0.2, values: { opacity: 1, scale: 1 } },
+        { at: 0.85, values: { opacity: 1, scale: 1 } },
+        { at: 1, values: { opacity: 0, scale: reducedMotion ? 1 : 0.95 } },
+      ],
+      settling(struck / shownFor),
+    )
+    number.style.left = `${center.x}px`
+    number.style.top = `${center.y}px`
+    number.style.opacity = String(opacity)
+    number.style.transform = `scale(${scale})`
+  })
+  return touched
+}
+
+/** 持ち主の捨札の置き場所。スマートフォンでは、画面の端の「捨札」のつまみ。 */
+function pileOf(root: HTMLElement, whose: Whose, phone: boolean): Pose | undefined {
+  if (phone) {
+    const knob = root.querySelector<HTMLElement>(`.duel .drawer--${whose} .drawer__knob[aria-label^="${whose}の捨札（"]`)
+    if (knob === null) return undefined
+    return { ...centerOf(knob.getBoundingClientRect()), w: 24 }
+  }
+  const pile = root.querySelector<HTMLElement>(`.duel .group--${whose}.group--捨札 .zone--捨札 .pile > :is(.card, .zone__empty)`)
+  if (pile === null) return undefined
+  const box = pile.getBoundingClientRect()
+  return { ...centerOf(box), w: box.width }
+}
+
+/** バトルダメージで倒れたユニットを、持ち主の捨札へ動かす。横向きのカードは、動きながら縦に戻す。 */
+function paintFalls(root: HTMLElement, act: Extract<BattleAct, { readonly kind: '捨札へ動く' }>, elapsed: number, whoseOf: (player: Player) => Whose, phone: boolean): void {
+  const flights = partsOf(root, '捨札へ')
+  act.falls.forEach(({ card, delay }, at) => {
+    const flight = flights[at]
+    if (flight === undefined) return
+    const progress = (elapsed - delay) / FALL_MS.move
+    const source = progress >= 0 && progress < 1 ? fighterOf(root, whoseOf(card.controller)) : null
+    const pile = progress >= 0 && progress < 1 ? pileOf(root, whoseOf(card.owner), phone) : undefined
+    showing(flight, source !== null && pile !== undefined)
+    if (source === null || pile === undefined) return
+    const box = source.getBoundingClientRect()
+    const turned = card.orientation === 'フリーズ'
+    // 横向きのカードは、外接する箱が横長になる。縦に戻した時の幅は、箱の高さである。
+    const from = { ...centerOf(box), w: Math.max(turned ? box.height : box.width, 40) }
+    const pose = between(from, pile, settling(progress))
+    flight.style.setProperty('--flight-width', `${from.w}px`)
+    const scale = pose.w / (flight.offsetWidth || 1)
+    const turn = turned ? 90 * (1 - settling(progress)) : 0
+    flight.style.transform = `translate(${pose.x}px, ${pose.y}px) rotate(${turn}deg) scale(${scale}) translate(${-flight.offsetWidth / 2}px, ${-flight.offsetHeight / 2}px)`
+  })
 }

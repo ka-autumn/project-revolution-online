@@ -553,6 +553,11 @@ export interface AnimationFrame {
    * 画面の側で拡大をやめている時（「盤面を見る」・盤面を選ぶ選択）は、呼ぶ側がさらに掛け合わせる。
    */
   readonly battleZoom: number
+  /**
+   * バトルのスクエアを拡大した枠を置くか。拡大している間と、広がり始める場面の始めから真になる。枠が置かれている間は、
+   * 枠の中のカードがカードの詳細・キーボード・読み上げを受け持つ（`battle-stage.tsx`）。
+   */
+  readonly battleStaged: boolean
   /** 動いている盤面のカードと、スマッシュ判定で表向きに置いてあるカード。 */
   readonly actedCards: ReadonlyMap<TrackingId, ActedCard>
   /** 動きの途中のプレイヤーの枠。 */
@@ -584,6 +589,7 @@ export function animationAt(timeline: AnimationTimeline, now: number, options: T
       cutIns: [],
       act: undefined,
       battleZoom: 0,
+      battleStaged: false,
       actedCards: new Map(),
       playerEffects: new Map(),
       caughtUp: true,
@@ -637,6 +643,7 @@ export function animationAt(timeline: AnimationTimeline, now: number, options: T
     ...(scene.act === undefined ? [] : actChangesAt(scene.act, reducedMotion).map((at) => scene.startsAt + at)),
   ].filter((at) => at > now)
   const isLast = index === scenes.length - 1
+  const battleZoom = battleZoomOf(scene, act, elapsed, reducedMotion)
 
   return {
     board: turning.waiting.size === 0 ? damaged : withOrientations(damaged, turning.waiting),
@@ -649,7 +656,8 @@ export function animationAt(timeline: AnimationTimeline, now: number, options: T
       act === undefined
         ? undefined
         : { key: `${scene.serial}`, act, startedAt: scene.startsAt, reducedMotion },
-    battleZoom: battleZoomOf(scene, act, elapsed, reducedMotion),
+    battleZoom,
+    battleStaged: battleZoom > 0 || act?.kind === '拡大に戻る' || (act?.kind === 'バトルの開始' && scene.aside !== true),
     actedCards,
     playerEffects: new Map(state?.player === undefined ? [] : [[state.player.player, state.player.effect]]),
     // 回っているカードと引いたカードは条件に含めない。見出しのある場面の分は場面の中で終わり、それ以外は操作を

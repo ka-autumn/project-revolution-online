@@ -4,6 +4,7 @@ import type { ComponentChildren } from 'preact'
 import { useContext, useLayoutEffect, useRef } from 'preact/hooks'
 
 import { highlightedSquares } from './area-highlight.js'
+import { battleStepLabel } from './battle-acts.js'
 import { BoardCard, cardKeyOf } from './board-card.js'
 import type { BoardCardProps } from './board-card.js'
 import { FOCUS_KEY_ATTRIBUTE, REGION_ATTRIBUTE } from './board-keyboard.js'
@@ -254,9 +255,20 @@ function Zone({ zone, picking, framed = true, phoneOpener, trap, area, region }:
   readonly region?: Region
 }) {
   const choosing = framed && choosesFrom(zone, picking)
-  const className = `zone zone--${zone.zone}${choosing ? ' zone--候補あり' : ''}${trap === undefined ? '' : ' zone--置き先'}`
+  // バトル中に手を選んでいる間は、押せるトラップのある自分のトラップゾーンを光らせ、どこを押してもそのトラップを押す
+  // （トラップゾーンには 1 枚しか置かれない。総合ルール 第2部 第20章 3-1・第4部 第14章 4-8）。
+  const usable = region === 'own' && zone.zone === 'トラップゾーン' && picking?.usable !== undefined ? zone.cards.find((card) => isPickable(card, picking)) : undefined
+  const usableClass = usable === undefined ? '' : ` zone--使える${picking?.usable?.largeTrap === true ? ' zone--大きい' : ''}`
+  const className = `zone zone--${zone.zone}${choosing ? ' zone--候補あり' : ''}${trap === undefined ? '' : ' zone--置き先'}${usableClass}`
   const trapAttributes =
-    trap === undefined
+    usable?.kind === '表' && picking !== undefined
+      ? {
+          // 中のカードが押せるカードとして止まる先になるので、ゾーンは押す範囲を広げるだけにする。
+          onClick: (event: MouseEvent) => {
+            if ((event.target as Element).closest('.card') === null) picking.onCard(usable.id)
+          },
+        }
+      : trap === undefined
       ? {}
       : {
           role: 'button' as const,
@@ -499,10 +511,14 @@ export const AREA_HIGHLIGHT = 'square--エリア強調'
  * スクエア 1 つ。バトルが起きているスクエアには、上端にも「バトル中」の帯を表示し、枠を
  * 赤く光らせる（ADR-0027）。
  */
-function SquareBlock({ square, picking, battle, keyboard, row, column, area, nodeRef }: {
+function SquareBlock({ square, picking, battle, staged, onReturn, keyboard, row, column, area, nodeRef }: {
   readonly square: SquareView
   readonly picking: BoardPicking | undefined
   readonly battle: BattleView | undefined
+  /** バトルのスクエアを拡大した枠（`battle-stage.tsx`）が、このスクエアのユニットを受け持っているか。 */
+  readonly staged: boolean
+  /** 「盤面を見る」で拡大をやめている間だけ渡す。バトルのスクエアを押すと、拡大に戻る。 */
+  readonly onReturn: (() => void) | undefined
   readonly keyboard: boolean
   /** 画面での位置。矢印キーで、画面で見える向きのまま隣へ移るために付ける。 */
   readonly row: number
@@ -512,6 +528,9 @@ function SquareBlock({ square, picking, battle, keyboard, row, column, area, nod
 }) {
   const pickable = pickableAt(picking, square.square)
   const inBattle = battle !== undefined && battle.square.row === square.square.row && battle.square.column === square.square.column
+  // 拡大した枠が受け持つ間は、ここのユニットを見えない飾りにする。場所は残し、枠の広がり始めと戻り終わりの位置を測る。
+  const hidden = staged && inBattle
+  const returning = inBattle && onReturn !== undefined
   const wholeArea = pickable?.wholeArea === true
   // 押せることを色だけで区別させない。読み上げにも表示する。
   const onSquare = picking?.onSquare
@@ -542,18 +561,29 @@ function SquareBlock({ square, picking, battle, keyboard, row, column, area, nod
   return (
     <div
       ref={nodeRef}
-      class={`square square--${square.area}${pickable === undefined ? '' : ' square--置き先'}${wholeArea ? ' square--エリア選択' : ''}${inBattle ? ' square--バトル中' : ''}`}
+      class={`square square--${square.area}${pickable === undefined ? '' : ' square--置き先'}${wholeArea ? ' square--エリア選択' : ''}${inBattle ? ' square--バトル中' : ''}${returning ? ' square--戻る' : ''}`}
       style={placed(area)}
       {...regionAttributes('battle')}
       data-screen-row={String(row)}
       data-screen-column={String(column)}
       {...attributes}
-      onClick={pressable ? () => onSquare(pickable.square) : undefined}
+      onClick={pressable ? () => onSquare(pickable.square) : returning ? onReturn : undefined}
     >
       {inBattle && <span class="square__battle">バトル中</span>}
-      {square.cards.map((card) => (
-        <Card key={cardKeyOf(card)} card={card} picking={picking} />
-      ))}
+      {returning && (
+        <button type="button" class="square__expand" aria-label="バトルに戻る">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M9.5 2H14v4.5M14 2 9 7M6.5 14H2V9.5M2 14l5-5" />
+          </svg>
+        </button>
+      )}
+      {square.cards.map((card) =>
+        hidden ? (
+          <Card key={cardKeyOf(card)} card={card} decorative extraClasses={['card--拡大中']} />
+        ) : (
+          <Card key={cardKeyOf(card)} card={card} picking={picking} />
+        ),
+      )}
     </div>
   )
 }
@@ -650,9 +680,13 @@ function useAreaHighlight(picking: BoardPicking | undefined): {
  * | 4 | 自分のトラップ | 味方エリア | □□□ | 自分の山札 |
  * | 5 | ［自分：エネルギー｜スマッシュ］ | | | ［自分：捨札｜リムーブ］ |
  */
-export function BoardGrid({ view, draws, picking, onOpenPile, keyboard, phone }: {
+export function BoardGrid({ view, draws, picking, onOpenPile, keyboard, phone, staged = false, onReturnToBattle }: {
   readonly view: BoardView
   readonly draws: readonly ShownDraw[]
+  /** バトルのスクエアを拡大した枠が、そのスクエアのユニットを受け持っているか（`battle-stage.tsx`）。 */
+  readonly staged?: boolean
+  /** 「盤面を見る」で拡大をやめている間だけ渡す。バトルのスクエアを押すと、拡大に戻る。 */
+  readonly onReturnToBattle?: (() => void) | undefined
   readonly picking: BoardPicking | undefined
   readonly onOpenPile: (player: Player, zone: ListZone) => void
   readonly keyboard: boolean
@@ -745,6 +779,8 @@ export function BoardGrid({ view, draws, picking, onOpenPile, keyboard, phone }:
           square={square}
           picking={picking}
           battle={view.battle}
+          staged={staged}
+          onReturn={onReturnToBattle}
           keyboard={keyboard}
           row={r}
           column={i}
@@ -767,13 +803,28 @@ export function BoardGrid({ view, draws, picking, onOpenPile, keyboard, phone }:
   )
 }
 
-/** 進行中の手順の帯。バトルとスマッシュ判定が両方ある時は、後から始まったほう（`procedure`）だけを表示する。 */
-export function Procedure({ battle, smashJudgments, procedure }: Pick<BoardView, 'battle' | 'smashJudgments' | 'procedure'>) {
+/**
+ * 進行中の手順の帯。バトルとスマッシュ判定が両方ある時は、後から始まったほう（`procedure`）だけを表示する。
+ * どちらの帯にもカード名を含めない。名前が長いと、スマートフォンで帯が折り返してはみ出すためである。
+ */
+export function Procedure({ battle, smashJudgments, procedure, onReturn }: Pick<BoardView, 'battle' | 'smashJudgments' | 'procedure'> & {
+  /** 「盤面を見る」で拡大をやめている間だけ渡す。帯のどこを押しても、拡大に戻る。 */
+  readonly onReturn?: (() => void) | undefined
+}) {
   if (procedure === 'バトル' && battle !== undefined) {
     return (
-      <div class="procedure procedure--出ている">
+      <div class={`procedure procedure--出ている procedure--バトル${onReturn === undefined ? '' : ' procedure--戻る'}`} onClick={onReturn}>
         <span class="procedure__kind">バトル</span>
-        {`${battle.where}：${battle.attacker} と ${battle.attacked} がバトル中`}
+        {/* 場所は、スマートフォンでは表示しない（`style.css`）。拡大した枠と、光っているスクエアで分かる。 */}
+        <span>
+          <span class="procedure__place">{`${battle.place}・`}</span>
+          {battleStepLabel(battle.step)}
+        </span>
+        {onReturn !== undefined && (
+          <button type="button" class="procedure__return">
+            バトルに戻る
+          </button>
+        )}
       </div>
     )
   }

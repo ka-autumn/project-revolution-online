@@ -7,16 +7,18 @@ import type { BoardPicking } from './board-picking.js'
 import type { ShownDraw } from './card-draw.js'
 import type { CardRotation } from './card-orientation.js'
 import { ActFlights } from './act-flights.js'
+import { BattleStage } from './battle-stage.js'
+import type { StageLook } from './battle-stage.js'
 import { ActedCardsContext, BoardGrid, CardRotationsContext, DrawFlights, Drawer, Hand, MakerCatalogContext, PlayerPanel, Procedure } from './duel-board.js'
 import type { ListZone } from './duel-board.js'
 import { DetailPanel, LogPanel, Peek, Phases, newDetailStore, phoneTurnLine } from './duel-side.js'
-import type { DetailStore, JudgmentStepsProps, PeekProps } from './duel-side.js'
+import type { DetailStore, PeekProps, ProcedureStepsProps } from './duel-side.js'
 import { markDialog } from './dialog-focus.js'
 import { SkipAnimationButton } from './duel-overlay.js'
 import type { ActedCard, PlayerEffect, ShownAct } from './phase-acts.js'
 import { PhoneBackdrop, PhoneClose, PhoneOpen, phoneSheetAttributes } from './phone-parts.js'
 import type { DuelSheet, PhoneControl } from './phone.js'
-import { judgmentStepViews, zoneOf } from './view-model.js'
+import { battleStepViews, judgmentStepViews, zoneOf } from './view-model.js'
 import type { BoardView, CardView, SideView } from './view-model.js'
 
 /*
@@ -41,6 +43,7 @@ const KEEPS_PICKING = [
   '.card--押せる', // 押せるカード
   '.square--置き先', // 光っている行き先（スクエア）
   '.zone--置き先', // 光っている行き先（自分のトラップゾーン）
+  '.zone--使える', // バトル中に光っている、使えるトラップのある自分のトラップゾーン
   '.pile--押せる', // 押せる山札
   '.picker', // カードの一覧（捨札・リムーブを見る一覧と、効果で選ぶ一覧）
   '.dialog', // 手を聞くダイアログ
@@ -83,6 +86,13 @@ export interface DuelScreenProps {
   readonly act?: ShownAct | undefined
   readonly actedCards?: ReadonlyMap<TrackingId, ActedCard> | undefined
   readonly playerEffects?: ReadonlyMap<Player, PlayerEffect> | undefined
+  /**
+   * バトルのスクエアを拡大した枠（`battle-stage.tsx`）。`live` は、枠の中のカードがカードの詳細・キーボード・読み上げを
+   * 受け持つか（拡大をやめている間は偽）。`look` は、クリックモードでバトル中に手を選ぶ時の「盤面を見る」の操作。
+   */
+  readonly battleStage?: { readonly live: boolean; readonly look?: StageLook | undefined } | undefined
+  /** 「盤面を見る」で拡大をやめている間だけ渡す。手順の帯とバトルのスクエアを押すと、拡大に戻る。 */
+  readonly onReturnToBattle?: (() => void) | undefined
   /**
    * 流れている演出を飛ばす（ADR-0083）。渡した時だけ、左の列の先頭に「演出を飛ばす」のボタンを置く（画面では
    * 右下に浮かぶ）。CPU とのデュエルの演出の間だけ渡す。
@@ -299,16 +309,19 @@ function useLayerMarks(root: { readonly current: HTMLElement | null }, sources: 
 }
 
 /**
- * 左の列に表示する、スマッシュ判定のステップの一覧。判定を進めている間と、判定の終了を知らせている間だけ表示する。
- * バトルの途中に始まった判定は表示し、判定の途中に始まったバトルの間は表示しない（後から始まったほうを表示する）。
+ * 左の列に表示する、手順のステップの一覧。判定を進めている間と、判定の終了を知らせている間は判定のステップを、
+ * バトルを進めている間はバトルのステップを表示する。両方ある時は、後から始まったほう（`procedure`）を表示する。
  */
-function judgmentStepsOf(view: BoardView, shown: ShownAct | undefined): JudgmentStepsProps | undefined {
+function procedureStepsOf(view: BoardView, shown: ShownAct | undefined): ProcedureStepsProps | undefined {
+  const judgmentOf = (whose: '自分' | '相手', steps: ProcedureStepsProps['steps']): ProcedureStepsProps => ({ kind: 'スマッシュ判定', title: `${whose}のダメージ`, steps })
   if (shown?.act.kind === '判定の終了') {
     const { player, repeats } = shown.act
-    return { whose: player === view.own.player ? '自分' : '相手', steps: judgmentStepViews({ repeats, step: '終了', round: repeats }) }
+    return judgmentOf(player === view.own.player ? '自分' : '相手', judgmentStepViews({ repeats, step: '終了', round: repeats }))
   }
   const judgment = view.smashJudgments.at(-1)
-  return view.procedure !== 'スマッシュ判定' || judgment === undefined ? undefined : { whose: judgment.whose, steps: judgmentStepViews(judgment) }
+  if (view.procedure === 'スマッシュ判定' && judgment !== undefined) return judgmentOf(judgment.whose, judgmentStepViews(judgment))
+  const { battle } = view
+  return view.procedure === 'バトル' && battle !== undefined ? { kind: 'バトル', title: battle.place, steps: battleStepViews(battle.step) } : undefined
 }
 
 /**
@@ -345,7 +358,7 @@ export function DuelScreen(props: DuelScreenProps) {
   }, [props.clickMode])
 
   const phoneMode = phone !== undefined
-  const steps = judgmentStepsOf(view, props.act)
+  const steps = procedureStepsOf(view, props.act)
   const left = (
     <aside key="left" class="duel__left">
       {props.onSkipAnimation !== undefined && <SkipAnimationButton key="skip" onSkip={props.onSkipAnimation} keyHint={!phoneMode} />}
@@ -353,7 +366,7 @@ export function DuelScreen(props: DuelScreenProps) {
       <section class={sheet === '行える手' ? 'panel controls phone-sheet--open' : 'panel controls'} {...(sheet === '行える手' ? phoneSheetAttributes('行える手') : {})}>
         <p class="controls__turn">{view.turnNumber}</p>
         <p class="controls__priority">{view.priority}</p>
-        <Phases phases={view.phases} judgment={steps} />
+        <Phases phases={view.phases} procedure={steps} />
         <div class="controls__actions">
           {props.controls}
           {/* 操作の帯には、優先権の 1 行・一番よく押す手のボタンと、一覧を開くボタンだけを表示する。 */}
@@ -384,12 +397,27 @@ export function DuelScreen(props: DuelScreenProps) {
   // 判定の終了を知らせている間は、判定を済ませた盤面なので、元の手順の帯も表示しない。見出しが消えた後に表示する。
   const ending = props.act?.act.kind === '判定の終了'
   const procedure = (
-    <Procedure key="procedure" battle={view.battle} smashJudgments={view.smashJudgments} procedure={ending ? undefined : view.procedure} />
+    <Procedure
+      key="procedure"
+      battle={view.battle}
+      smashJudgments={view.smashJudgments}
+      procedure={ending ? undefined : view.procedure}
+      onReturn={props.onReturnToBattle}
+    />
   )
   const board = (
     <CardRotationsContext.Provider key="board" value={props.rotations ?? NO_ROTATIONS}>
       <ActedCardsContext.Provider value={props.actedCards ?? NO_ACTED_CARDS}>
-        <BoardGrid view={view} draws={draws} picking={props.picking} onOpenPile={props.onOpenPile} keyboard={props.clickMode} phone={phoneMode} />
+        <BoardGrid
+          view={view}
+          draws={draws}
+          picking={props.picking}
+          onOpenPile={props.onOpenPile}
+          keyboard={props.clickMode}
+          phone={phoneMode}
+          staged={props.battleStage?.live === true}
+          onReturnToBattle={props.onReturnToBattle}
+        />
       </ActedCardsContext.Provider>
     </CardRotationsContext.Provider>
   )
@@ -449,6 +477,14 @@ export function DuelScreen(props: DuelScreenProps) {
           right,
         ]}
         {draws.some(({ state }) => state === '移動中') && <DrawFlights key="flights" draws={draws} viewer={view.own.player} />}
+        {/* 枠の中のカードも盤面のカードなので、向きの回転と、場面の中の動きの状態を受け取る。 */}
+        {props.battleStage !== undefined && view.procedure === 'バトル' && (
+          <CardRotationsContext.Provider key="stage" value={props.rotations ?? NO_ROTATIONS}>
+            <ActedCardsContext.Provider value={props.actedCards ?? NO_ACTED_CARDS}>
+              <BattleStage view={view} live={props.battleStage.live} look={props.battleStage.look} picking={props.picking} />
+            </ActedCardsContext.Provider>
+          </CardRotationsContext.Provider>
+        )}
         {props.act !== undefined && <ActFlights key="act" shown={props.act} view={view} />}
         {props.overlay}
         {props.viewingPile}

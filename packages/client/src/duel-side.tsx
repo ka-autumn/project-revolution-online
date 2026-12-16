@@ -18,20 +18,21 @@ import type { BoardView, CardView, JudgmentStepView, PhaseView } from './view-mo
 
 type FaceUpCard = CardView & { readonly kind: '表' }
 
-/** 左の列に、フェイズの一覧の代わりに表示する、スマッシュ判定のステップの一覧。 */
-export interface JudgmentStepsProps {
-  /** 誰の判定か。 */
-  readonly whose: '自分' | '相手'
+/** 左の列に、フェイズの一覧の代わりに表示する、手順（スマッシュ判定かバトル）のステップの一覧。 */
+export interface ProcedureStepsProps {
+  readonly kind: 'スマッシュ判定' | 'バトル'
+  /** 札に続ける文。判定なら「相手のダメージ」、バトルなら場所（「中央エリア・中」）。 */
+  readonly title: string
   readonly steps: readonly JudgmentStepView[]
 }
 
 const stepClass = (base: string, status: PhaseView['status']): string => (status === 'これから' ? base : `${base} ${base}--${status}`)
 
 /**
- * スマッシュ判定のステップの一覧。フェイズの一覧に重ねるので、枠の位置と大きさは変化しない。収まらない枚数の時は、
+ * 手順のステップの一覧。フェイズの一覧に重ねるので、枠の位置と大きさは変化しない。収まらない枚数の時は、
  * 今のステップと、その次の行が見える位置まで動かす。
  */
-function JudgmentSteps({ whose, steps }: JudgmentStepsProps) {
+function ProcedureSteps({ kind, title, steps }: ProcedureStepsProps) {
   const node = useRef<HTMLOListElement>(null)
   useLayoutEffect(() => {
     const list = node.current
@@ -41,10 +42,10 @@ function JudgmentSteps({ whose, steps }: JudgmentStepsProps) {
   })
 
   return (
-    <ol ref={node} class="phases phases--手順" aria-label="スマッシュ判定のステップ">
+    <ol ref={node} class="phases phases--手順" aria-label={`${kind}のステップ`}>
       <li class="phases__procedure">
-        <span class="procedure__kind">スマッシュ判定</span>
-        {`${whose}のダメージ`}
+        <span class="procedure__kind">{kind}</span>
+        {title}
       </li>
       {steps.map(({ text, note, side, status }) => (
         <li key={text} class={`${stepClass('phases__item', status)} phases__item--${side}`} aria-current={status === '今' ? 'step' : undefined}>
@@ -57,12 +58,12 @@ function JudgmentSteps({ whose, steps }: JudgmentStepsProps) {
 }
 
 /**
- * フェイズの一覧。済んだもの・今のものを見分けられるようにする（ADR-0027）。`judgment` を渡すと、その上に判定の
+ * フェイズの一覧。済んだもの・今のものを見分けられるようにする（ADR-0027）。`procedure` を渡すと、その上に手順の
  * ステップの一覧を重ねる。フェイズの一覧は、枠の大きさを保つために、見えない状態で残す。
  */
-export function Phases({ phases, judgment }: { readonly phases: readonly PhaseView[]; readonly judgment?: JudgmentStepsProps | undefined }) {
+export function Phases({ phases, procedure }: { readonly phases: readonly PhaseView[]; readonly procedure?: ProcedureStepsProps | undefined }) {
   const list = (
-    <ol key="phases" class={judgment === undefined ? 'phases' : 'phases phases--隠す'} aria-label="フェイズ" aria-hidden={judgment === undefined ? undefined : 'true'}>
+    <ol key="phases" class={procedure === undefined ? 'phases' : 'phases phases--隠す'} aria-label="フェイズ" aria-hidden={procedure === undefined ? undefined : 'true'}>
       {phases.map((phase) => (
         <li
           key={phase.phase}
@@ -79,7 +80,8 @@ export function Phases({ phases, judgment }: { readonly phases: readonly PhaseVi
   return (
     <div class="phases-frame">
       {list}
-      {judgment !== undefined && <JudgmentSteps key="judgment" {...judgment} />}
+      {/* 判定とバトルで別の要素にする。一覧の送り位置を、手順が替わった時に持ち越さないためである。 */}
+      {procedure !== undefined && <ProcedureSteps key={procedure.kind} {...procedure} />}
     </div>
   )
 }

@@ -158,6 +158,19 @@ function PhoneDetail({ card, makerCatalog, className, guide }: {
   )
 }
 
+/**
+ * バトル中に手を選ぶ時の確認の上に、別の枠で表示するカードの詳細（対戦画面の仕様書の「バトル中に自分が手を選ぶ時」）。
+ * PC でも表示する。表が見えていなければ何も表示しない。
+ */
+export function BattleDetail({ card, makerCatalog }: { readonly card: CardView | undefined; readonly makerCatalog: MakerCatalog }) {
+  if (card?.kind !== '表') return null
+  return (
+    <div class="dialog__detail dialog__detail--枠" aria-live="polite">
+      <PhoneDetailParts card={card} makerCatalog={makerCatalog} />
+    </div>
+  )
+}
+
 /** 選んだカードで行える手を並べるシートなどの上の段に表示する、カードの詳細。表が見えていなければ何も表示しない。 */
 export function SheetDetail({ card, makerCatalog }: { readonly card: CardView | undefined; readonly makerCatalog: MakerCatalog }) {
   return <PhoneDetail card={card} makerCatalog={makerCatalog} className="dialog__detail" />

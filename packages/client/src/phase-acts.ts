@@ -244,7 +244,6 @@ export function boardSwitchesAt(act: SceneAct | undefined, reducedMotion: boolea
       return JUDGMENT_RECOVER_AT_MS
     case '裏返す':
       return FLIP_REST_MS
-    case '判定の開始':
     case 'めくる':
     case '判定の終了':
       return 0

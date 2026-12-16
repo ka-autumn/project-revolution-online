@@ -61,6 +61,12 @@ export interface BoardPicking {
    */
   readonly deck?: { readonly picked: boolean }
   readonly onDeck?: () => void
+  /**
+   * バトル中に手を選んでいる（クリックモード、対戦画面の仕様書の「バトル中に自分が手を選ぶ時」）。押せるカードを
+   * 橙の実線で光らせ、押せる自分のトラップのあるトラップゾーンを、ゾーンのどこを押しても押せるようにする。
+   * `largeTrap` は、トラップゾーンを拡大して置くか（「盤面を見る」の間は元の大きさに戻す）。
+   */
+  readonly usable?: { readonly largeTrap: boolean }
   readonly onCard: (card: CardId) => void
   /**
    * 選んでいる行動をやめる。コストなど中のカードから選ぶゾーンの枠の近くに表示する。やめられない場面

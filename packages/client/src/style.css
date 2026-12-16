@@ -2826,8 +2826,8 @@ body {
   }
 }
 
-/* スマッシュ判定の文は、カード名を含まず短いので、折り返さない。バトルの帯は、2 体の名前が長い時に折り返す。 */
-.duel .procedure--スマッシュ判定 {
+/* 手順の帯の文は、カード名を含まず短いので、折り返さない。 */
+.duel .procedure {
   white-space: nowrap;
 }
 
@@ -4178,6 +4178,324 @@ body {
   align-items: flex-start;
 }
 
+/* ---------- バトルの拡大（`battle-stage.tsx`。位置・大きさ・広がり方は `battle-motion.ts` が塗る） ---------- */
+
+/* 手札は、盤面に重なる所も含めて暗くしない。 */
+.duel:has(> .stage) .hand {
+  z-index: 20 !important;
+}
+
+.duel .stage-shade {
+  position: fixed;
+  z-index: 19;
+  border-radius: 10px;
+  background: rgb(40 20 0 / 0.45);
+  pointer-events: none;
+}
+
+.duel .stage {
+  position: fixed;
+  z-index: 21;
+  display: flex;
+  gap: 1.6rem;
+  padding: 2.1rem 1.6rem 1.1rem;
+  border: 3px solid #e0303c;
+  border-radius: 12px;
+  background: rgb(255 250 238 / 0.97);
+  box-shadow: 0 0 26px rgb(224 48 60 / 0.75), 0 10px 30px rgb(60 20 0 / 0.5);
+  transform-origin: 50% 50%;
+}
+
+/* 広がっている間と戻っている間は、押せるものにしない。 */
+.duel .stage--動いている {
+  pointer-events: none;
+}
+
+/* ユニットがスクエアを離れても、場所を残して、残ったユニットの位置を動かさない。 */
+.duel .stage__slot {
+  width: var(--stage-card-width);
+  min-height: calc(var(--stage-card-width) * 1.4);
+  --stage-card-width: 8.6rem;
+}
+
+.duel .stage .card {
+  --card-width: var(--stage-card-width);
+}
+
+.duel .stage .square__battle {
+  padding: 0.2rem 0;
+  border-radius: 8px 8px 0 0;
+  font-size: 1rem;
+}
+
+.duel .stage__look {
+  position: absolute;
+  z-index: 2;
+  top: 0.2rem;
+  right: 0.35rem;
+  min-height: 0;
+  padding: 0.1rem 0.6rem;
+  border: 1px solid #fff;
+  border-radius: 999px;
+  color: #b3121e;
+  background: #fff;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+/* 「盤面を見る」の間は、手順の帯とバトルのスクエアを赤く光らせ、どれを押しても拡大に戻る。 */
+.duel .procedure--戻る {
+  padding-right: 0;
+  overflow: hidden;
+  border-color: #e0303c;
+  cursor: pointer;
+  animation: battle-return 1.4s ease-in-out infinite;
+}
+
+.duel .procedure__return {
+  align-self: stretch;
+  display: inline-flex;
+  align-items: center;
+  min-height: 0;
+  margin: -0.2rem 0 -0.2rem 0.3rem;
+  padding: 0.2rem 0.8rem 0.2rem 0.7rem;
+  border: 0;
+  border-radius: 0;
+  color: #fff;
+  background: #d32b37;
+  font: inherit;
+}
+
+.duel .square--戻る {
+  outline: 3px solid #e0303c;
+  outline-offset: 1px;
+  cursor: pointer;
+  animation: battle-return 1.4s ease-in-out infinite;
+}
+
+.duel .square__expand {
+  position: absolute;
+  z-index: 12;
+  top: -10px;
+  right: -10px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  min-height: 0;
+  padding: 0;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  color: #fff;
+  background: #d32b37;
+  box-shadow: 0 2px 6px rgb(90 0 0 / 0.45);
+}
+
+.duel .square__expand svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+@keyframes battle-return {
+  50% {
+    box-shadow: 0 0 20px 7px rgb(224 48 60 / 0.9);
+  }
+}
+
+/* バトル中に使えるトラップと手札。置き先の破線と見分けられるように、実線で囲む。 */
+.duel .zone--使える {
+  outline: 3px solid #ff9d00;
+  outline-offset: -2px;
+  background: #fff3cf;
+  cursor: pointer;
+}
+
+/* 拡大した枠と重ならないように、拡大した大きさの場所は枠の側で空けてある（`battle-motion.ts`）。 */
+.duel .board .zone--使える.zone--大きい {
+  position: relative;
+  z-index: 20;
+  transform: scale(var(--trap-scale, 1.8));
+  transform-origin: 0 100%;
+  box-shadow: 0 4px 18px rgb(60 20 0 / 0.55);
+}
+
+.duel .card--使える .card__face {
+  animation: battle-usable 1.4s ease-in-out infinite;
+}
+
+@keyframes battle-usable {
+  50% {
+    box-shadow: 0 0 22px 8px rgb(255 170 0 / 0.95);
+  }
+}
+
+@media (max-width: 768px) {
+  .duel .board .zone--使える.zone--大きい {
+    --trap-scale: 2;
+  }
+
+  /* 盤面ごと縮めて表示するので、縮める前の大きさで書く。 */
+  .duel .square__expand {
+    top: -24px;
+    right: -24px;
+    width: 56px;
+    height: 56px;
+    border-width: 4px;
+  }
+
+  .duel .square__expand svg {
+    width: 30px;
+    height: 30px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .duel :is(.procedure--戻る, .square--戻る, .card--使える .card__face) {
+    animation: none;
+  }
+
+  .duel :is(.procedure--戻る, .square--戻る) {
+    box-shadow: 0 0 20px 7px rgb(224 48 60 / 0.9);
+  }
+}
+
+/* 拡大した枠が受け持っている間の、盤面のスクエアのユニット。場所だけを残す。 */
+.duel .card--拡大中 {
+  opacity: 0;
+}
+
+/* PC では、拡大している間、手順の帯を枠のすぐ上に置く（left は枠の中央、top は枠の上端）。 */
+@media (min-width: 769px) {
+  .duel .duel__center > .procedure--拡大 {
+    position: fixed;
+    z-index: 30;
+    font-size: 1.05rem;
+    translate: -50% calc(-100% - 8px);
+  }
+}
+
+@media (max-width: 768px) {
+  .duel .stage {
+    gap: 0.9rem;
+    padding: 1.7rem 0.9rem 0.7rem;
+  }
+
+  .duel .stage__slot {
+    --stage-card-width: 6.2rem;
+  }
+
+  .duel .stage:has(.stage__look) .square__battle {
+    padding-left: 0.8rem;
+    text-align: left;
+  }
+}
+
+/*
+ * バトル中に押したカードの詳細と確認。画面の下に、別々の枠で上下に重ねる。拡大した枠と盤面が隠れないように、
+ * 背面は暗くしない（`duel-dialogs.tsx` の `AskDialog` の `inBattle`）。
+ */
+.duel .dialog--バトル {
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 8px;
+  background: none;
+  backdrop-filter: none;
+}
+
+.duel .dialog--バトル > .dialog__detail--枠,
+.duel .dialog--バトル > .dialog__box {
+  box-sizing: border-box;
+  width: min(30rem, 100%);
+  max-width: none;
+  border: 2px solid #d9a441;
+  border-radius: 12px;
+  background: #fffaf0;
+  box-shadow: 0 8px 26px rgb(60 20 0 / 0.5);
+}
+
+.duel .dialog--バトル > .dialog__box {
+  min-width: 0;
+  max-height: none;
+  padding: 0.8rem 1rem;
+  border-color: #ff9d00;
+}
+
+.duel .dialog--バトル > .dialog__detail--枠 {
+  --detail-card-width: 5.8rem;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 1rem;
+  padding: 0.8rem 1rem;
+  text-align: left;
+}
+
+.duel .dialog__detail--枠 > .card {
+  --card-width: var(--detail-card-width);
+}
+
+.duel .dialog__detail--枠 .detail__info {
+  min-width: 0;
+  max-height: calc(var(--detail-card-width) * 1.5);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: 0.8rem;
+}
+
+.duel .dialog__detail--枠 .detail__name {
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+  margin-bottom: 0.3rem;
+  color: var(--heading);
+  font-size: 1rem;
+  font-weight: 800;
+}
+
+.duel .dialog__detail--枠 .detail__rows {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.1rem 0.5rem;
+  margin: 0;
+}
+
+.duel .dialog__detail--枠 .detail__rows dt {
+  color: var(--ink-dim);
+  white-space: nowrap;
+}
+
+.duel .dialog__detail--枠 .detail__rows dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.duel .dialog__detail--枠 .detail__text {
+  margin-top: 0.4rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid rgb(220 166 64 / 0.5);
+  line-height: 1.5;
+}
+
+@media (max-width: 768px) {
+  .duel .dialog--バトル > .dialog__box {
+    padding: 0.6rem 0.8rem;
+    border-width: 2px;
+    border-radius: 12px;
+  }
+
+  .duel .dialog--バトル > .dialog__detail--枠 {
+    --detail-card-width: 5.2rem;
+    padding: 0.6rem 0.8rem;
+  }
+}
+
 /* ---------- 場面の中の動き（スマッシュと、スマッシュ判定） ---------- */
 
 /* 動いている間は別の要素（`act-flights.tsx`）で描くので、盤面のカードは場所だけを残す。手を置いた先は失わない。 */
@@ -4221,6 +4539,52 @@ body {
   margin: -75px 0 0 -75px;
   border-radius: 50%;
   background: radial-gradient(circle, #fff 0 18%, rgb(255 214 90 / 0.95) 32%, rgb(224 40 40 / 0.75) 55%, transparent 70%);
+}
+
+/* バトルダメージの数字。位置・濃さ・大きさは、時刻ごとに設定する（`act-motion.ts`）。 */
+.duel .blow {
+  position: absolute;
+  z-index: 8;
+  translate: -50% -50%;
+  color: #fff;
+  font: 900 3.2rem/1 var(--heading-font);
+  white-space: nowrap;
+  paint-order: stroke fill;
+  -webkit-text-stroke: 8px #b5121f;
+  filter: drop-shadow(0 2px 5px rgb(90 0 0 / 0.6));
+}
+
+.duel .no-damage {
+  position: absolute;
+  z-index: 8;
+  translate: -50% -50%;
+  padding: 0.6rem 1.4rem;
+  border-radius: 6px;
+  color: #fff;
+  background: rgb(60 50 45 / 0.92);
+  font: 700 1.5rem var(--heading-font);
+  white-space: nowrap;
+}
+
+/* ダメージを受けたユニットの縁の光。 */
+.duel .card--打たれた .card__face {
+  box-shadow: 0 0 0 3px #d81428, 0 0 16px 5px #d81428;
+}
+
+/* 捨札へ動く前に、暗くする。 */
+.duel .card--倒れる .card__face {
+  filter: grayscale(1) brightness(0.7);
+  transition: filter 0.2s;
+}
+
+@media (max-width: 768px) {
+  .duel .blow {
+    font-size: 2.5rem;
+  }
+
+  .duel .no-damage {
+    font-size: 1.2rem;
+  }
 }
 
 /* 拡大した数値（`number-tally.ts`）。位置と大きさは、時刻ごとに設定する。 */
@@ -7192,6 +7556,11 @@ body {
     grid-area: proc;
     padding: 0 0.6rem;
     font-size: 0.7rem;
+  }
+
+  /* バトルの帯は、ステップだけにする。場所は、拡大した枠と、光っているスクエアで分かる。 */
+  .duel .procedure__place {
+    display: none;
   }
 
   /* ---------- 盤面：PC の形のまま縮める（縮める率 --board-zoom は `phone-board.ts` が測る） ---------- */

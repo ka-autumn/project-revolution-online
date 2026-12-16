@@ -1,4 +1,5 @@
-import { areaOf, indexOfSquare, lineOf, PHASES, PLAYERS, squareFromView } from '@revolution/engine'
+import { areaOf, BATTLE_STEPS, indexOfSquare, LINES, lineOf, PHASES, PLAYERS, squareFromView } from '@revolution/engine'
+import { battleStepLabel } from './battle-acts.js'
 import { isKnownMayAction, mayDoneLine, maySkippedLine } from './may-wording.js'
 import { squarePlacePredicateOf, zonePlaceWordingOf } from './place-wording.js'
 import type {
@@ -326,11 +327,12 @@ export interface BattleView {
   readonly square: Square
   /** 見る人から見たスクエアの呼び名。 */
   readonly where: string
+  /**
+   * 手順の帯とステップの一覧に表示する、短い呼び名（「中央エリア・中」）。カード名は表示しない。スマートフォンの帯で、
+   * 長いカード名が折り返してはみ出すためである（対戦画面の仕様書の「バトル」）。名前は、拡大した枠のユニットで見る。
+   */
+  readonly place: string
   readonly step: BattleStep
-  /** 攻撃したユニットの名前（総合ルール 第3部 第11章 4）。 */
-  readonly attacker: string
-  /** 攻撃されたユニットの名前（同 4）。 */
-  readonly attacked: string
 }
 
 /**
@@ -444,6 +446,16 @@ export function judgmentStepViews(judgment: Pick<SmashJudgmentView, 'repeats' | 
   const current = { 回復ステップ: 0, 希望ステップ: round * 2 - 1, 確定ステップ: round * 2, 終了: steps.length - 1 }[step]
 
   return steps.map((each, at) => ({ ...each, status: at < current ? '済み' : at === current ? '今' : 'これから' }))
+}
+
+/** バトルのステップを全部並べる（総合ルール 第3部 第11章 3）。 */
+export function battleStepViews(step: BattleStep): readonly JudgmentStepView[] {
+  const current = BATTLE_STEPS.indexOf(step)
+  return BATTLE_STEPS.map((each, at) => ({
+    text: battleStepLabel(each),
+    side: '横いっぱい',
+    status: at < current ? '済み' : at === current ? '今' : 'これから',
+  }))
 }
 
 /** フェイズの一覧。いまのフェイズより前を「済み」、同じものを「今」、後を「これから」にする。 */
@@ -1211,16 +1223,15 @@ function priorityLine(board: WirePerspective): string {
  * バトル中のバトル（総合ルール 第3部 第11章 2-1）で複数が同時に進行している場合、並びの
  * 最後（今処理中のもの）だけを見せる。待機中のバトルも見せるのは #165 のスコープ。
  */
-function battleView(board: WirePerspective, names: ReadonlyMap<CardId, string>): BattleView | undefined {
+function battleView(board: WirePerspective): BattleView | undefined {
   const battle = board.battles.at(-1)
   if (battle === undefined) return undefined
 
   return {
     square: battle.square,
     where: squareLabel(board.viewer, battle.square),
+    place: `${areaOf(board.viewer, battle.square)}・${'左中右'[LINES.indexOf(lineOf(board.viewer, battle.square))]}`,
     step: battle.step,
-    attacker: nameOf(names, battle.attacker),
-    attacked: nameOf(names, battle.attacked),
   }
 }
 
@@ -2563,7 +2574,7 @@ export function boardView(board: WirePerspective, choosing = false): BoardView {
     turnNumber: turnNumberLine(board),
     priority: priorityLine(board),
     phases: phaseViews(board.turn.phase),
-    battle: battleView(board, names),
+    battle: battleView(board),
     smashJudgments: smashJudgmentViews(board, names),
     procedure: currentProcedure(board),
     bank: abilityViews(board, board.bank, names),
