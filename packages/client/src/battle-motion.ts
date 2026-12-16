@@ -53,7 +53,8 @@ export function createBattleMotion({ root, clock, isPhone, reducedMotion }: {
     const turning = reducedMotion() ? 1 : Math.min(1, Math.max(0, (now - awaySince) / BATTLE_MS.zoom))
     const zoom = zoomAt(now) * (away ? 1 - turning : turning)
     paintStage(root, zoom, !away && zoomAt(now) > 0, isPhone())
-    if ((zoom > 0 && zoom < 1) || turning < 1) frame = requestAnimationFrame(run)
+    // 広がり始め（進み具合が 0）からも塗り続ける。進み具合が変化し続けている間と、画面の側の切り替えの途中だけ回す。
+    if (zoomAt(now + 1) !== zoomAt(now) || turning < 1) frame = requestAnimationFrame(run)
   }
 
   return {

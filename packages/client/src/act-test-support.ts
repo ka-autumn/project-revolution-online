@@ -1,4 +1,4 @@
-import type { BattleStep, CardId, Player, TrackingId, WireCardInstance, WireDuelEvent, WireEventBreak, WireLoggedEvent, WirePerspective, WireVisibleCard } from '@revolution/engine'
+import type { BattleStep, CardId, Player, Square, TrackingId, WireCardInstance, WireDuelEvent, WireEventBreak, WireLoggedEvent, WirePerspective, WireVisibleCard } from '@revolution/engine'
 
 import type { BoardArrival } from './animation-clock.js'
 
@@ -134,18 +134,18 @@ const battleIndexOf = (board: WirePerspective): number => {
 }
 
 /**
- * 中央エリア・中（`squares` の 4 番目）で、そこにいた `attacked` に `attacker` が重なってバトルが始まり、第1バトルステップに
+ * `square`（既定は中央エリア・中）で、そこにいた `attacked` に `attacker` が重なってバトルが始まり、第1バトルステップに
  * なった盤面（総合ルール 第3部 第11章 1・3）。
  */
-export function battleStarted(board: WirePerspective, attacker: WireCardInstance, attacked: WireCardInstance): WirePerspective {
-  const square = { row: 1, column: 1 } as const
+export function battleStarted(board: WirePerspective, attacker: WireCardInstance, attacked: WireCardInstance, square: Square = { row: 1, column: 1 }): WirePerspective {
+  const index = square.row * 3 + square.column
   return {
     ...withEvents(
       board,
       { kind: 'バトルが始まった', square, attacker: attacker.id, attacked: attacked.id },
       { kind: 'バトルのステップが変わった', step: '第１バトルステップ' },
     ),
-    squares: board.squares.map((cards, at) => (at === 4 ? [attacked, attacker] : cards.filter(({ id }) => id !== attacker.id))),
+    squares: board.squares.map((cards, at) => (at === index ? [attacked, attacker] : cards.filter(({ id }) => id !== attacker.id && id !== attacked.id))),
     battles: [
       ...board.battles,
       { square, attacker: attacker.id, attacked: attacked.id, step: '第１バトルステップ', dealtDamage: [], endOfBattleTriggered: false, heldBank: [], heldTriggered: [], startedAt: board.log.length },
