@@ -520,7 +520,9 @@ function openStage() {
   const trap = trapZone('自分').getBoundingClientRect()
   const { offsetWidth: width, offsetHeight: height } = node
   const left = trap.right + 6 + trap.width * (TRAP_SCALE() - 1)
-  const x = Math.max(left, Math.min(board.right - width - 6, from.left + from.width / 2 - width / 2))
+  // 盤面の中に収めることを優先する（スマートフォンでは、トラップゾーンの拡大した分を空けると収まらない）
+  const placeX = (w) => Math.max(board.left + 6, Math.min(board.right - w - 6, Math.max(left, from.left + from.width / 2 - w / 2)))
+  const x = placeX(width)
   const top = board.top + (phone.matches ? 22 : 54)
   const bottom = Math.min(board.bottom - 6, phone.matches ? Infinity : innerHeight - 304)
   const y = Math.max(top, Math.min(bottom - height, from.top + from.height / 2 - height / 2))

@@ -90,7 +90,7 @@ export function stageFrameOf(
 ): StageFrame {
   const leftmost = trap === undefined ? board.left + GAP : trap.right + GAP + trap.width * (trapScale(phone) - 1)
   // 盤面の中に収めることを優先する。スマートフォンの幅で、拡大したトラップゾーンの分を空けると収まらない時は、
-  // トラップゾーンの拡大した分に少し重ねる。
+  // トラップゾーンの拡大した分に少し重ねる。重なる所では、トラップゾーンを手前に表示する（`style.css`）。
   const left = Math.max(board.left + GAP, Math.min(board.right - width - GAP, Math.max(leftmost, square.left + square.width / 2 - width / 2)))
   const top = board.top + bandRoom(phone)
   const bottom = Math.min(board.bottom - GAP, phone ? Number.POSITIVE_INFINITY : viewportHeight - ASK_ROOM)

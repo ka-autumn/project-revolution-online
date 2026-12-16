@@ -143,3 +143,37 @@ for (const { width, height } of SIZES) {
     await expect(page.locator('[data-act="捨札へ"]')).toBeHidden()
   })
 }
+
+test('幅 375px で、バトル中に手を選ぶ時、拡大したトラップゾーンは拡大した枠より手前に表示し、枠は盤面の中に収まる', async ({ browser }) => {
+  const { page, board } = await openDuel(browser, 375, 740)
+  const { own, enemy } = fighters(board)
+  const before = readied(board, { row: 1, column: 1 }, enemy)
+  const face = { ...own.card, type: 'トラップ' } as unknown as WireCardInstance['card']
+  const trap = { ...own, id: 'バトルのトラップ', card: face, trackingId: 50_003 }
+  const zones = { ...before.zones, [board.viewer]: { ...before.zones[board.viewer], トラップゾーン: [{ kind: '見えている', instance: trap, trackingId: 50_003 }] } }
+  const armed = { ...before, zones } as WirePerspective
+  await frozen(page, armed)
+  await page.evaluate((message) => window.deliver(message), {
+    kind: '盤面',
+    ...arrivalOf(armed, battleStarted(armed, own, enemy)),
+    actions: [{ kind: 'トラップを発動する', card: trap.id }, { kind: '優先権を放棄する' }],
+  })
+  await page.clock.runFor(1000)
+
+  const zone = page.locator('.board .zone--使える.zone--大きい')
+  await expect(zone).toBeVisible()
+  const stage = await boxOf(page, '.duel > .stage')
+  expect(inside(stage, await boxOf(page, '.duel .board'))).toBe(true)
+  // 重なる所では、トラップゾーンが手前にある。重ならない時も、手前に来る重なり順にしてある。
+  const zoneBox = (await zone.boundingBox())!
+  const overlap = zoneBox.x + zoneBox.width - stage.x
+  if (overlap > 1) {
+    const point = { x: stage.x + Math.min(overlap, 4) / 2, y: Math.max(stage.y, zoneBox.y) + 10 }
+    expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('.zone') !== null, point)).toBe(true)
+  }
+  const order = await page.evaluate(() => [
+    Number(getComputedStyle(document.querySelector('.board .zone--大きい')!).zIndex),
+    Number(getComputedStyle(document.querySelector('.duel > .stage')!).zIndex),
+  ])
+  expect(order[0]).toBeGreaterThan(order[1]!)
+})

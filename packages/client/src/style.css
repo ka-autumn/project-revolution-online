@@ -4321,10 +4321,13 @@ body {
   cursor: pointer;
 }
 
-/* 拡大した枠と重ならないように、拡大した大きさの場所は枠の側で空けてある（`battle-motion.ts`）。 */
+/*
+ * 拡大した大きさの場所は、枠の側で空けてある（`battle-motion.ts`）。スマートフォンの幅では、盤面の中に収めるために枠と
+ * 少し重なることがあるので、トラップゾーンを枠（z-index 21）より手前に表示する。
+ */
 .duel .board .zone--使える.zone--大きい {
   position: relative;
-  z-index: 20;
+  z-index: 22;
   transform: scale(var(--trap-scale, 1.8));
   transform-origin: 0 100%;
   box-shadow: 0 4px 18px rgb(60 20 0 / 0.55);

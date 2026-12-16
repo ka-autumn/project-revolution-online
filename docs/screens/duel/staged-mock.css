@@ -249,9 +249,10 @@
 
 /* 使えるトラップと手札。置き先の破線と見分けられるように、実線で囲む */
 .duel .zone--使える { outline: 3px solid #ff9d00; outline-offset: -2px; background: #fff3cf; cursor: pointer; }
+/* スマートフォンでは、拡大した枠と少し重なることがある。重なる所では、トラップゾーンを手前に表示する */
 .duel .board .zone--使える.zone--大きい {
   position: relative;
-  z-index: 20;
+  z-index: 22;
   transform: scale(var(--trap-scale));
   transform-origin: 0 100%;
   box-shadow: 0 4px 18px rgb(60 20 0 / 0.55);
