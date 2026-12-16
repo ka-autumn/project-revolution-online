@@ -1,11 +1,21 @@
 import type { CardId, Player, TrackingId, WireCardInstance, WireLoggedEvent, WirePerspective } from '@revolution/engine'
 
+import {
+  battleActOf,
+  battleChangesAt,
+  battleDurationOf,
+  battleMovingSpanOf,
+  battleRangeAt,
+  battleSwitchesAt,
+  fallingStatesAt,
+} from './battle-acts.js'
+import type { BattleAct, BattleRangeKind, FallingState } from './battle-acts.js'
 import { TALLY_COUNT_MS } from './number-tally.js'
 import type { TallyTiming } from './number-tally.js'
 
 /*
- * フェイズの中の演出（スマッシュと、スマッシュ判定）の、場面の割り方と時刻の計算（ADR-0080・ADR-0081、対戦画面の
- * 仕様書の「プレイヤーへのダメージ」と「スマッシュ判定」）。
+ * フェイズの中の演出（スマッシュ・スマッシュ判定・バトル）の、場面の割り方と時刻の計算（ADR-0080・ADR-0081、対戦画面の
+ * 仕様書の「プレイヤーへのダメージ」「スマッシュ判定」「バトル」）。バトルの動きの中身は `battle-acts.ts` に置く。
  *
  * ここにあるのは純粋な関数だけで、時計は持たない。並びに含めるのは `animation-clock.ts`、画面に塗るのは
  * `act-motion.ts` が行う。長さはどれも、仕様書の値である。変更する時は、定数の値だけを変更すればよい。
@@ -80,6 +90,8 @@ export type SceneAct =
   | { readonly kind: '裏返す'; readonly player: Player; readonly card: WireCardInstance; readonly trackingId: TrackingId | undefined }
   /** スマッシュ判定が終わる（同 第17章 3）。 */
   | { readonly kind: '判定の終了'; readonly player: Player; readonly repeats: number }
+  /** バトルの動き（`battle-acts.ts`）。 */
+  | BattleAct
 
 /** ログの、場面 1 つ分の範囲（`from` 以上 `to` 未満）。`ほか` は、このファイルが動きを付けない範囲。 */
 export interface LogRange {
@@ -128,6 +140,9 @@ export function rangesOf(log: readonly WireLoggedEvent[], from: number, to: numb
       cut('判定の終了', at, next?.kind === 'スマッシュ判定が戻った' ? at + 2 : at + 1)
     } else if (event.kind === '決着した' && ranges.length > 0) {
       cut('決着', at, at + 1)
+    } else {
+      const battle = battleRangeAt(event, at, eventAt, log)
+      if (battle !== undefined) cut(battle.kind, battle.from, battle.to)
     }
   }
   if (rest < to || ranges.length === 0) ranges.push({ kind: 'ほか', from: rest, to })
@@ -145,6 +160,12 @@ export function actOf(range: LogRange, log: readonly WireLoggedEvent[], before: 
     case 'ほか':
     case '決着':
       return undefined
+    case 'バトルの開始':
+    case 'バトルのステップ':
+    case 'バトルダメージ':
+    case '捨札へ動く':
+    case 'バトルの終了':
+      return battleActOf(range.kind satisfies BattleRangeKind, events, log[range.to]?.event, before, board)
     case 'スマッシュ': {
       const [smashed, damaged] = events
       if (smashed?.kind !== '行動した' || damaged?.kind !== 'ダメージを受けた') return undefined
@@ -209,6 +230,8 @@ export function actDurationOf(act: SceneAct): number {
       return FLIP_MS
     case '判定の終了':
       return JUDGMENT_END_MS
+    default:
+      return battleDurationOf(act)
   }
 }
 
@@ -221,8 +244,12 @@ export function boardSwitchesAt(act: SceneAct | undefined, reducedMotion: boolea
       return JUDGMENT_RECOVER_AT_MS
     case '裏返す':
       return FLIP_REST_MS
-    default:
+    case '判定の開始':
+    case 'めくる':
+    case '判定の終了':
       return 0
+    default:
+      return act === undefined ? 0 : battleSwitchesAt(act, reducedMotion)
   }
 }
 
@@ -239,8 +266,11 @@ export function placedCardsOf(board: WirePerspective): readonly TrackingId[] {
   })
 }
 
-/** 盤面のカード 1 枚の状態。`動いている` は別の要素で描くので隠し、`置いた` はめくって表向きに置いてあるカード。 */
-export type ActedCard = '動いている' | '置いた'
+/**
+ * 盤面のカード 1 枚の状態。`動いている` は別の要素で描くので隠し、`置いた` はめくって表向きに置いてあるカード、
+ * `倒れる` は捨札へ動く前に暗くしているユニット。
+ */
+export type ActedCard = '動いている' | '置いた' | FallingState
 
 /** 動きの途中の、プレイヤーの枠の状態。 */
 export interface PlayerEffect {
@@ -267,6 +297,8 @@ export interface ActState {
   readonly player: { readonly player: Player; readonly effect: PlayerEffect } | undefined
   /** 盤面の値の代わりに表示する、受けているダメージ。 */
   readonly damage: { readonly player: Player; readonly value: number } | undefined
+  /** バトルダメージで倒れて、暗くしているユニットと、捨札へ動いているユニット。 */
+  readonly falling?: ReadonlyMap<TrackingId, FallingState> | undefined
 }
 
 /** 動きの途中で、要素の出入りか、盤面の切り替えが起きる時刻。 */
@@ -282,6 +314,8 @@ export function actChangesAt(act: SceneAct, reducedMotion: boolean): readonly nu
       return [FLIP_REST_MS]
     case '判定の終了':
       return []
+    default:
+      return battleChangesAt(act, reducedMotion)
   }
 }
 
@@ -312,6 +346,8 @@ export function actStateAt(act: SceneAct, elapsed: number, reducedMotion: boolea
       return reducedMotion || elapsed < FLIP_REST_MS ? none : { ...none, moving: act.trackingId }
     case '判定の終了':
       return none
+    default:
+      return { ...none, falling: fallingStatesAt(act, elapsed, reducedMotion) }
   }
 }
 
@@ -333,6 +369,8 @@ export function movingSpanOf(act: SceneAct, reducedMotion: boolean): { readonly 
       return reducedMotion ? undefined : { from: FLIP_REST_MS, until: FLIP_MS }
     case '判定の終了':
       return undefined
+    default:
+      return battleMovingSpanOf(act, reducedMotion)
   }
 }
 
