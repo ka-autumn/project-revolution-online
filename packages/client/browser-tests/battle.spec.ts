@@ -86,10 +86,10 @@ for (const { width, height } of SIZES) {
         expect(placed.y + placed.height).toBeLessThanOrEqual(stage.y + 1)
         expect(stage.y - (placed.y + placed.height), JSON.stringify(square)).toBeLessThan(16)
         expect(Math.abs(placed.x + placed.width / 2 - (stage.x + stage.width / 2))).toBeLessThan(2)
-        expect(await band.evaluate((node) => node.innerText.replace(/\s/g, ''))).toMatch(/^バトル.+・.+・第1バトルステップ$/)
+        expect(await band.evaluate((node) => (node as HTMLElement).innerText.replace(/\s/g, ''))).toMatch(/^バトル.+・.+・第1バトルステップ$/)
       } else {
         // 場所は表示しない（見えない文字は `innerText` に含まれない）。
-        expect(await band.evaluate((node) => node.innerText.replace(/\s/g, ''))).toBe('バトル第1バトルステップ')
+        expect(await band.evaluate((node) => (node as HTMLElement).innerText.replace(/\s/g, ''))).toBe('バトル第1バトルステップ')
       }
       await page.clock.resume()
     }
