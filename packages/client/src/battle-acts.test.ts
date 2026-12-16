@@ -187,6 +187,61 @@ describe('バトルの場面の並び', () => {
   })
 })
 
+describe('バトル終了ステップでルールで捨札に置かれるユニット', () => {
+  it('両方が残った時の攻撃側のユニットは、数字を表示せず、暗くしてから捨札へ動かし、その後に枠を縮める（総合ルール 第3部 第16章 2-1）', () => {
+    const before = duel()
+    const steps = untilSecondDamage(before)
+    const damaged = battleDamaged(steps.at(-1)![0]!, '第２ダメージステップ', [{ from: OWN.id, amount: 1000 }, { from: ENEMY.id, amount: 1000 }])
+    const endStep = battleStepped(damaged, 'バトル終了ステップ')
+    const discarded = ruleDiscarded(endStep, [OWN.id])
+    const ended = battleEnded(discarded)
+    const timeline = playing(before, inMessages(before, [...steps, [damaged], [endStep], [discarded], [ended]]))
+
+    // 第2ダメージステップ 1.3 秒、バトル終了ステップ 0.6 秒の後。
+    const at = 1200 + 1300 + 600
+    expect(actAt(timeline, at)).toBe('捨札へ動く')
+    expect(animationAt(timeline, at).act?.act).toMatchObject({ falls: [{ delay: 300 }] })
+    expect(animationAt(timeline, at).actedCards.get(OWN.trackingId!)).toBe('倒れる')
+    expect(animationAt(timeline, at + 300).actedCards.get(OWN.trackingId!)).toBe('動いている')
+    expect(discardsAt(timeline, at + 799, '先攻')).toBe(0)
+    expect(discardsAt(timeline, at + 800, '先攻')).toBe(1)
+    expect(zoomAt(timeline, at + 800)).toBe(1)
+    expect(actAt(timeline, at + 1000)).toBe('バトルの終了')
+  })
+
+  it('効果の後のルールの捨札は、今までどおり動かさない', () => {
+    const before = battleStepped(battleStarted(duel(), OWN, ENEMY), '第２バトルステップ')
+    const resolved = { ...before, log: [...before.log, { event: { kind: '能力を解決した', controller: '先攻', source: undefined, via: '発動' }, during: [] }] } as unknown as WirePerspective
+    const discarded = ruleDiscarded(resolved, [ENEMY.id])
+    const timeline = playing(before, inMessages(before, [[discarded]]))
+    expect(actAt(timeline, 0)).not.toBe('捨札へ動く')
+  })
+})
+
+describe('バトルの途中で別のスクエアのバトルが始まった時', () => {
+  it('前の枠を縮めてから新しい枠を広げ、新しいバトルが終わったら元の枠を広げ直す（総合ルール 第3部 第11章 2-1）', () => {
+    const second = instance('もう1体の自分', '先攻', { trackingId: 12 })
+    const third = instance('もう1体の相手', '後攻', { trackingId: 22 })
+    const outer = battleStarted(duel(), OWN, ENEMY)
+    const inner = battleStarted(outer, second, third, { row: 1, column: 0 })
+    const innerEnd = battleStepped(inner, 'バトル終了ステップ')
+    const resumed = battleEnded(innerEnd)
+    const timeline = playing(outer, inMessages(outer, [[inner], [innerEnd], [resumed]]))
+
+    expect(actAt(timeline, 0)).toBe('拡大をやめる')
+    expect(animationAt(timeline, 0).board!.battles).toHaveLength(1)
+    expect(zoomAt(timeline, 125)).toBeCloseTo(0.5)
+    expect(actAt(timeline, 250)).toBe('バトルの開始')
+    expect(animationAt(timeline, 250).board!.battles.at(-1)!.square).toEqual({ row: 1, column: 0 })
+    expect(zoomAt(timeline, 500)).toBe(1)
+    // 新しいバトルのバトル終了ステップ 0.6 秒の後に縮め、元のバトルの枠を広げ直す。
+    expect(actAt(timeline, 850 + 600)).toBe('バトルの終了')
+    expect(actAt(timeline, 850 + 600 + 250)).toBe('拡大に戻る')
+    expect(animationAt(timeline, 850 + 600 + 250).board!.battles.at(-1)!.square).toEqual({ row: 1, column: 1 })
+    expect(zoomAt(timeline, 850 + 600 + 500)).toBe(1)
+  })
+})
+
 describe('複数のメッセージにまたがるバトル', () => {
   it('間が空いて届いても、拡大したまま止まり、続きが届いたら拡大し直さずに続ける', () => {
     const before = duel()

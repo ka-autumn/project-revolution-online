@@ -273,12 +273,13 @@ function actScene(act: SceneAct, before: WirePerspective, board: WirePerspective
 
 /**
  * 動き 1 つ分の場面と、その前後に挟む場面。バトルの途中でスマッシュ判定が始まった時は、判定の前に拡大をやめ、判定が
- * 終わってバトルに戻る時に、拡大に戻る（総合ルール 第3部 第11章 2-2、仕様書の「バトル」）。
+ * 終わってバトルに戻る時に、拡大に戻る（総合ルール 第3部 第11章 2-2、仕様書の「バトル」）。バトルの途中で別のスクエアの
+ * バトルが始まった時（同 2-1）も、前の枠を縮めてから新しい枠を広げ、新しいバトルが終わったら、元のバトルの枠を広げ直す。
  */
 function actScenes(act: SceneAct, before: WirePerspective, board: WirePerspective): readonly Scene[] {
   const scene = actScene(act, before, board)
-  if (act.kind === '判定の開始' && isInBattle(before)) return [actScene({ kind: '拡大をやめる' }, before, before), scene]
-  if (act.kind === '判定の終了' && isInBattle(board)) return [scene, actScene({ kind: '拡大に戻る' }, board, board)]
+  if ((act.kind === '判定の開始' || act.kind === 'バトルの開始') && isInBattle(before)) return [actScene({ kind: '拡大をやめる' }, before, before), scene]
+  if ((act.kind === '判定の終了' || act.kind === 'バトルの終了') && isInBattle(board)) return [scene, actScene({ kind: '拡大に戻る' }, board, board)]
   return [scene]
 }
 

@@ -101,14 +101,29 @@ export function battleRangeAt(
       return { kind: to > at + 1 ? 'バトルダメージ' : 'バトルのステップ', from: at, to }
     }
     case 'ルールで捨札に置かれた':
-      // バトルダメージの直後のものだけを動かす。効果の後のものは、効果の帯と一緒に動かすまで、一瞬で切り替える。
-      // 直前の行はバトルダメージの範囲に割り終えているので、ログ全体から取得する。
-      return log[at - 1]?.event.kind === 'バトルダメージを与えた' ? { kind: '捨札へ動く', from: at, to: at + 1 } : undefined
+      // バトルダメージの直後のものと、バトル終了ステップで勝敗の決定の後に置いたもの（総合ルール 第3部 第16章 2-1・2-2）
+      // だけを動かす。効果の後のものは、効果の帯と一緒に動かすまで、一瞬で切り替える。直前の行は前の範囲に割り終えて
+      // いるので、ログ全体から取得する。
+      return log[at - 1]?.event.kind === 'バトルダメージを与えた' || isEndOfBattleDiscard(log, at) ? { kind: '捨札へ動く', from: at, to: at + 1 } : undefined
     case 'バトルが終わった':
       return { kind: 'バトルの終了', from: at, to: eventAt(at + 1)?.kind === 'バトルが戻った' ? at + 2 : at + 1 }
     default:
       return undefined
   }
+}
+
+/**
+ * ログの `at` 件目のルールの捨札が、バトル終了ステップの勝敗の決定の後のものか（総合ルール 第3部 第16章 2-1・2-2）。
+ * 最も新しいバトルのステップがバトル終了ステップで、その後に能力の解決もバトルの終わりも無ければ、そうである。
+ * 優先権の放棄はログに積まれないので、勝敗の決定の行と捨札の行の間には、ほかの行が無い。
+ */
+function isEndOfBattleDiscard(log: readonly WireLoggedEvent[], at: number): boolean {
+  for (let back = at - 1; back >= 0; back--) {
+    const event = log[back]!.event
+    if (event.kind === 'バトルのステップが変わった') return event.step === 'バトル終了ステップ'
+    if (event.kind === '能力を解決した' || event.kind === 'バトルが終わった' || event.kind === 'バトルが始まった' || event.kind === 'ルールで捨札に置かれた') return false
+  }
+  return false
 }
 
 /** 範囲の動き。`before` はその前に表示している盤面、`board` は範囲を済ませた盤面である。 */
@@ -149,7 +164,10 @@ export function battleActOf(
       const discarded = events[0]
       if (discarded?.kind !== 'ルールで捨札に置かれた') return undefined
       const falls = fallingIn(before, discarded.cards)
-      return falls.length === 0 ? undefined : { kind: '捨札へ動く', falls: fallDelays(before, falls) }
+      if (falls.length === 0) return undefined
+      // バトル終了ステップで置く時は、数字を表示しないので、場面の始めから暗くして、その後に動かす。
+      const lead = before.battles.at(-1)?.step === 'バトル終了ステップ' ? FALL_MS.dim : 0
+      return { kind: '捨札へ動く', falls: fallDelays(before, falls).map((fall) => ({ ...fall, delay: fall.delay + lead })) }
     }
   }
 }

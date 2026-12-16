@@ -142,6 +142,8 @@ export function battleStarted(board: WirePerspective, attacker: WireCardInstance
   return {
     ...withEvents(
       board,
+      // 処理中のバトルがあれば、待機中にする（総合ルール 第3部 第11章 2-1）。
+      ...board.battles.slice(-1).map((held) => ({ kind: 'バトルが待機中になった', square: held.square }) as const),
       { kind: 'バトルが始まった', square, attacker: attacker.id, attacked: attacked.id },
       { kind: 'バトルのステップが変わった', step: '第１バトルステップ' },
     ),
@@ -192,7 +194,12 @@ export function ruleDiscarded(board: WirePerspective, ids: readonly CardId[], tr
   }
 }
 
-/** バトルが終わった盤面（同 第3部 第16章 3・4）。 */
+/** バトルが終わった盤面（同 第3部 第16章 3・4）。待機中のバトルがあれば、そちらに戻る（同 第3部 第11章 2-1）。 */
 export function battleEnded(board: WirePerspective): WirePerspective {
-  return { ...withEvents(board, { kind: 'バトルが終わった' }), battles: board.battles.slice(0, -1) }
+  const rest = board.battles.slice(0, -1)
+  const resumed = rest.at(-1)
+  return {
+    ...withEvents(board, { kind: 'バトルが終わった' }, ...(resumed === undefined ? [] : [{ kind: 'バトルが戻った', square: resumed.square } as const])),
+    battles: rest,
+  }
 }
