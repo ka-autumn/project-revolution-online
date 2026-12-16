@@ -330,3 +330,12 @@ export function fallenBoardAt(act: Extract<BattleAct, { readonly kind: '捨札�
 
 /** 手順の帯と一覧に表示する、ステップの名前（「第1バトルステップ」）。ルールの全角の数字を、画面のほかの所と同じく半角にする。 */
 export const battleStepLabel = (step: BattleStep): string => step.replace(/[０-９]/g, (digit) => String.fromCharCode(digit.charCodeAt(0) - 0xfee0))
+
+/**
+ * ステップだけを `step` に進めた盤面。ダメージステップでは、ぶつかるまで前の盤面（ダメージの前）を表示するが、手順の帯と
+ * ステップの一覧は、場面の始めからそのステップにする。
+ */
+export function withBattleStep(board: WirePerspective, step: BattleStep): WirePerspective {
+  const battle = board.battles.at(-1)
+  return battle === undefined || battle.step === step ? board : { ...board, battles: [...board.battles.slice(0, -1), { ...battle, step }] }
+}

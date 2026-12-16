@@ -77,6 +77,8 @@ describe('バトルの場面の並び', () => {
     expect(actAt(timeline, 900)).toBe('バトルのステップ')
     // ぶつかってから、数字と一緒にダメージの表示を変更する。
     expect(actAt(timeline, 1200)).toBe('バトルダメージ')
+    // 手順の帯とステップの一覧は、ぶつかる前から第2ダメージステップにする。
+    expect(animationAt(timeline, 1200).board!.battles.at(-1)!.step).toBe('第２ダメージステップ')
     expect(damageAt(timeline, 1499, ENEMY.id)).toBe(0)
     expect(damageAt(timeline, 1500, ENEMY.id)).toBe(4500)
     // 数字が消える 0.3 秒前に暗くする。

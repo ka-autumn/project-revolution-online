@@ -1,5 +1,5 @@
 import type { Orientation, Phase, Player, TrackingId, WireEventBreak, WireLoggedEvent, WirePerspective } from '@revolution/engine'
-import { fallenBoardAt, zoomOf } from './battle-acts.js'
+import { fallenBoardAt, withBattleStep, zoomOf } from './battle-acts.js'
 import { continuedDraws, drawEndsAt, drawsOf, shownDrawsAt } from './card-draw.js'
 import type { ShownDraw, TimedDraw } from './card-draw.js'
 import { isCountedOnPhone, orientedCardsOf, withOrientations } from './card-orientation.js'
@@ -624,7 +624,9 @@ export function animationAt(timeline: AnimationTimeline, now: number, options: T
   const reducedMotion = options.reducedMotion ?? false
   const act = playing ? scene.act : undefined
   const state = act === undefined ? undefined : actStateAt(act, elapsed, reducedMotion)
-  const switched = act !== undefined && elapsed < boardSwitchesAt(act, reducedMotion) ? (scene.before ?? scene.board) : scene.board
+  const unswitched = act !== undefined && elapsed < boardSwitchesAt(act, reducedMotion)
+  const before = scene.before ?? scene.board
+  const switched = !unswitched ? scene.board : act?.kind === 'バトルダメージ' ? withBattleStep(before, act.step) : before
   // 捨札へ動いている間は、着いたユニットから捨札に置く。
   const arrived = act?.kind === '捨札へ動く' ? fallenBoardAt(act, elapsed, reducedMotion, scene.before ?? scene.board, scene.board) : switched
   const damaged = state?.damage === undefined ? arrived : withDamage(arrived, state.damage.player, state.damage.value)
