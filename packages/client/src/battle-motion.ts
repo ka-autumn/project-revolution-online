@@ -89,7 +89,9 @@ export function stageFrameOf(
   { phone, viewportHeight }: { readonly phone: boolean; readonly viewportHeight: number },
 ): StageFrame {
   const leftmost = trap === undefined ? board.left + GAP : trap.right + GAP + trap.width * (trapScale(phone) - 1)
-  const left = Math.max(leftmost, Math.min(board.right - width - GAP, square.left + square.width / 2 - width / 2))
+  // 盤面の中に収めることを優先する。スマートフォンの幅で、拡大したトラップゾーンの分を空けると収まらない時は、
+  // トラップゾーンの拡大した分に少し重ねる。
+  const left = Math.max(board.left + GAP, Math.min(board.right - width - GAP, Math.max(leftmost, square.left + square.width / 2 - width / 2)))
   const top = board.top + bandRoom(phone)
   const bottom = Math.min(board.bottom - GAP, phone ? Number.POSITIVE_INFINITY : viewportHeight - ASK_ROOM)
   return { left, top: Math.max(top, Math.min(bottom - height, square.top + square.height / 2 - height / 2)), width, height }

@@ -4211,9 +4211,14 @@ body {
   pointer-events: none;
 }
 
-/* ユニットがスクエアを離れても、場所を残して、残ったユニットの位置を動かさない。 */
+/*
+ * ユニットがスクエアを離れても、場所を残して、残ったユニットの位置を動かさない。横向き（フリーズ）のカードは、
+ * 寝た面の分だけ左右に余白を取る（`.card--フリーズ` の `margin`）ので、場所も広げる。
+ */
 .duel .stage__slot {
-  width: var(--stage-card-width);
+  display: flex;
+  justify-content: center;
+  min-width: var(--stage-card-width);
   min-height: calc(var(--stage-card-width) * 1.4);
   --stage-card-width: 8.6rem;
 }
