@@ -610,6 +610,13 @@ const battleEnd = [
   (time) => { stage.close(); return time + MS.battle.zoom },
   (time) => { showBattle(); return time },
 ]
+// 両方が残ったバトルの終わりに、攻撃側のユニットをルールで捨札に置く（総合ルール 第3部 第16章 2-1）。数字は表示せず、
+// 暗くしてから捨札へ動かし、その後に枠を縮める
+const endWithDiscard = (whose) => [
+  (time) => { showBattle(4); return time + MS.battle.step },
+  (time) => fall([stage.zoomed(whose)], time + MS.fall.dim) + 200,
+  ...battleEnd.slice(1),
+]
 
 // ---- バトル中に自分が手を選ぶ（クリックモード） ----
 const EXPAND = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2H14v4.5M14 2 9 7M6.5 14H2V9.5M2 14l5-5"/></svg>'
@@ -822,6 +829,11 @@ const SCENES = {
     'battle-one': ['片方だけが倒れる', () => setBattle('見本・メカナイト', '見本・霧島透'), () => fight(quiet(1), quiet(2), strike(3, [{ by: '自分', amount: 4500, total: 4500 }, { by: '相手', amount: 5000, total: 5000, dies: true }]))],
     'battle-first': ['「元気」を持つ自分のユニットが、先に倒す', () => {}, () => fight(strike(1, [both[0]]), quiet(2), noDamage)],
     'battle-weak': ['「元気」を持つ自分のユニットの BP が低い', () => setBattle('見本・メカナイト', '見本・苦労人の騎士'), () => fight(strike(1, [{ by: '自分', amount: 3000, total: 3000 }]), quiet(2), strike(3, [both[1]]))],
+    'battle-end-discard': ['両方が残り、バトルの終わりに攻撃側のユニットを捨札に置く', () => {}, () => [
+      battleStart, quiet(1), quiet(2),
+      strike(3, [{ by: '自分', amount: 2000, total: 3000 }, { by: '相手', amount: 3000, total: 3000 }]),
+      ...endWithDiscard('自分'),
+    ]],
     'battle-corner-enemy': ['盤面の端で起きる（敵エリア・右）', () => moveBattle('敵エリア', '右'), () => fight(quiet(1), quiet(2), strike(3, both))],
     'battle-wait': ['自分が手を選ぶ（トラップを押す、盤面を見る、優先権を放棄する）', () => setTrap('見本・返り討ちの罠'), () => waitInBattle()],
     'battle-wait-hand': ['自分が手を選ぶ（バトル中に敵が置かれて、手札の「勇気」も使える）', () => {
