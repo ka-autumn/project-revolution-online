@@ -177,7 +177,7 @@ function cutIn(whose, heading, lines) {
 }
 
 // ---- バトルダメージ ----
-function blow(node, text, { total } = {}) {
+function blow(node, text, { total, lasts = MS.battle.number } = {}) {
   ring(node, DAMAGE, 450)
   if (total !== undefined) {
     setDamage(node, total)
@@ -190,9 +190,9 @@ function blow(node, text, { total } = {}) {
   label.style.top = `${y}px`
   flights.append(label)
   const big = (scale) => (still ? {} : { transform: `scale(${scale})` })
-  fade(label, [{ opacity: 0, ...big(1.8) }, { opacity: 1, ...big(1), offset: 0.2 }, { opacity: 1, ...big(1), offset: 0.85 }, { opacity: 0, ...big(0.95) }], MS.battle.number)
+  fade(label, [{ opacity: 0, ...big(1.8) }, { opacity: 1, ...big(1), offset: 0.2 }, { opacity: 1, ...big(1), offset: 0.85 }, { opacity: 0, ...big(0.95) }], lasts)
   shiver(node)
-  at(now + MS.battle.number, () => label.remove())
+  at(now + lasts, () => label.remove())
 }
 
 // ---- 捨札に置かれるユニット ----
@@ -574,7 +574,9 @@ const quiet = (step) => (time) => { showBattle(step); return time + MS.battle.qu
 function strike(step, hits) {
   return (time) => {
     showBattle(step)
+    // 動きを減らす設定では、ぶつからずにすぐ数字を表示する。数字が消える時刻は変更しない（場面の長さを変更しない）。
     const clash = still ? 0 : MS.battle.clash
+    const gone = time + MS.battle.clash + MS.battle.number
     const reach = hits.length > 1 ? 0.3 : 0.4
     for (const { by, amount, total } of hits) {
       const attacker = stage.zoomed(by)
@@ -582,9 +584,8 @@ function strike(step, hits) {
       const dx = middle(target).x - middle(attacker).x
       attacker.style.zIndex = 5
       shake(attacker, [{ translate: '0 0' }, { translate: `${-dx * 0.18}px 0`, offset: 0.4 }, { translate: `${dx * reach}px 0`, offset: 0.72 }, { translate: '0 0' }], clash + 120, { easing: 'ease-in' })
-      at(time + clash, () => blow(target, amount, { total }))
+      at(time + clash, () => blow(target, amount, { total, lasts: gone - time - clash }))
     }
-    const gone = time + clash + MS.battle.number
     at(gone, () => { for (const each of stage.pairs) each.zoomed.style.zIndex = '' })
     const dead = hits.filter((hit) => hit.dies).map((hit) => stage.zoomed(other(hit.by)))
     return dead.length === 0 ? gone + 200 : fall(dead, gone) + 200
