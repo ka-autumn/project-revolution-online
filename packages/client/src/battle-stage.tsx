@@ -1,4 +1,3 @@
-import { PLAYERS } from '@revolution/engine'
 import type { WirePerspective } from '@revolution/engine'
 
 import type { BoardPicking } from './board-picking.js'
@@ -71,11 +70,12 @@ export function BattleStage({ view, live, look, picking }: {
 }
 
 /**
- * 選択が、盤面のカードかスクエアを選ばせているか。手札だけから選ぶ選択は含めない。手札は拡大の間も暗くしないので、
- * 拡大をやめなくても見えるためである。
+ * 選択が、盤面のスクエアにいるカードか、スクエアを選ばせているか。拡大した枠が隠すのは、バトルスペースのスクエアである。
+ * 手札・エネルギー・トラップゾーンなどから選ぶ選択（コストの支払いなど）は含めない。拡大の間も見えるか、別の一覧で
+ * 選ぶためである。
  */
-export function picksOnBoard(board: WirePerspective, picking: Pick<ChoicePicking, 'pickable' | 'squares' | 'hidden'>): boolean {
-  if (picking.squares.length > 0 || picking.hidden.some(({ zone }) => zone !== '手札')) return true
-  const inHand = new Set(PLAYERS.flatMap((player) => board.zones[player].手札.flatMap((card) => (card.kind === '見えている' ? [card.instance.id] : []))))
-  return picking.pickable.some((id) => !inHand.has(id))
+export function picksOnBoard(board: WirePerspective, picking: Pick<ChoicePicking, 'pickable' | 'squares'>): boolean {
+  if (picking.squares.length > 0) return true
+  const onSquares = new Set(board.squares.flat().map(({ id }) => id))
+  return picking.pickable.some((id) => onSquares.has(id))
 }

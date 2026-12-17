@@ -301,6 +301,16 @@ describe('盤面を選ぶ選択', () => {
     candidates: [{ kind: '見えている', card: ENEMY.id }],
   }
 
+  it('手札やゾーンのカードから選ぶ選択（コストの支払いなど）では、拡大をやめない', () => {
+    const before = duel()
+    const socket = seated(before)
+    useClickMode()
+    deliver(socket, arrivalOf(before, battleStarted(before, OWN, ENEMY)))
+    advance(600)
+    socket.receive({ kind: '選んでほしい', choice: { ...CHOICE, purpose: 'プレイのコスト', candidates: [{ kind: '見えている', card: TRAP.id }] } } as ToClient)
+    expect(stage()?.hasAttribute('aria-hidden')).toBe(false)
+  })
+
   it('選択の間は拡大をやめ、答えた後の盤面を見せ終えてから拡大に戻る', () => {
     const before = duel()
     const socket = seated(before)
