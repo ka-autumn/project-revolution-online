@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import type { Square, WireCardInstance, WirePerspective } from '@revolution/engine'
-import { arrivalOf, battleDamaged, battleStarted, battleStepped, ruleDiscarded } from '../src/act-test-support.js'
+import { arrivalOf, battleDamaged, battleEnded, battleStarted, battleStepped, endOfBattleResolved, ruleDiscarded } from '../src/act-test-support.js'
 import type { BoardArrival } from '../src/animation-clock.js'
 import { openDuel, show } from './delivered-board.js'
 import { releasePlayers } from './players.js'
@@ -127,7 +127,9 @@ for (const { width, height } of SIZES) {
     const pileBox = await boxOf(page, pile)
     const count = () => (width === 1280 ? page.locator('.group--相手.group--捨札 .zone--捨札 .zone__title') : page.locator(pile))
     // ぶつかってから数字を表示する。捨札へ動くのは、数字が消えてから。
-    await page.clock.runFor(1200 + 300 + 50)
+    await page.clock.runFor(1200 + 300 - 1)
+    await expect(page.locator('[data-act="ダメージ"]')).toBeHidden()
+    await page.clock.runFor(51)
     await expect(page.locator('[data-act="ダメージ"]')).toBeVisible()
     await expect(page.locator('[data-act="捨札へ"]')).toHaveCount(0)
     await page.clock.runFor(800 - 50 + 250)
@@ -142,7 +144,109 @@ for (const { width, height } of SIZES) {
     await expect(count()).toContainText('1')
     await expect(page.locator('[data-act="捨札へ"]')).toBeHidden()
   })
+
+  test(`幅 ${width}px で、使えるトラップが光って拡大しても、左の列のバトルの拡大した枠は動かない`, async ({ browser }) => {
+    const { page, board } = await openDuel(browser, width, height)
+    const { own, enemy } = fighters(board)
+    const face = { ...own.card, type: 'トラップ' } as unknown as WireCardInstance['card']
+    const trap = { ...own, id: 'バトルのトラップ', card: face, trackingId: 50_003 }
+    // 同じ盤面のバトルを、トラップを発動できる時と、ほかの手（プラン）だけを行える時とで届け、手を選べるようになった
+    // 後の枠を比べる。手を選べるようになる時刻には、スマートフォンでは操作の帯の高さも変化して盤面ごと動くので、同じ
+    // 時刻どうしで比べる。
+    const placed = async (square: Square, actions: readonly unknown[]): Promise<Box> => {
+      const before = readied(board, square, enemy)
+      const zones = { ...before.zones, [board.viewer]: { ...before.zones[board.viewer], トラップゾーン: [{ kind: '見えている', instance: trap, trackingId: 50_003 }] } }
+      const armed = { ...before, zones } as WirePerspective
+      await frozen(page, armed)
+      await page.evaluate((message) => window.deliver(message), { kind: '盤面', ...arrivalOf(armed, battleStarted(armed, own, enemy, square)), actions })
+      await page.clock.runFor(1000)
+      const stage = await boxOf(page, '.duel > .stage')
+      await page.clock.resume()
+      return stage
+    }
+    for (const square of [{ row: 1, column: 0 }, { row: 0, column: 0 }] as const) {
+      const unlit = await placed(square, [{ kind: 'プランする' }, { kind: '優先権を放棄する' }])
+      await expect(page.locator('.board .zone--使える')).toHaveCount(0)
+      const lit = await placed(square, [{ kind: 'トラップを発動する', card: trap.id }, { kind: '優先権を放棄する' }])
+      await expect(page.locator('.board .zone--使える.zone--大きい')).toBeVisible()
+      for (const key of ['x', 'y', 'width', 'height'] as const) expect(lit[key], `${JSON.stringify(square)} ${key}`).toBeCloseTo(unlit[key], 0)
+    }
+  })
 }
+
+test('両方が同時にぶつかる時は、2 体が同じだけ動き、拡大した枠のカードにも「自分」「相手」の札を付ける', async ({ browser }) => {
+  const { page, board } = await openDuel(browser, 1280, 800)
+  const { own, enemy } = fighters(board)
+  const before = readied(board, { row: 1, column: 1 }, enemy)
+  await frozen(page, before)
+  const started = battleStarted(before, own, enemy)
+  const second = battleStepped(battleStepped(started, '第１ダメージステップ'), '第２バトルステップ')
+  const damaged = battleDamaged(second, '第２ダメージステップ', [
+    { from: own.id, amount: 1000 },
+    { from: enemy.id, amount: 1000 },
+  ])
+  await send(page, arrivalOf(before, started))
+  await send(page, arrivalOf(started, second))
+  await send(page, arrivalOf(second, damaged))
+  await expect(page.locator('.duel > .stage .card__whose')).toHaveCount(2)
+  expect(await page.locator('.duel > .stage .card__whose').evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).display))).toEqual(['block', 'block'])
+
+  // 第2ダメージステップ（時刻 1200）の、下がり終えた所。両方が同じだけ下がっている。
+  await page.clock.runFor(1200 + 168)
+  const shifts = await page.locator('.duel > .stage .stage__slot > .card').evaluateAll((nodes) => nodes.map((node) => Number.parseFloat((node as HTMLElement).style.translate || '0')))
+  expect(shifts).toHaveLength(2)
+  expect(Math.abs(shifts[0]!)).toBeGreaterThan(5)
+  expect(Math.abs(shifts[0]! + shifts[1]!)).toBeLessThan(0.5)
+})
+
+test('横向きのユニットが捨札へ動き始める時、動かす要素は元のカードと同じ大きさから始まる', async ({ browser }) => {
+  const { page, board } = await openDuel(browser, 1280, 800)
+  const { own, enemy } = fighters(board)
+  const frozenEnemy = { ...enemy, orientation: 'フリーズ' as const }
+  const before = readied(board, { row: 1, column: 1 }, frozenEnemy)
+  await frozen(page, before)
+  const started = battleStarted(before, own, frozenEnemy)
+  const second = battleStepped(battleStepped(started, '第１ダメージステップ'), '第２バトルステップ')
+  const damaged = battleDamaged(second, '第２ダメージステップ', [{ from: own.id, amount: 9000 }])
+  await send(page, arrivalOf(before, started))
+  await send(page, arrivalOf(started, second))
+  await send(page, arrivalOf(second, damaged, ruleDiscarded(damaged, [frozenEnemy.id])))
+
+  // 数字が消える（時刻 1200 + 1100）直前の、暗くしたカードと、動き始めた直後の動かす要素を比べる。動かす要素は、縦に
+  // 戻しながら動くので、回し始めの角度が描いた時刻でずれる。回す前の幅（`--flight-width`）と、カードの外枠の幅を比べる。
+  // カードの外枠は、横向きでも縦長のままである（回っているのは面だけ）。
+  await page.clock.runFor(1200 + 1100 - 20)
+  const lying = await boxOf(page, `.duel > .stage [data-card-id="${frozenEnemy.id}"]`)
+  await page.clock.runFor(36)
+  const flying = await page.locator('[data-act="捨札へ"]').first().evaluate((node) => Number.parseFloat((node as HTMLElement).style.getPropertyValue('--flight-width')))
+  expect(Math.abs(flying - lying.width)).toBeLessThan(1)
+})
+
+test('バトル終了ステップで、今のバトルのスクエアの外にいるユニットを捨札に置く時は、そのスクエアから動き始める（総合ルール 第3部 第16章 2-2）', async ({ browser }) => {
+  const { page, board } = await openDuel(browser, 1280, 800)
+  const { own, enemy } = fighters(board)
+  // 中央エリアを指定してプレイした自分のユニットが、バトルの外（味方エリア・左）にいる。
+  const outside = { ...own, id: 'バトルの外のユニット', trackingId: 50_004 }
+  const ready = readied(board, { row: 1, column: 1 }, enemy)
+  const before = { ...ready, squares: ready.squares.map((cards, at) => (at === 6 ? [outside] : cards)), playedIntoCenter: [outside.id] }
+  await frozen(page, before)
+  const started = battleStarted(before, own, enemy)
+  const endStep = battleStepped(started, 'バトル終了ステップ')
+  const discarded = ruleDiscarded(endStep, [outside.id])
+  const ended = battleEnded(endOfBattleResolved(discarded))
+  await send(page, arrivalOf(before, started))
+  await send(page, arrivalOf(started, endStep))
+  await send(page, arrivalOf(endStep, discarded, ended))
+
+  // 第1バトルステップ 0.6 秒・バトル終了ステップ 0.6 秒の後、0.3 秒暗くしてから動き始める。
+  await page.clock.runFor(600 + 600 + 300 - 20)
+  const square = await boxOf(page, `.duel .board [data-card-id="${outside.id}"]`)
+  await page.clock.runFor(36)
+  const flying = await boxOf(page, '[data-act="捨札へ"] .card')
+  const centerOf = (box: Box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 })
+  const [from, now] = [centerOf(square), centerOf(flying)]
+  expect(Math.hypot(now.x - from.x, now.y - from.y)).toBeLessThan(40)
+})
 
 test('幅 375px で、バトル中に手を選ぶ時、拡大したトラップゾーンは拡大した枠より手前に表示し、枠は盤面の中に収まる', async ({ browser }) => {
   const { page, board } = await openDuel(browser, 375, 740)
