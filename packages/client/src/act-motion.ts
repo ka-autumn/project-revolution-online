@@ -21,7 +21,7 @@ import {
   SMASH_HOME_MS,
   SMASH_STRUCK_AT_MS,
   SMASH_TALLY,
-  movingSpanOf,
+  movingSpansOf,
 } from './phase-acts.js'
 import type { SceneAct, ShownAct } from './phase-acts.js'
 
@@ -89,13 +89,13 @@ export function createActMotion({ root, clock, isPhone }: {
     touched = []
     if (shown === undefined) return
     const elapsed = clock() - shown.startedAt
-    const moving = movingSpanOf(shown.act, shown.reducedMotion)
-    if (moving === undefined) return
+    const spans = movingSpansOf(shown.act, shown.reducedMotion)
+    if (spans.length === 0) return
     const whoseOf = (player: Player): Whose => (player === viewer ? '自分' : '相手')
     // 動き始める前にも 1 度塗る。塗るまでの要素は画面の左上にあるので、始めから隠しておくためである。
     if (isBattleAct(shown.act)) touched = paintBattle(root, shown.act, elapsed, whoseOf, isPhone(), shown.reducedMotion)
     else shaken = paintAct(root, shown, elapsed, whoseOf, isPhone())
-    if (elapsed >= moving.from && elapsed < moving.until) frame = requestAnimationFrame(run)
+    if (spans.some(({ from, until }) => elapsed >= from && elapsed < until)) frame = requestAnimationFrame(run)
   }
 
   return {
@@ -352,13 +352,24 @@ function paintClash(
   const numbers = partsOf(root, 'ダメージ')
   const clash = clashOf(reducedMotion)
   const reach = act.hits.length > 1 ? 0.3 : 0.4
+  // 動かす前に、両方の元の位置を測っておく。1 枚目を動かしてから 2 枚目を測ると、近づいた相手との距離になる。
+  const fighters = new Map<Whose, HTMLElement | null>((['自分', '相手'] as const).map((whose) => [whose, fighterOf(root, whose)]))
+  const centers = new Map<HTMLElement, { readonly x: number; readonly y: number }>(
+    [...fighters.values()].flatMap((fighter) => (fighter === null ? [] : [[fighter, centerOf(fighter.getBoundingClientRect())] as const])),
+  )
+  // 動く量は、ぶつかる動きと震えをカードごとに足してから、1 回ずつ塗る。
+  const shifts = new Map<HTMLElement, number>()
+  const shift = (card: HTMLElement, x: number): void => {
+    shifts.set(card, (shifts.get(card) ?? 0) + x)
+    if (!touched.includes(card)) touched.push(card)
+  }
   act.hits.forEach((hit, at) => {
     const by = whoseOf(hit.by)
-    const attacker = fighterOf(root, by)
-    const target = fighterOf(root, by === '自分' ? '相手' : '自分')
+    const attacker = fighters.get(by) ?? null
+    const target = fighters.get(by === '自分' ? '相手' : '自分') ?? null
     const number = numbers[at]
     if (attacker !== null && target !== null && !reducedMotion && elapsed < clash + CLASH_RETURN_MS) {
-      const dx = centerOf(target.getBoundingClientRect()).x - centerOf(attacker.getBoundingClientRect()).x
+      const dx = centers.get(target)!.x - centers.get(attacker)!.x
       const { x } = valuesAt(
         [
           { at: 0, values: { x: 0 }, ease: easeIn },
@@ -368,19 +379,15 @@ function paintClash(
         ],
         elapsed / (clash + CLASH_RETURN_MS),
       )
-      attacker.style.translate = `${x}px 0`
       attacker.style.zIndex = '5'
-      touched.push(attacker)
+      shift(attacker, x)
     }
     const struck = elapsed - clash
     if (target !== null && struck >= 0 && struck < STRUCK_GLOW_MS) {
       target.classList.add(STRUCK_CARD)
-      if (!reducedMotion && struck < SHIVER_MS) {
-        const points = [0, -5, 5, -3, 0]
-        const { x } = valuesAt(points.map((each, index) => ({ at: index / (points.length - 1), values: { x: each } })), struck / SHIVER_MS)
-        target.style.translate = `${x}px 0`
-      }
-      touched.push(target)
+      const points = [0, -5, 5, -3, 0]
+      const shiver = !reducedMotion && struck < SHIVER_MS ? valuesAt(points.map((each, index) => ({ at: index / (points.length - 1), values: { x: each } })), struck / SHIVER_MS).x : 0
+      shift(target, shiver)
     }
     if (number === undefined) return
     // 消える時刻は、動きを減らす設定でも同じにする（場面の長さを変更しない）。
@@ -388,7 +395,7 @@ function paintClash(
     const showing = target !== null && struck >= 0 && struck < shownFor
     number.style.visibility = showing ? 'visible' : 'hidden'
     if (!showing) return
-    const center = centerOf(target.getBoundingClientRect())
+    const center = centers.get(target)!
     const { opacity, scale } = valuesAt(
       [
         { at: 0, values: { opacity: 0, scale: reducedMotion ? 1 : 1.8 } },
@@ -403,6 +410,7 @@ function paintClash(
     number.style.opacity = String(opacity)
     number.style.transform = `scale(${scale})`
   })
+  for (const [card, x] of shifts) card.style.translate = `${x}px 0`
   return touched
 }
 
@@ -419,6 +427,18 @@ function pileOf(root: HTMLElement, whose: Whose, phone: boolean): Pose | undefin
   return { ...centerOf(box), w: box.width }
 }
 
+/**
+ * 捨札へ動き始めるユニット。拡大した枠の中にいればそこの、いなければ盤面のスクエアのカードである。バトル終了ステップには、
+ * 今のバトルのスクエアの外にいる、中央エリアを指定してプレイしたユニットも捨札に置く（総合ルール 第3部 第16章 2-2）ので、
+ * 枠の中のどちら側かでは探さない。
+ */
+function fallingCardOf(root: HTMLElement, id: string): HTMLElement | null {
+  return (
+    root.querySelector<HTMLElement>(`.duel > .stage:not([aria-hidden]) [data-card-id="${id}"]`) ??
+    root.querySelector<HTMLElement>(`.duel .board .square [data-card-id="${id}"]`)
+  )
+}
+
 /** バトルダメージで倒れたユニットを、持ち主の捨札へ動かす。横向きのカードは、動きながら縦に戻す。 */
 function paintFalls(root: HTMLElement, act: Extract<BattleAct, { readonly kind: '捨札へ動く' }>, elapsed: number, whoseOf: (player: Player) => Whose, phone: boolean): void {
   const flights = partsOf(root, '捨札へ')
@@ -426,14 +446,15 @@ function paintFalls(root: HTMLElement, act: Extract<BattleAct, { readonly kind: 
     const flight = flights[at]
     if (flight === undefined) return
     const progress = (elapsed - delay) / FALL_MS.move
-    const source = progress >= 0 && progress < 1 ? fighterOf(root, whoseOf(card.controller)) : null
+    const source = progress >= 0 && progress < 1 ? fallingCardOf(root, card.id) : null
     const pile = progress >= 0 && progress < 1 ? pileOf(root, whoseOf(card.owner), phone) : undefined
     showing(flight, source !== null && pile !== undefined)
     if (source === null || pile === undefined) return
     const box = source.getBoundingClientRect()
     const turned = card.orientation === 'フリーズ'
-    // 横向きのカードは、外接する箱が横長になる。縦に戻した時の幅は、箱の高さである。
-    const from = { ...centerOf(box), w: Math.max(turned ? box.height : box.width, 40) }
+    // 横向きのカードも、回っているのは面（`.card__face`）だけで、測るカードの外枠は縦長のままである。縦に戻した時の幅は、
+    // 向きによらず外枠の幅である。
+    const from = { ...centerOf(box), w: Math.max(box.width, 40) }
     const pose = between(from, pile, settling(progress))
     flight.style.setProperty('--flight-width', `${from.w}px`)
     const scale = pose.w / (flight.offsetWidth || 1)

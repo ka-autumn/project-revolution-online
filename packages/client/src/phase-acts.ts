@@ -4,12 +4,12 @@ import {
   battleActOf,
   battleChangesAt,
   battleDurationOf,
-  battleMovingSpanOf,
+  battleMovingSpansOf,
   battleRangeAt,
   battleSwitchesAt,
   fallingStatesAt,
 } from './battle-acts.js'
-import type { BattleAct, BattleRangeKind, FallingState } from './battle-acts.js'
+import type { BattleAct, BattleRangeKind, FallingState, MovingSpan } from './battle-acts.js'
 import { TALLY_COUNT_MS } from './number-tally.js'
 import type { TallyTiming } from './number-tally.js'
 
@@ -108,8 +108,15 @@ export interface LogRange {
  *
  * `決着した` を分けるのは、同じ範囲に判定がある時だけである。分けないと、7 枚目のスマッシュが裏返る前に決着の帯が
  * 表示される。ほかの決着は、これまでどおり、その盤面の場面の始めに表示する。
+ *
+ * `falls` は、ログの `at` 件目のルールの捨札を、捨札へ動く場面にするか（`battle-acts.ts` の `fallingDiscardsOf`）。
  */
-export function rangesOf(log: readonly WireLoggedEvent[], from: number, to: number): readonly LogRange[] {
+export function rangesOf(
+  log: readonly WireLoggedEvent[],
+  from: number,
+  to: number,
+  falls: (at: number) => boolean,
+): readonly LogRange[] {
   const ranges: LogRange[] = []
   let rest = from
   const cut = (kind: LogRange['kind'], begins: number, ends: number): void => {
@@ -141,7 +148,7 @@ export function rangesOf(log: readonly WireLoggedEvent[], from: number, to: numb
     } else if (event.kind === '決着した' && ranges.length > 0) {
       cut('決着', at, at + 1)
     } else {
-      const battle = battleRangeAt(event, at, eventAt, log)
+      const battle = battleRangeAt(event, at, eventAt, falls)
       if (battle !== undefined) cut(battle.kind, battle.from, battle.to)
     }
   }
@@ -165,7 +172,7 @@ export function actOf(range: LogRange, log: readonly WireLoggedEvent[], before: 
     case 'バトルダメージ':
     case '捨札へ動く':
     case 'バトルの終了':
-      return battleActOf(range.kind satisfies BattleRangeKind, events, log[range.to]?.event, before, board)
+      return battleActOf(range.kind satisfies BattleRangeKind, events, { preceding: log[range.from - 1]?.event, following: log[range.to]?.event }, before, board)
     case 'スマッシュ': {
       const [smashed, damaged] = events
       if (smashed?.kind !== '行動した' || damaged?.kind !== 'ダメージを受けた') return undefined
@@ -356,20 +363,20 @@ export function actStateAt(act: SceneAct, elapsed: number, reducedMotion: boolea
  * めくったカードを止めて見せている間も含める。スマートフォンで画面を縦に送ると、ゾーンの位置が動くので、塗り直さないと
  * カードだけが元の位置に残るためである。
  */
-export function movingSpanOf(act: SceneAct, reducedMotion: boolean): { readonly from: number; readonly until: number } | undefined {
+export function movingSpansOf(act: SceneAct, reducedMotion: boolean): readonly MovingSpan[] {
   switch (act.kind) {
     case 'スマッシュ':
-      return reducedMotion ? undefined : { from: 0, until: act.amount === 0 ? SMASH_HOME_AT_MS : SMASH_MS }
+      return reducedMotion ? [] : [{ from: 0, until: act.amount === 0 ? SMASH_HOME_AT_MS : SMASH_MS }]
     case '判定の開始':
-      return reducedMotion ? undefined : { from: JUDGMENT_RECOVER_AT_MS, until: JUDGMENT_RECOVER_AT_MS + TALLY_COUNT_MS }
+      return reducedMotion ? [] : [{ from: JUDGMENT_RECOVER_AT_MS, until: JUDGMENT_RECOVER_AT_MS + TALLY_COUNT_MS }]
     case 'めくる':
-      return { from: 0, until: reducedMotion ? REVEAL_SHOW_MS : REVEAL_MS }
+      return [{ from: 0, until: reducedMotion ? REVEAL_SHOW_MS : REVEAL_MS }]
     case '裏返す':
-      return reducedMotion ? undefined : { from: FLIP_REST_MS, until: FLIP_MS }
+      return reducedMotion ? [] : [{ from: FLIP_REST_MS, until: FLIP_MS }]
     case '判定の終了':
-      return undefined
+      return []
     default:
-      return battleMovingSpanOf(act, reducedMotion)
+      return battleMovingSpansOf(act, reducedMotion)
   }
 }
 

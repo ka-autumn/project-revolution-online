@@ -5,6 +5,7 @@ import type { Connection, Link } from './connection.js'
 import { NOT_SIGNED_IN, indexOfSquare } from '@revolution/engine'
 import type {
   CardId,
+  ChoiceAnswer,
   DeckId,
   DuelFormat,
   OpponentKind,
@@ -117,7 +118,7 @@ import {
   zoneOf,
 } from './view-model.js'
 import type { HandRefusal, RoomTab } from './view-model.js'
-import { NO_TIMELINE, animationAt, isInBattle, receiveBoards, skipAnimations } from './animation-clock.js'
+import { NO_TIMELINE, animationAt, isInBattle, latestBoardOf, receiveBoards, skipAnimations, withoutPendingReturn } from './animation-clock.js'
 import type { AnimationFrame, AnimationTimeline } from './animation-clock.js'
 import { closedByCancel, escapeTopLayer, focusBefore, identityOf, settleFocus, settleFocusAfterSkip } from './dialog-focus.js'
 import { PHONE_WIDTH_QUERY, initialPhone, isPhoneWidth, reducePhone, returnedToPhone, settlePhone, takePending, takeScroll } from './phone.js'
@@ -915,20 +916,23 @@ function duelOf(
   const structuralPicking = liveChoice !== undefined ? choicePicking(board, liveChoice) : undefined
   // バトル中に盤面のカードかスクエアを選ぶ選択の間は、拡大をやめて盤面全体を見せる。答えた後も、続きの盤面を
   // 見せ終えるまで拡大をやめたままにする（対戦画面の仕様書の「バトル」）。
-  const inBattle = isInBattle(board)
+  // 途中の盤面を省略した古いサーバの盤面は、拡大せず、これまでどおりの見え方にする。
+  const inBattle = isInBattle(board) && !animation.battleUnstaged
   const boardAside = inBattle && structuralPicking !== undefined && picksOnBoard(board, structuralPicking)
   // クリックで選ぶのを待たれている間は、盤面に表示されている候補を盤面から押せるようにする（#94）。
   // 答えは番号のままで、押したところがどの番号かは `choicePicking` が持っている。
   const answering = clicking ? structuralPicking : undefined
   // 手を送って返事を待っている間（#253）。
   const awaiting = duel.awaitingReply
-  // 盤面から答える。払う一覧からは描き直さずに送る（一覧が自分で止めて「通信中…」を表示する）。
-  const answer = (found: number | undefined, redrawNow = true): boolean => {
-    if (found === undefined) return false
-    const sent = duel.move({ kind: '選ぶ', answer: found }, redrawNow)
+  // 選択に答える。盤面から押しても操作パネルのボタンで答えても（「選ばない」を含む）、送った後の処理を同じにする。
+  // バトル中に盤面を選ぶ選択なら、続きの盤面を見せ終えるまで拡大をやめたままにする。
+  const answerChoice = (answer: ChoiceAnswer, redrawNow: boolean): boolean => {
+    const sent = duel.move({ kind: '選ぶ', answer }, redrawNow)
     if (sent && boardAside) duel.onAnsweredAside()
     return sent
   }
+  // 盤面から答える。払う一覧からは描き直さずに送る（一覧が自分で止めて「通信中…」を表示する）。
+  const answer = (found: number | undefined, redrawNow = true): boolean => (found === undefined ? false : answerChoice(found, redrawNow))
   // 答えを待っている間は、選んだ行をログに表示しない（戻すと消えるため。`view-model.ts` の `foldedInstructions`）。
   // 演出の間でも、最新の盤面を表示している（最後の場面が流れている）なら、届いた選択に合わせて畳む。
   // 畳まないと、選んだ行を表示して、追いついた時に消すことになる（ADR-0064）。リリースフェイズの間は、順番を
@@ -1106,7 +1110,7 @@ function duelOf(
         key: panelKey,
         view: choice,
         handlers: {
-          onAnswer: (answer) => duel.move({ kind: '選ぶ', answer }, true),
+          onAnswer: (answer) => answerChoice(answer, true),
           onRewind: () => duel.move({ kind: 'ひとつ戻る' }, true),
           onCancel: () => duel.move({ kind: '取り消す' }, true),
         },
@@ -1837,6 +1841,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
     // ボタンに手があったなら、ボタンが消えたあとの置き場所を決定する（ボタンのモードでは、描き直しが覚えられない）。
     const fromButton = document.activeElement instanceof Element && document.activeElement.closest('.skip-animation') !== null
     timeline = skipAnimations(timeline, now)
+    battleMotion.settle()
     redraw()
     if (fromButton) settleFocusAfterSkip(root)
   }
@@ -2858,16 +2863,27 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       if (message.kind === '席についた' || message.kind === 'ロビー') {
         timeline = NO_TIMELINE
         answeredAside = false
+        battleMotion.settle()
       }
       // 行える手が入れ替わったら、「盤面を見る」をやめて拡大に戻す。
       if (message.kind === '盤面' || message.kind === '選んでほしい') battleLookAway = false
+      // バトル中に盤面を選ぶ選択が続いて届いたら、答えた後の「拡大に戻る」を取りやめ、盤面全体を見せたままにする。
+      if (message.kind === '選んでほしい' && session.stage.kind === '打っている' && session.stage.board !== undefined) {
+        const latest = session.stage.board
+        if (isInBattle(latest) && picksOnBoard(latest, choicePicking(latest, message.choice))) timeline = withoutPendingReturn(timeline, clock())
+      }
       if (message.kind === '盤面' && session.stage.kind === '打っている') {
         const now = clock()
+        // 巻き戻した（`ひとつ戻る`・`取り消す`）盤面と、演出の起点が無い盤面は、`receiveBoards` が演出を打ち切る。
+        const shown = latestBoardOf(timeline)
+        const atOnce = message.animateFrom === undefined || (shown !== undefined && message.perspective.log.length < shown.log.length)
         timeline = receiveBoards(timeline, message, now, { aside: answeredAside })
         answeredAside = false
         // 演出を表示しない設定なら、届いた盤面の演出をそのまま飛ばす。飛ばした時と同じ扱いにして、表示しない時に
         // だけ通る道を作らない（ADR-0083）。
         if (animationsHidden(session)) timeline = skipAnimations(timeline, now)
+        // 打ち切った時は、拡大をやめる・拡大に戻る画面の側の切り替えも、動かさずに済ませる。
+        if (atOnce || animationsHidden(session)) battleMotion.settle()
       }
       // 保存を頼んだ画面の好みは、返事か断りが届いたら捨てる。断られた時は、届いている値に戻る（ADR-0083）。
       if (message.kind === '画面の好み' || message.kind === '行えなかった') preferencesSaving = undefined

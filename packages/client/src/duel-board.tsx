@@ -541,7 +541,8 @@ function SquareBlock({ square, picking, battle, staged, onReturn, keyboard, row,
   if (keyboard) {
     // クリックモードのキーボードでは、ユニットごとではなくスクエアに手を置くので、そこにいる
     // ユニットの名前も添える。押せないスクエアも手を置ける先なので、押せないことも言う（ADR-0033）。
-    const units = square.cards.map((card) => (card.kind === '表' ? `${card.controlledBy}の${card.name}` : '裏向きのカード'))
+    // 拡大した枠がユニットを受け持つ間は、名前を添えない。同じユニットの名前を 2 か所から読み上げないためである。
+    const units = hidden ? [] : square.cards.map((card) => (card.kind === '表' ? `${card.controlledBy}の${card.name}` : '裏向きのカード'))
     const unitsPressable = square.cards.some((card) => isPickable(card, picking))
     const where =
       pickable !== undefined

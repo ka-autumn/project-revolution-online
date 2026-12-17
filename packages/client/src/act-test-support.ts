@@ -155,10 +155,29 @@ export function battleStarted(board: WirePerspective, attacker: WireCardInstance
   }
 }
 
-/** バトルが `step` に進んだ盤面（同 第3部 第11章 3）。 */
+/**
+ * バトルが `step` に進んだ盤面（同 第3部 第11章 3）。バトル終了ステップでは、エンジンと同じく、続けて勝敗の行を積む
+ * （同 第16章 1-1）。スクエアに 1 体だけ残っていれば、それが勝者である。
+ */
 export function battleStepped(board: WirePerspective, step: BattleStep): WirePerspective {
   const battle = board.battles.at(-1)!
-  return { ...withEvents(board, { kind: 'バトルのステップが変わった', step }), battles: [...board.battles.slice(0, -1), { ...battle, step }] }
+  const here = board.squares[battle.square.row * 3 + battle.square.column]!
+  const remaining = [battle.attacker, battle.attacked].filter((id) => here.some((card) => card.id === id))
+  const decided = { kind: 'バトルの勝敗が決まった', winner: remaining.length === 1 ? remaining[0] : undefined } as const
+  return {
+    ...withEvents(board, { kind: 'バトルのステップが変わった', step }, ...(step === 'バトル終了ステップ' ? [decided] : [])),
+    battles: [...board.battles.slice(0, -1), { ...battle, step }],
+  }
+}
+
+/**
+ * バトル終了ステップのルールの捨札（同 第3部 第16章 2-1・2-2）を済ませた盤面。エンジンは、捨札に置いた時点の盤面を
+ * 途中の盤面として書き留めてから、バトルの終わりの処理を済ませたことにする。`ruleDiscarded` の盤面が、書き留めた
+ * 途中の盤面にあたる。
+ */
+export function endOfBattleResolved(board: WirePerspective): WirePerspective {
+  const battle = board.battles.at(-1)!
+  return { ...board, battles: [...board.battles.slice(0, -1), { ...battle, endOfBattleTriggered: true }] }
 }
 
 /** バトルが `step` に進み、`hits` のバトルダメージを与えた盤面（同 第3部 第13章 1・第15章 1）。`from` が与えるユニット。 */

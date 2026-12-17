@@ -26,6 +26,11 @@ export interface BattleMotion {
    * 画面の側の操作で拡大をやめているか。動いている間は、自分で塗り続ける。
    */
   readonly show: (zoomAt: (now: number) => number, away: boolean) => void
+  /**
+   * 演出を打ち切った（飛ばす・演出を表示しない・巻き戻す・入り直す）時に呼ぶ。画面の側の切り替えの途中なら済ませ、次に
+   * 描く時に切り替わる分も、動かさずにその状態にする（ADR-0083）。
+   */
+  readonly settle: () => void
   /** 画面の大きさが変化した時に、塗り直す。 */
   readonly repaint: () => void
   readonly stop: () => void
@@ -41,6 +46,8 @@ export function createBattleMotion({ root, clock, isPhone, reducedMotion }: {
   let away = false
   /** `away` を切り替えた時刻。最初の 1 回は、動かさずにその状態にする。 */
   let awaySince = Number.NEGATIVE_INFINITY
+  /** 次に描く時の切り替えを、動かさずに済ませるか（`settle`）。 */
+  let settled = false
   let frame: number | undefined
 
   const cancel = (): void => {
@@ -62,9 +69,14 @@ export function createBattleMotion({ root, clock, isPhone, reducedMotion }: {
       zoomAt = next
       if (nextAway !== away) {
         away = nextAway
-        awaySince = clock()
+        awaySince = settled ? Number.NEGATIVE_INFINITY : clock()
       }
+      settled = false
       run()
+    },
+    settle: () => {
+      settled = true
+      awaySince = Number.NEGATIVE_INFINITY
     },
     repaint: run,
     stop: cancel,
@@ -110,7 +122,7 @@ function paintStage(root: HTMLElement, zoom: number, open: boolean, phone: boole
 
   const from = square.getBoundingClientRect()
   const boardBox = board.getBoundingClientRect()
-  const trap = root.querySelector<HTMLElement>('.duel .board .zone--トラップゾーン[data-region="own"]')?.getBoundingClientRect()
+  const trap = unscaledTrapOf(root.querySelector<HTMLElement>('.duel .board .zone--トラップゾーン[data-region="own"]'), phone)
   const frame = stageFrameOf({ square: from, board: boardBox, trap }, { width: stage.offsetWidth, height: stage.offsetHeight }, { phone, viewportHeight: window.innerHeight })
   const eased = zoom <= 0 ? 0 : zoom >= 1 ? 1 : settling(zoom)
   const dx = from.left + from.width / 2 - (frame.left + frame.width / 2)
@@ -133,6 +145,19 @@ function paintStage(root: HTMLElement, zoom: number, open: boolean, phone: boole
   })
   // PC では、手順の帯を枠のすぐ上に移す。戻り始めたら、いつもの場所に戻す。
   placeBand(band, open && !phone ? { x: frame.left + frame.width / 2, y: frame.top } : undefined)
+}
+
+/**
+ * 自分のトラップゾーンの、拡大する前の矩形。使えるトラップがあって拡大している時は、`getBoundingClientRect` が拡大した後の
+ * 矩形を返すので、拡大の基点（左下、`style.css`）から縮め戻す。拡大の前後で同じ矩形にして、トラップが光った時に枠が動かない
+ * ようにするためである。
+ */
+function unscaledTrapOf(zone: HTMLElement | null, phone: boolean): DOMRect | undefined {
+  if (zone === null) return undefined
+  const box = zone.getBoundingClientRect()
+  if (!zone.classList.contains('zone--大きい')) return box
+  const scale = trapScale(phone)
+  return new DOMRect(box.left, box.bottom - box.height / scale, box.width / scale, box.height / scale)
 }
 
 function placeBand(band: HTMLElement | null, spot: { readonly x: number; readonly y: number } | undefined): void {

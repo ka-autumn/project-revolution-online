@@ -293,7 +293,9 @@ describe('動きを付けない途中の盤面', () => {
     const after = playing(before, [arrival])
     const without = playing(before, [{ ...arrival, eventBreaks: undefined }])
 
-    for (const now of [0, 1000, 1999, 2000]) expect(animationAt(after, now)).toEqual(animationAt(without, now))
+    // 違うのは、省略した盤面に、古いサーバの盤面として拡大しないフラグ（`battleUnstaged`）が立つことだけである。
+    const frameAt = (timeline: AnimationTimeline, now: number) => ({ ...animationAt(timeline, now), battleUnstaged: false })
+    for (const now of [0, 1000, 1999, 2000]) expect(frameAt(after, now)).toEqual(frameAt(without, now))
     expect(animationAt(after, 0).board).toBe(boards.at(-1))
     expect(animationAt(after, 2000).caughtUp).toBe(true)
   })

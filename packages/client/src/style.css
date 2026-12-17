@@ -3757,8 +3757,12 @@ body {
   background: none;
 }
 
-/* バトルスペースのカードにだけ出す。盤面の並べ方は画面ごとの決めごとなので、ここだけ `.duel` に残す。 */
-.duel .square .card__whose {
+/*
+ * バトルスペースのカードにだけ表示する。盤面の並べ方は画面ごとの決めごとなので、ここだけ `.duel` に残す。バトルのスクエアを
+ * 拡大した枠（`.stage`）のカードも、バトルスペースのカードなので表示する。
+ */
+.duel .square .card__whose,
+.duel .stage .card__whose {
   display: block;
 }
 

@@ -80,13 +80,13 @@ export type BattleRangeKind = 'バトルの開始' | 'バトルのステップ' 
 
 /**
  * ログの `at` 件目から始まるバトルの範囲。無ければ `undefined`。`eventAt` は、まだ範囲に割っていない所のできごとで、
- * `log` はログ全体である。
+ * `falls` は、ログの `at` 件目のルールの捨札を動かすか（`fallingDiscardsOf`）である。
  */
 export function battleRangeAt(
   event: WireLoggedEvent['event'],
   at: number,
   eventAt: (at: number) => WireLoggedEvent['event'] | undefined,
-  log: readonly WireLoggedEvent[],
+  falls: (at: number) => boolean,
 ): { readonly kind: BattleRangeKind; readonly from: number; readonly to: number } | undefined {
   switch (event.kind) {
     case 'バトルが始まった': {
@@ -96,15 +96,15 @@ export function battleRangeAt(
       return { kind: 'バトルの開始', from, to: stepped?.kind === 'バトルのステップが変わった' ? at + 2 : at + 1 }
     }
     case 'バトルのステップが変わった': {
+      // バトル終了ステップは、始めに勝敗を判定してログに積む（総合ルール 第3部 第16章 1）。間に途中の盤面が無いので、
+      // 勝敗の行も同じ範囲に含め、範囲の盤面をバトル終了ステップの盤面にする。
+      if (event.step === 'バトル終了ステップ') return { kind: 'バトルのステップ', from: at, to: eventAt(at + 1)?.kind === 'バトルの勝敗が決まった' ? at + 2 : at + 1 }
       let to = at + 1
       while (eventAt(to)?.kind === 'バトルダメージを与えた') to += 1
       return { kind: to > at + 1 ? 'バトルダメージ' : 'バトルのステップ', from: at, to }
     }
     case 'ルールで捨札に置かれた':
-      // バトルダメージの直後のものと、バトル終了ステップで勝敗の決定の後に置いたもの（総合ルール 第3部 第16章 2-1・2-2）
-      // だけを動かす。効果の後のものは、効果の帯と一緒に動かすまで、一瞬で切り替える。直前の行は前の範囲に割り終えて
-      // いるので、ログ全体から取得する。
-      return log[at - 1]?.event.kind === 'バトルダメージを与えた' || isEndOfBattleDiscard(log, at) ? { kind: '捨札へ動く', from: at, to: at + 1 } : undefined
+      return falls(at) ? { kind: '捨札へ動く', from: at, to: at + 1 } : undefined
     case 'バトルが終わった':
       return { kind: 'バトルの終了', from: at, to: eventAt(at + 1)?.kind === 'バトルが戻った' ? at + 2 : at + 1 }
     default:
@@ -113,24 +113,43 @@ export function battleRangeAt(
 }
 
 /**
- * ログの `at` 件目のルールの捨札が、バトル終了ステップの勝敗の決定の後のものか（総合ルール 第3部 第16章 2-1・2-2）。
- * 最も新しいバトルのステップがバトル終了ステップで、その後に能力の解決もバトルの終わりも無ければ、そうである。
- * 優先権の放棄はログに積まれないので、勝敗の決定の行と捨札の行の間には、ほかの行が無い。
+ * ルールの捨札のうち、動かすもの。バトルダメージの直後のもの（総合ルール 第4部 第14章 4-6）と、バトル終了ステップで
+ * 勝敗の決定の後に置いたもの（同 第3部 第16章 2-1・2-2）だけを動かす。効果の後のものは、効果の帯と一緒に動かすまで、
+ * 一瞬で切り替える。
+ *
+ * バトル終了ステップのものは、ログからは見分けられない。間に能力の解決を挟んでも、優先権の放棄はログに積まれないためで
+ * ある。そこで、捨札に置いた時点の盤面と、その次の盤面とで、同じバトル（始まった時のログの件数で見分ける）を比べる。
+ * エンジンは、捨札に置いた時点の盤面を書き留めてから、バトルの終わりの処理を済ませた（`endOfBattleTriggered`）ことにする。
+ * 捨札に置いた時点ではバトル終了ステップで、まだ済ませておらず、次の盤面では済ませている（か、バトルが終わっている）なら、
+ * バトル終了ステップのものである。
+ *
+ * `boards` は、届いたメッセージの途中の盤面と最後の盤面を、ログの件数の順に並べたもので、`latest` が最後の盤面である。
+ * ログの件数が最後の盤面と同じ途中の盤面は届かない（ADR-0081）ので、捨札の行が最後の行なら、最後の盤面だけで判定する。
  */
-function isEndOfBattleDiscard(log: readonly WireLoggedEvent[], at: number): boolean {
-  for (let back = at - 1; back >= 0; back--) {
-    const event = log[back]!.event
-    if (event.kind === 'バトルのステップが変わった') return event.step === 'バトル終了ステップ'
-    if (event.kind === '能力を解決した' || event.kind === 'バトルが終わった' || event.kind === 'バトルが始まった' || event.kind === 'ルールで捨札に置かれた') return false
+export function fallingDiscardsOf(log: readonly WireLoggedEvent[], boards: readonly WirePerspective[], latest: WirePerspective): (at: number) => boolean {
+  return (at) => {
+    if (log[at - 1]?.event.kind === 'バトルダメージを与えた') return true
+    const placed = boards.find((board) => board !== latest && board.log.length === at + 1)
+    if (placed === undefined) {
+      const battle = latest.log.length === at + 1 ? latest.battles.at(-1) : undefined
+      return battle?.step === 'バトル終了ステップ' && battle.endOfBattleTriggered
+    }
+    const battle = placed.battles.at(-1)
+    if (battle?.step !== 'バトル終了ステップ' || battle.endOfBattleTriggered) return false
+    const next = boards.find((board) => board === latest || board.log.length > at + 1) ?? latest
+    const continued = next.battles.find(({ startedAt }) => startedAt === battle.startedAt)
+    return continued === undefined || continued.endOfBattleTriggered
   }
-  return false
 }
 
-/** 範囲の動き。`before` はその前に表示している盤面、`board` は範囲を済ませた盤面である。 */
+/**
+ * 範囲の動き。`before` はその前に表示している盤面、`board` は範囲を済ませた盤面で、`preceding` と `following` は、
+ * 範囲の直前と直後のできごとである。
+ */
 export function battleActOf(
   kind: BattleRangeKind,
   events: readonly WireLoggedEvent['event'][],
-  following: WireLoggedEvent['event'] | undefined,
+  { preceding, following }: { readonly preceding: WireLoggedEvent['event'] | undefined; readonly following: WireLoggedEvent['event'] | undefined },
   before: WirePerspective,
   board: WirePerspective,
 ): BattleAct | undefined {
@@ -165,8 +184,10 @@ export function battleActOf(
       if (discarded?.kind !== 'ルールで捨札に置かれた') return undefined
       const falls = fallingIn(before, discarded.cards)
       if (falls.length === 0) return undefined
-      // バトル終了ステップで置く時は、数字を表示しないので、場面の始めから暗くして、その後に動かす。
-      const lead = before.battles.at(-1)?.step === 'バトル終了ステップ' ? FALL_MS.dim : 0
+      // バトル終了ステップで置く時は、数字を表示しないので、場面の始めから暗くして、その後に動かす。範囲に割る時に、
+      // 動かすのはバトルダメージの直後とバトル終了ステップのものだけにしてある（`fallingDiscardsOf`）。前の盤面の
+      // ステップでは見分けない。自動で優先権を放棄した時は、前の盤面がダメージステップのものになるためである。
+      const lead = preceding?.kind === 'バトルダメージを与えた' ? 0 : FALL_MS.dim
       return { kind: '捨札へ動く', falls: fallDelays(before, falls).map((fall) => ({ ...fall, delay: fall.delay + lead })) }
     }
   }
@@ -277,6 +298,9 @@ export function battleChangesAt(act: BattleAct, reducedMotion: boolean): readonl
   switch (act.kind) {
     case 'バトルダメージ':
       return [clashOf(reducedMotion), BATTLE_MS.clash + BATTLE_MS.number - FALL_MS.dim, BATTLE_MS.clash + BATTLE_MS.number]
+    case 'バトルダメージなし':
+      // 止めて表示し始める時刻と、消え始める時刻。止まっている間は塗り直さない（`battleMovingSpansOf`）。
+      return [NONE_SHOWN_MS, NONE_FADES_MS]
     case '捨札へ動く':
       return act.falls.flatMap(({ delay }) => [delay, delay + (reducedMotion ? 0 : FALL_MS.move)])
     case 'バトルの終了':
@@ -286,22 +310,38 @@ export function battleChangesAt(act: BattleAct, reducedMotion: boolean): readonl
   }
 }
 
-/** 動く要素がある時間。この間だけ、毎フレーム塗り直す。 */
-export function battleMovingSpanOf(act: BattleAct, reducedMotion: boolean): { readonly from: number; readonly until: number } | undefined {
+/** 動く要素がある時間（`from` 以上 `until` 未満）。 */
+export interface MovingSpan {
+  readonly from: number
+  readonly until: number
+}
+
+/** 「バトルダメージなし」が表示され終わる時刻と、消え始める時刻。この間は止めて表示する。 */
+const NONE_SHOWN_MS = BATTLE_MS.none * 0.15
+const NONE_FADES_MS = BATTLE_MS.none * 0.85
+
+/**
+ * 動く要素がある時間。この間だけ、毎フレーム塗り直す。止まっている間は、次に動き始める時刻（`battleChangesAt`）の
+ * 描き直しで再開する。広がる・戻る動きは、拡大した枠（`battle-motion.ts`）が自分で塗るので、ここには含めない。
+ */
+export function battleMovingSpansOf(act: BattleAct, reducedMotion: boolean): readonly MovingSpan[] {
   switch (act.kind) {
+    case 'バトルダメージ':
+      return [{ from: 0, until: BATTLE_MS.clash + BATTLE_MS.number }]
+    case 'バトルダメージなし':
+      return [
+        { from: 0, until: NONE_SHOWN_MS },
+        { from: NONE_FADES_MS, until: BATTLE_MS.none },
+      ]
+    case '捨札へ動く':
+      // バトル終了ステップで置く時は、暗くしている間は動かない。
+      return reducedMotion ? [] : [{ from: Math.min(...act.falls.map(({ delay }) => delay)), until: fallEndsAt(act.falls) }]
     case 'バトルの開始':
     case 'バトルの終了':
     case '拡大をやめる':
     case '拡大に戻る':
-      return reducedMotion ? undefined : { from: 0, until: BATTLE_MS.zoom }
-    case 'バトルダメージ':
-      return { from: 0, until: BATTLE_MS.clash + BATTLE_MS.number }
-    case 'バトルダメージなし':
-      return { from: 0, until: BATTLE_MS.none }
-    case '捨札へ動く':
-      return reducedMotion ? undefined : { from: 0, until: fallEndsAt(act.falls) }
     case 'バトルのステップ':
-      return undefined
+      return []
   }
 }
 
@@ -325,7 +365,8 @@ export function fallingStatesAt(act: BattleAct, elapsed: number, reducedMotion: 
 
 /**
  * 捨札へ動いている途中の盤面。`before` は捨札に置く前の盤面、`board` は置いた後の盤面である。着いたユニットだけを
- * 捨札に置き、まだ着いていないユニットは、元のスクエアに残す。捨札の枚数は、着いた時に変化する。
+ * 捨札に置き、まだ着いていないユニットは、元のスクエアに残す。捨札の枚数は、着いた時に変化する。操作ログは、最後の
+ * 1 枚が着くまで前の盤面のものにする。まだ見せていない結果を、ログで先に読めないようにするためである。
  */
 export function fallenBoardAt(act: Extract<BattleAct, { readonly kind: '捨札へ動く' }>, elapsed: number, reducedMotion: boolean, before: WirePerspective, board: WirePerspective): WirePerspective {
   const pending = new Set(act.falls.filter(({ delay }) => elapsed < delay + (reducedMotion ? 0 : FALL_MS.move)).map(({ card }) => card.id))
@@ -343,7 +384,7 @@ export function fallenBoardAt(act: Extract<BattleAct, { readonly kind: '捨札�
     ]),
   ) as unknown as WirePerspective['zones']
 
-  return { ...board, squares, zones }
+  return { ...board, squares, zones, log: before.log }
 }
 
 /** 手順の帯と一覧に表示する、ステップの名前（「第1バトルステップ」）。ルールの全角の数字を、画面のほかの所と同じく半角にする。 */

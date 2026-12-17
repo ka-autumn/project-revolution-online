@@ -69,7 +69,7 @@ function advance(ms: number): void {
   }
 }
 
-const OWN = instance('自分のユニット', '先攻', { trackingId: 11, card: unitFace('テスト・とても長い名前の自分のユニット', { bp: 4500 }) })
+const OWN = instance('自分のユニット', '先攻', { trackingId: 11, card: unitFace('テスト・とても長い名前の自分のユニット', { bp: 5000 }) })
 const ENEMY = instance('相手のユニット', '後攻', { trackingId: 21, card: unitFace('テスト・とても長い名前の相手のユニット', { bp: 5000 }) })
 const TRAP = instance('自分のトラップ', '先攻', { card: { ...unitFace('テスト・わな'), type: 'トラップ' } as unknown as WirePerspective['squares'][number][number]['card'] })
 const HAND = instance('手札の1枚', '先攻')
@@ -94,7 +94,7 @@ function seated(opening: WirePerspective, actions: readonly LegalAction[] = []):
   const socket = FakeSocket.latest!
   socket.dispatchEvent(new Event('open'))
   socket.receive({ kind: '席についた', seat: '先攻', room: 'あいことば', opponent: { kind: 'CPU' }, own: 'わたし' })
-  socket.receive({ kind: '盤面', perspective: opening, actions, passOutcome: undefined, animateFrom: opening.log.length } as ToClient)
+  socket.receive({ kind: '盤面', perspective: opening, actions, passOutcome: undefined, eventBreaks: [], animateFrom: opening.log.length } as ToClient)
   return socket
 }
 
@@ -133,6 +133,8 @@ describe('バトルの拡大と手順の帯', () => {
   it('拡大の間も、カードの詳細・キーボード・読み上げを受け持つのは、ユニット 1 枚につき 1 つだけ', () => {
     const before = duel()
     const socket = seated(before)
+    // クリックモードでは、キーボードの手をスクエアに置くので、スクエアの読み上げの名前にユニットの名前を添える。
+    useClickMode()
     deliver(socket, arrivalOf(before, battleStarted(before, OWN, ENEMY)))
 
     expect(cardsWithId(OWN.id)).toBe(1)
@@ -142,6 +144,23 @@ describe('バトルの拡大と手順の帯', () => {
     const hidden = root.querySelectorAll('.board .square--バトル中 .card--拡大中')
     expect(hidden).toHaveLength(2)
     expect([...hidden].every((each) => each.getAttribute('aria-hidden') === 'true' && !each.hasAttribute('tabindex'))).toBe(true)
+    // 元のスクエアの読み上げの名前にも、ユニットの名前を含めない。
+    expect(root.querySelector('.board .square--バトル中')?.getAttribute('aria-label')).not.toContain('テスト・')
+    // 拡大した枠のカードには、盤面と同じく「自分」「相手」の札を付ける。
+    expect([...stage()!.querySelectorAll('.card__whose')].map((each) => each.textContent)).toEqual(['相手', '自分'])
+  })
+
+  it('バトル終了ステップの場面の始めから、手順の帯とステップの一覧をバトル終了ステップにする（総合ルール 第3部 第16章 1-1）', () => {
+    const before = duel()
+    const socket = seated(before)
+    const started = battleStarted(before, OWN, ENEMY)
+    deliverAll(socket, before, [[started], [battleStepped(started, 'バトル終了ステップ')]])
+
+    advance(599)
+    expect(procedureText()).toContain('第1バトルステップ')
+    advance(1)
+    expect(procedureText()).toContain('バトル終了ステップ')
+    expect(root.querySelector('.phases--手順 [aria-current="step"]')?.textContent).toBe('バトル終了ステップ')
   })
 
   it('バトルが終わると、拡大した枠を外し、フェイズの一覧に戻す', () => {
@@ -163,7 +182,10 @@ describe('バトルの拡大と手順の帯', () => {
     const before = duel()
     const socket = seated(before)
     const started = battleStarted(before, OWN, ENEMY)
-    const damaged = battleDamaged(battleStepped(battleStepped(started, '第１ダメージステップ'), '第２バトルステップ'), '第２ダメージステップ', [{ from: OWN.id, amount: 4500 }])
+    const damaged = battleDamaged(battleStepped(battleStepped(started, '第１ダメージステップ'), '第２バトルステップ'), '第２ダメージステップ', [
+      { from: OWN.id, amount: 5000 },
+      { from: ENEMY.id, amount: 5000 },
+    ])
     deliverAll(socket, before, [[started], [damaged]])
 
     const logText = (): string => root.querySelector('.log')?.textContent ?? ''
@@ -178,14 +200,17 @@ describe('バトルの拡大と手順の帯', () => {
 })
 
 describe('ぶつかる動きと、捨札へ動くユニット', () => {
-  /** 両方が与え、相手のユニットだけが倒れる。第2ダメージステップは時刻 1200 から。 */
+  /**
+   * BP 5000 どうしで両方が与え、両方が倒れる（総合ルール 第3部 第15章 1、第4部 第14章 4-6）。第2ダメージステップは
+   * 時刻 1200 から。
+   */
   function fought(): { readonly socket: FakeSocket } {
     const before = duel()
     const socket = seated(before)
     const started = battleStarted(before, OWN, ENEMY)
     const second = battleStepped(battleStepped(started, '第１ダメージステップ'), '第２バトルステップ')
     const damaged = battleDamaged(second, '第２ダメージステップ', [
-      { from: OWN.id, amount: 4500 },
+      { from: OWN.id, amount: 5000 },
       { from: ENEMY.id, amount: 5000 },
     ])
     deliverAll(socket, before, [[started], [second], [damaged, ruleDiscarded(damaged, [ENEMY.id, OWN.id])]])
@@ -195,8 +220,13 @@ describe('ぶつかる動きと、捨札へ動くユニット', () => {
   it('数字はぶつかってから表示し、動かす要素にカードの識別子を含めない（#95）', () => {
     fought()
     advance(1200)
-    const numbers = (): readonly string[] => [...root.querySelectorAll<HTMLElement>('[data-act="ダメージ"]')].map((each) => each.textContent ?? '')
-    expect(numbers()).toEqual(['4500', '5000'])
+    const numbers = (): readonly HTMLElement[] => [...root.querySelectorAll<HTMLElement>('[data-act="ダメージ"]')]
+    expect(numbers().map((each) => each.textContent)).toEqual(['5000', '5000'])
+    // ぶつかる（時刻 1500）直前までは表示せず、ぶつかった後に表示する。
+    advance(299)
+    expect(numbers().map((each) => each.style.visibility)).toEqual(['hidden', 'hidden'])
+    advance(51)
+    expect(numbers().map((each) => each.style.visibility)).toEqual(['visible', 'visible'])
     for (const part of root.querySelectorAll('.draw-flights, .draw-flights *')) {
       expect(part.hasAttribute('data-card-id')).toBe(false)
       expect(part.getAttribute('aria-hidden') === 'true' || part.closest('[aria-hidden="true"]') !== null).toBe(true)
@@ -328,5 +358,67 @@ describe('盤面を選ぶ選択', () => {
     advance(300)
     expect(stage()).not.toBeNull()
     expect(stage()?.hasAttribute('aria-hidden')).toBe(false)
+  })
+
+  /** ボタンモードで、操作パネルのボタンから答える。答えた後の盤面を拡大をやめたまま見せ、見せ終えてから拡大に戻る。 */
+  function answeredWithButton(label: string, choice: WireChoice): void {
+    const before = duel()
+    const socket = seated(before)
+    useMode('ボタン')
+    const started = battleStarted(before, OWN, ENEMY)
+    deliver(socket, arrivalOf(before, started))
+    advance(600)
+    socket.receive({ kind: '選んでほしい', choice } as ToClient)
+    const button = [...root.querySelectorAll<HTMLButtonElement>('.controls button')].find((each) => each.textContent?.includes(label))
+    button!.click()
+    expect(FakeSocket.latest!.sent.at(-1)).toMatchObject({ kind: '選ぶ' })
+    deliver(socket, arrivalOf(started, battleStepped(started, '第１ダメージステップ')))
+    expect(stage()).toBeNull()
+    advance(300)
+    expect(stage()?.hasAttribute('aria-hidden')).toBe(false)
+  }
+
+  it('ボタンモードで操作パネルから答えても、答えた後の盤面を見せ終えてから拡大に戻る', () => {
+    answeredWithButton('テスト・とても長い名前の相手のユニット', CHOICE)
+  })
+
+  it('ボタンモードで「選ばない」と答えても、答えた後の盤面を見せ終えてから拡大に戻る', () => {
+    answeredWithButton('選ばない', { ...CHOICE, mayDecline: true })
+  })
+
+  it('盤面を選ぶ選択が続いて届いたら、間で拡大に戻らず、盤面全体を見せたままにする', () => {
+    const before = duel()
+    const socket = seated(before)
+    useClickMode()
+    const started = battleStarted(before, OWN, ENEMY)
+    deliver(socket, arrivalOf(before, started))
+    advance(600)
+    socket.receive({ kind: '選んでほしい', choice: CHOICE } as ToClient)
+    root.querySelector<HTMLElement>(`.board [data-card-id="${ENEMY.id}"]`)!.click()
+    // サーバは、答えた結果の盤面の後に、続きの選択を送る。
+    deliver(socket, arrivalOf(started, battleStepped(started, '第１ダメージステップ')))
+    socket.receive({ kind: '選んでほしい', choice: { ...CHOICE, answered: 1 } } as ToClient)
+    for (let at = 0; at <= 600; at += 50) {
+      expect(stage() === null || stage()!.getAttribute('aria-hidden') === 'true').toBe(true)
+      advance(50)
+    }
+    expect(root.querySelector(`.board [data-card-id="${ENEMY.id}"].card--押せる`)).not.toBeNull()
+  })
+
+  it('選んでいる途中に取り消して巻き戻した盤面は、拡大に戻る動きを残さず、すぐ拡大した状態にする（ADR-0083）', () => {
+    const before = duel()
+    const socket = seated(before)
+    useClickMode()
+    const started = battleStarted(before, OWN, ENEMY)
+    const stepped = battleStepped(started, '第１ダメージステップ')
+    deliverAll(socket, before, [[started], [stepped]])
+    advance(900)
+    socket.receive({ kind: '選んでほしい', choice: CHOICE } as ToClient)
+    expect(stage()?.getAttribute('aria-hidden')).toBe('true')
+    // 取り消した結果、ログが短い盤面が届く。
+    deliver(socket, { perspective: started, eventBreaks: [], animateFrom: started.log.length })
+    expect(stage()?.hasAttribute('aria-hidden')).toBe(false)
+    expect(stage()?.style.visibility).toBe('')
+    expect(stage()?.style.opacity).toBe('1')
   })
 })
