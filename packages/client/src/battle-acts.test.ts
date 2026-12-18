@@ -293,7 +293,7 @@ describe('バトル終了ステップでルールで捨札に置かれるユニ�
     expect(actAt(timeline, END_STEP_AT + 600)).toBe('捨札へ動く')
   })
 
-  it('自動で優先権を放棄して 1 つのメッセージで届いても、バトル終了ステップを始めから表示し、捨札へ動かす（総合ルール 第3部 第16章 1-1・2-2）', () => {
+  it('自動で優先権を放棄して 1 つのメッセージで届いても、バトル終了ステップを始めから表示し、捨札へ動かす（総合ルール 第3部 第16章 1-1、第3部 第16章 2-2）', () => {
     const { before, messages, endStep } = untilPlayedUnitWins()
     const [damaged, fallen] = messages.at(-2)!
     const discarded = ruleDiscarded(endStep, [OWN.id])
@@ -306,7 +306,7 @@ describe('バトル終了ステップでルールで捨札に置かれるユニ�
     expect(animationAt(timeline, END_STEP_AT + 600).act?.act).toMatchObject({ falls: [{ delay: 300 }] })
   })
 
-  it('勝って誘発した能力を解決した後に、両方が優先権を放棄して捨札に置いた時も、捨札へ動かす（総合ルール 第3部 第16章 1・2-2）', () => {
+  it('勝って誘発した能力を解決した後に、両方が優先権を放棄して捨札に置いた時も、捨札へ動かす（総合ルール 第3部 第16章 1、第3部 第16章 2-2）', () => {
     const { before, messages, endStep } = untilPlayedUnitWins()
     const resolvedAbility = withEvents(endStep, { kind: '能力を解決した', controller: '先攻', source: undefined, via: '誘発' } as never)
     const discarded = ruleDiscarded(resolvedAbility, [OWN.id])
@@ -317,7 +317,7 @@ describe('バトル終了ステップでルールで捨札に置かれるユニ�
     expect(actsOf(timeline).at(-2)).toBe('捨札へ動く')
   })
 
-  it('間に別のスクエアのバトルを挟んで元のバトルに戻った後も、捨札へ動かす（総合ルール 第3部 第11章 2-1、第16章 2-2）', () => {
+  it('間に別のスクエアのバトルを挟んで元のバトルに戻った後も、捨札へ動かす（総合ルール 第3部 第11章 2-1、第3部 第16章 2-2）', () => {
     const second = unit('もう1体の自分', '先攻', 12, 2000)
     const third = unit('もう1体の相手', '後攻', 22, 2000)
     const before = { ...duel(), playedIntoCenter: [OWN.id] }
