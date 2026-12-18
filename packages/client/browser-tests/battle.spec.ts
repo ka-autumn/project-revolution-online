@@ -217,7 +217,7 @@ test('横向きのユニットが捨札へ動き始める時、動かす要素�
   // カードの外枠は、横向きでも縦長のままである（回っているのは面だけ）。
   await page.clock.runFor(1200 + 1100 - 20)
   const lying = await boxOf(page, `.duel > .stage [data-card-id="${frozenEnemy.id}"]`)
-  await page.clock.runFor(36)
+  await page.clock.runFor(100)
   const flying = await page.locator('[data-act="捨札へ"]').first().evaluate((node) => Number.parseFloat((node as HTMLElement).style.getPropertyValue('--flight-width')))
   expect(Math.abs(flying - lying.width)).toBeLessThan(1)
 })
@@ -238,14 +238,31 @@ test('バトル終了ステップで、今のバトルのスクエアの外に�
   await send(page, arrivalOf(started, endStep))
   await send(page, arrivalOf(endStep, discarded, ended))
 
-  // 第1バトルステップ 0.6 秒・バトル終了ステップ 0.6 秒の後、0.3 秒暗くしてから動き始める。
+  // 第1バトルステップ 0.6 秒・バトル終了ステップ 0.6 秒の後、0.3 秒暗くしてから動き始める。動いている要素の中心は、
+  // 動き始めた位置と捨札の間の線の上を進む。どの時刻で測っても、外のスクエアと捨札を結ぶ線の上にあり、後の時刻ほど
+  // 捨札に近い。盤面の向きは先攻か後攻かで逆になり、外のスクエアから捨札までの距離が変化するので、距離の大きさでは
+  // 確認しない。
   await page.clock.runFor(600 + 600 + 300 - 20)
-  const square = await boxOf(page, `.duel .board [data-card-id="${outside.id}"]`)
-  await page.clock.runFor(36)
-  const flying = await boxOf(page, '[data-act="捨札へ"] .card')
   const centerOf = (box: Box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 })
-  const [from, now] = [centerOf(square), centerOf(flying)]
-  expect(Math.hypot(now.x - from.x, now.y - from.y)).toBeLessThan(40)
+  const from = centerOf(await boxOf(page, `.duel .board [data-card-id="${outside.id}"]`))
+  const pile = centerOf(await boxOf(page, '.group--自分.group--捨札 .zone--捨札 .pile > :is(.card, .zone__empty)'))
+  const path = { x: pile.x - from.x, y: pile.y - from.y }
+  const length = Math.hypot(path.x, path.y)
+  /** 線の上での進み具合（0 で外のスクエア、1 で捨札）と、線からの離れ具合。 */
+  const placeOf = (point: { x: number; y: number }) => {
+    const offset = { x: point.x - from.x, y: point.y - from.y }
+    return { along: (offset.x * path.x + offset.y * path.y) / length ** 2, aside: Math.abs(offset.x * path.y - offset.y * path.x) / length }
+  }
+  await page.clock.runFor(80)
+  const early = placeOf(centerOf(await boxOf(page, '[data-act="捨札へ"] .card')))
+  await page.clock.runFor(200)
+  const later = placeOf(centerOf(await boxOf(page, '[data-act="捨札へ"] .card')))
+  for (const place of [early, later]) {
+    expect(place.aside).toBeLessThan(2)
+    expect(place.along).toBeGreaterThan(0)
+    expect(place.along).toBeLessThan(1)
+  }
+  expect(later.along).toBeGreaterThan(early.along)
 })
 
 test('幅 375px で、バトル中に手を選ぶ時、拡大したトラップゾーンは拡大した枠より手前に表示し、枠は盤面の中に収まる', async ({ browser }) => {
