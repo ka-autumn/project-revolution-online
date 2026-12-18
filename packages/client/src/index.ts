@@ -5,6 +5,7 @@ import type { Connection, Link } from './connection.js'
 import { NOT_SIGNED_IN, indexOfSquare } from '@revolution/engine'
 import type {
   CardId,
+  ChoiceAnswer,
   DeckId,
   DuelFormat,
   OpponentKind,
@@ -117,7 +118,7 @@ import {
   zoneOf,
 } from './view-model.js'
 import type { HandRefusal, RoomTab } from './view-model.js'
-import { NO_TIMELINE, animationAt, receiveBoards, skipAnimations } from './animation-clock.js'
+import { NO_TIMELINE, animationAt, isInBattle, latestBoardOf, receiveBoards, skipAnimations, withoutPendingReturn } from './animation-clock.js'
 import type { AnimationFrame, AnimationTimeline } from './animation-clock.js'
 import { closedByCancel, escapeTopLayer, focusBefore, identityOf, settleFocus, settleFocusAfterSkip } from './dialog-focus.js'
 import { PHONE_WIDTH_QUERY, initialPhone, isPhoneWidth, reducePhone, returnedToPhone, settlePhone, takePending, takeScroll } from './phone.js'
@@ -126,6 +127,8 @@ import { createNoticesFeed } from './notices-view.js'
 import type { NoticesAction, NoticesPending, NoticesState } from './notices-view.js'
 import { settlePhoneScroll } from './phone-scroll.js'
 import { createActMotion } from './act-motion.js'
+import { createBattleMotion } from './battle-motion.js'
+import { picksOnBoard } from './battle-stage.js'
 import { createDrawMotion } from './draw-motion.js'
 import { settlePhoneBoard, watchControls } from './phone-board.js'
 import { areaSheetOf, forgetPointerWhenSheetClosed, tapOfSquare } from './phone-area.js'
@@ -358,6 +361,17 @@ interface DuelInteraction {
   readonly move: (message: DuelMove, redrawNow: boolean) => boolean
   /** 流れている演出をその場で飛ばす（CPU とのデュエルだけ。ADR-0083）。飛ばせない時は何もしない。 */
   readonly onSkipAnimation: () => void
+  /**
+   * 「盤面を見る」で、バトルのスクエアの拡大をやめているか（クリックモードでバトル中に手を選ぶ時、対戦画面の仕様書の
+   * 「バトル」）。行える手が入れ替わる時（盤面・選んでほしいが届いた時）に、拡大に戻す。
+   */
+  readonly battleAway: boolean
+  readonly onLookAtBoard: () => void
+  readonly onReturnToBattle: () => void
+  /** バトル中に盤面のカードかスクエアを選ぶ選択に答えた。続きの盤面を、拡大をやめたまま見せる。 */
+  readonly onAnsweredAside: () => void
+  /** 描いた画面で、画面の側の操作で拡大をやめているか。描いた後に、拡大した枠を塗るのに使う（`battle-motion.ts`）。 */
+  readonly onBattleAway: (away: boolean) => void
 }
 
 /**
@@ -900,14 +914,25 @@ function duelOf(
   // 盤面に表示されている候補がどれかは、操作のしかた・繋がりとは関係なく決まる（#207）。
   // 一覧を表示するかどうか（`offBoard` 以下）はここから決定する。
   const structuralPicking = liveChoice !== undefined ? choicePicking(board, liveChoice) : undefined
+  // バトル中に盤面のカードかスクエアを選ぶ選択の間は、拡大をやめて盤面全体を見せる。答えた後も、続きの盤面を
+  // 見せ終えるまで拡大をやめたままにする（対戦画面の仕様書の「バトル」）。
+  // 途中の盤面を省略した古いサーバの盤面は、拡大せず、これまでどおりの見え方にする。
+  const inBattle = isInBattle(board) && !animation.battleUnstaged
+  const boardAside = inBattle && structuralPicking !== undefined && picksOnBoard(board, structuralPicking)
   // クリックで選ぶのを待たれている間は、盤面に表示されている候補を盤面から押せるようにする（#94）。
   // 答えは番号のままで、押したところがどの番号かは `choicePicking` が持っている。
   const answering = clicking ? structuralPicking : undefined
   // 手を送って返事を待っている間（#253）。
   const awaiting = duel.awaitingReply
+  // 選択に答える。盤面から押しても操作パネルのボタンで答えても（「選ばない」を含む）、送った後の処理を同じにする。
+  // バトル中に盤面を選ぶ選択なら、続きの盤面を見せ終えるまで拡大をやめたままにする。
+  const answerChoice = (answer: ChoiceAnswer, redrawNow: boolean): boolean => {
+    const sent = duel.move({ kind: '選ぶ', answer }, redrawNow)
+    if (sent && boardAside) duel.onAnsweredAside()
+    return sent
+  }
   // 盤面から答える。払う一覧からは描き直さずに送る（一覧が自分で止めて「通信中…」を表示する）。
-  const answer = (found: number | undefined, redrawNow = true): boolean =>
-    found !== undefined && duel.move({ kind: '選ぶ', answer: found }, redrawNow)
+  const answer = (found: number | undefined, redrawNow = true): boolean => (found === undefined ? false : answerChoice(found, redrawNow))
   // 答えを待っている間は、選んだ行をログに表示しない（戻すと消えるため。`view-model.ts` の `foldedInstructions`）。
   // 演出の間でも、最新の盤面を表示している（最後の場面が流れている）なら、届いた選択に合わせて畳む。
   // 畳まないと、選んだ行を表示して、追いついた時に消すことになる（ADR-0064）。リリースフェイズの間は、順番を
@@ -929,12 +954,19 @@ function duelOf(
     phone === undefined || !clicking
       ? undefined
       : targetSheetOf(phone.state.targetSheet, board, liveChoice, connected, phone.state.targetSheetSent)
+  // クリックモードでバトル中に手を選ぶ間は、拡大したまま、使えるカードを光らせて直接押させる。「盤面を見る」で
+  // 拡大をやめられる（対戦画面の仕様書の「バトル中に自分が手を選ぶ時」）。ボタンモードは今までどおりにする。
+  const choosingInBattle = inBattle && view !== undefined && view.pickable.length > 0
+  const lookingAway = choosingInBattle && duel.battleAway
+  const battleAway = boardAside || lookingAway
+  duel.onBattleAway(battleAway)
   const pressable: BoardPicking | undefined =
     view !== undefined
       ? {
           pickable: view.pickable,
           picked: view.picked,
           squares: view.destinations,
+          ...(choosingInBattle ? { usable: { largeTrap: !lookingAway } } : {}),
           onCard: (card) => picking.onCard(card),
           ...(view.picked === undefined && !view.deck ? {} : { onBlank: picking.onDeselect }),
           ...(view.deckPickable ? { deck: { picked: view.deck }, onDeck: picking.onDeck } : {}),
@@ -1078,7 +1110,7 @@ function duelOf(
         key: panelKey,
         view: choice,
         handlers: {
-          onAnswer: (answer) => duel.move({ kind: '選ぶ', answer }, true),
+          onAnswer: (answer) => answerChoice(answer, true),
           onRewind: () => duel.move({ kind: 'ひとつ戻る' }, true),
           onCancel: () => duel.move({ kind: '取り消す' }, true),
         },
@@ -1392,10 +1424,18 @@ function duelOf(
       ? (areaSheetNode ??
         targetSheetNode ??
         (view?.sheet !== undefined && peek === undefined
-          ? h(AskDialog, { key: keyOf('ask', picking.selection), view: view.sheet, handlers: askHandlers, detailCard: sheetCard, sentBefore: awaiting, makerCatalog })
+          ? h(AskDialog, { key: keyOf('ask', picking.selection), view: view.sheet, handlers: askHandlers, detailCard: sheetCard, sentBefore: awaiting, makerCatalog, inBattle: choosingInBattle })
           : viewedSheet))
       : view?.ask !== undefined
-        ? h(AskDialog, { key: keyOf('ask', picking.selection), view: view.ask, handlers: askHandlers, sentBefore: awaiting, makerCatalog })
+        ? h(AskDialog, {
+            key: keyOf('ask', picking.selection),
+            view: view.ask,
+            handlers: askHandlers,
+            sentBefore: awaiting,
+            makerCatalog,
+            // バトル中は、押したカードの詳細を確認の上に重ねる。右の列の詳細と同じカードである。
+            ...(choosingInBattle ? { inBattle: true, detailCard: view.picked === undefined ? undefined : cardsById.get(view.picked) } : {}),
+          })
         : undefined
 
   // 捨札・リムーブの中身を見る一覧（ADR-0027）。押す前に選んでいる（`duel.viewingPile`）ものだけ表示する。
@@ -1513,6 +1553,10 @@ function duelOf(
         act: animation.act,
         actedCards: animation.actedCards,
         playerEffects: animation.playerEffects,
+        battleStage: animation.battleStaged
+          ? { live: !battleAway, look: choosingInBattle ? { away: lookingAway, onLook: duel.onLookAtBoard } : undefined }
+          : undefined,
+        onReturnToBattle: lookingAway ? duel.onReturnToBattle : undefined,
         // 演出を飛ばすボタンは、CPU とのデュエルの演出の間だけ表示する（ADR-0083）。
         onSkipAnimation: animating && animationsSkippable(session) ? duel.onSkipAnimation : undefined,
         picking: boardPicking,
@@ -1702,6 +1746,13 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   const clock = (): number => performance.now()
   const drawMotion = createDrawMotion({ root, clock, isPhone: isPhoneWidth })
   const actMotion = createActMotion({ root, clock, isPhone: isPhoneWidth })
+  const battleMotion = createBattleMotion({ root, clock, isPhone: isPhoneWidth, reducedMotion: prefersReducedMotion })
+  /** 「盤面を見る」で拡大をやめているか（`DuelInteraction` の `battleAway`）。 */
+  let battleLookAway = false
+  /** バトル中に盤面を選ぶ選択に答えて、次に届く盤面を拡大をやめたまま見せるか。 */
+  let answeredAside = false
+  /** 最後に描いた画面で、画面の側の操作で拡大をやめていたか。 */
+  let battleAwayDrawn = false
   /**
    * 手を送って、返事を待っている間か（#253、`reply-wait.ts`）。ダイアログや一覧の中ではなく、ここで
    * 描き直しをまたいで持つ。返事（盤面・選んでほしい・行えなかった）か、繋がりの様子が変わるまで解かない。
@@ -1790,6 +1841,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
     // ボタンに手があったなら、ボタンが消えたあとの置き場所を決定する（ボタンのモードでは、描き直しが覚えられない）。
     const fromButton = document.activeElement instanceof Element && document.activeElement.closest('.skip-animation') !== null
     timeline = skipAnimations(timeline, now)
+    battleMotion.settle()
     redraw()
     if (fromButton) settleFocusAfterSkip(root)
   }
@@ -1867,6 +1919,21 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       return true
     },
     onSkipAnimation: skipAnimationNow,
+    battleAway: battleLookAway,
+    onLookAtBoard: () => {
+      battleLookAway = true
+      redraw()
+    },
+    onReturnToBattle: () => {
+      battleLookAway = false
+      redraw()
+    },
+    onAnsweredAside: () => {
+      answeredAside = true
+    },
+    onBattleAway: (away) => {
+      battleAwayDrawn = away
+    },
   })
 
   const naming = (): Naming => ({
@@ -2632,6 +2699,10 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       // 引いたカードの位置と光を、今の時刻の状態にする。盤面の大きさを合わせた後に測る。
       drawMotion.show(animation.draws, animation.board?.viewer)
       actMotion.show(animation.act, animation.board?.viewer)
+      // 拡大した枠は、場面が決定する進み具合を、塗るたびに時計から計算し直す。
+      const zoomOptions = { reducedMotion: prefersReducedMotion(), zonesAsCounts: isPhoneWidth() }
+      const shownTimeline = timeline
+      battleMotion.show((at) => animationAt(shownTimeline, at, zoomOptions).battleZoom, battleAwayDrawn)
       // 払う一覧を開いた直後は、押した方のゾーンの見出しが見える位置から出す。開き直したときは、前の位置へ戻す。
       if (payScroll !== undefined) {
         const top = payScroll
@@ -2789,13 +2860,30 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       // 開いている束が空になった時に閉じるのは、表示している盤面で決定する（`settleDuelView`）。
       // 席についた時（入り直しを含む）は、前の盤面の並びを持ち越さない。続いて届く盤面の演出の起点
       // （`animateFrom`）で、デュエルの始まりから見せるか、すぐに最新の盤面を表示するかが決まる（ADR-0080）。
-      if (message.kind === '席についた' || message.kind === 'ロビー') timeline = NO_TIMELINE
+      if (message.kind === '席についた' || message.kind === 'ロビー') {
+        timeline = NO_TIMELINE
+        answeredAside = false
+        battleMotion.settle()
+      }
+      // 行える手が入れ替わったら、「盤面を見る」をやめて拡大に戻す。
+      if (message.kind === '盤面' || message.kind === '選んでほしい') battleLookAway = false
+      // バトル中に盤面を選ぶ選択が続いて届いたら、答えた後の「拡大に戻る」を取りやめ、盤面全体を見せたままにする。
+      if (message.kind === '選んでほしい' && session.stage.kind === '打っている' && session.stage.board !== undefined) {
+        const latest = session.stage.board
+        if (isInBattle(latest) && picksOnBoard(latest, choicePicking(latest, message.choice))) timeline = withoutPendingReturn(timeline, clock())
+      }
       if (message.kind === '盤面' && session.stage.kind === '打っている') {
         const now = clock()
-        timeline = receiveBoards(timeline, message, now)
+        // 巻き戻した（`ひとつ戻る`・`取り消す`）盤面と、演出の起点が無い盤面は、`receiveBoards` が演出を打ち切る。
+        const shown = latestBoardOf(timeline)
+        const atOnce = message.animateFrom === undefined || (shown !== undefined && message.perspective.log.length < shown.log.length)
+        timeline = receiveBoards(timeline, message, now, { aside: answeredAside })
+        answeredAside = false
         // 演出を表示しない設定なら、届いた盤面の演出をそのまま飛ばす。飛ばした時と同じ扱いにして、表示しない時に
         // だけ通る道を作らない（ADR-0083）。
         if (animationsHidden(session)) timeline = skipAnimations(timeline, now)
+        // 打ち切った時は、拡大をやめる・拡大に戻る画面の側の切り替えも、動かさずに済ませる。
+        if (atOnce || animationsHidden(session)) battleMotion.settle()
       }
       // 保存を頼んだ画面の好みは、返事か断りが届いたら捨てる。断られた時は、届いている値に戻る（ADR-0083）。
       if (message.kind === '画面の好み' || message.kind === '行えなかった') preferencesSaving = undefined
@@ -2887,6 +2975,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
     if (isPhoneWidth()) settlePhoneBoard(root)
     drawMotion.repaint()
     actMotion.repaint()
+    battleMotion.repaint()
   }
   window.addEventListener('resize', onResize)
   // アドレスバーが出入りしても window の resize は届かないことがある。いま見えている高さ（visualViewport）の
@@ -2917,6 +3006,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
     stopWatchingControls()
     drawMotion.stop()
     actMotion.stop()
+    battleMotion.stop()
     unwireFinger()
     window.removeEventListener('keydown', onKeyDown)
     window.removeEventListener('popstate', onPopState)

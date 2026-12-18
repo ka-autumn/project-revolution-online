@@ -1,9 +1,9 @@
-import type { CardId, Player, TrackingId, WireCardInstance, WireDuelEvent, WireEventBreak, WireLoggedEvent, WirePerspective, WireVisibleCard } from '@revolution/engine'
+import type { BattleStep, CardId, Player, Square, TrackingId, WireCardInstance, WireDuelEvent, WireEventBreak, WireLoggedEvent, WirePerspective, WireVisibleCard } from '@revolution/engine'
 
 import type { BoardArrival } from './animation-clock.js'
 
 /**
- * テストで、スマッシュとスマッシュ判定が進む盤面を組み立てる道具。
+ * テストで、スマッシュ・スマッシュ判定・バトルが進む盤面を組み立てる道具。
  *
  * クライアントはエンジンを動かせない（ADR-0010）ので、エンジンが途中の盤面を書き留める時点（ADR-0081）と同じ順番で、
  * 1 つずつ進めた盤面を作成する。関数はどれも、渡した盤面を 1 段階進めた盤面を返す。
@@ -125,4 +125,100 @@ const eventBreakOf = ({ log, namedInLog: _namedInLog, ...board }: WirePerspectiv
 /** `boards` の最後を最後の盤面、それより前を途中の盤面にして届くメッセージ。`before` は、その前に届いていた盤面。 */
 export function arrivalOf(before: WirePerspective, ...boards: readonly WirePerspective[]): BoardArrival & { readonly perspective: WirePerspective } {
   return { perspective: boards.at(-1)!, phaseBreaks: [], eventBreaks: boards.slice(0, -1).map(eventBreakOf), animateFrom: before.log.length }
+}
+
+/** バトルのスクエアの位置（`squares` の何番目か）。 */
+const battleIndexOf = (board: WirePerspective): number => {
+  const { square } = board.battles.at(-1)!
+  return square.row * 3 + square.column
+}
+
+/**
+ * `square`（既定は中央エリア・中）で、そこにいた `attacked` に `attacker` が重なってバトルが始まり、第1バトルステップに
+ * なった盤面（総合ルール 第3部 第11章 1・3）。
+ */
+export function battleStarted(board: WirePerspective, attacker: WireCardInstance, attacked: WireCardInstance, square: Square = { row: 1, column: 1 }): WirePerspective {
+  const index = square.row * 3 + square.column
+  return {
+    ...withEvents(
+      board,
+      // 処理中のバトルがあれば、待機中にする（総合ルール 第3部 第11章 2-1）。
+      ...board.battles.slice(-1).map((held) => ({ kind: 'バトルが待機中になった', square: held.square }) as const),
+      { kind: 'バトルが始まった', square, attacker: attacker.id, attacked: attacked.id },
+      { kind: 'バトルのステップが変わった', step: '第１バトルステップ' },
+    ),
+    squares: board.squares.map((cards, at) => (at === index ? [attacked, attacker] : cards.filter(({ id }) => id !== attacker.id && id !== attacked.id))),
+    battles: [
+      ...board.battles,
+      { square, attacker: attacker.id, attacked: attacked.id, step: '第１バトルステップ', dealtDamage: [], endOfBattleTriggered: false, heldBank: [], heldTriggered: [], startedAt: board.log.length },
+    ],
+  }
+}
+
+/**
+ * バトルが `step` に進んだ盤面（同 第3部 第11章 3）。バトル終了ステップでは、エンジンと同じく、続けて勝敗の行を積む
+ * （同 第16章 1-1）。スクエアに 1 体だけ残っていれば、それが勝者である。
+ */
+export function battleStepped(board: WirePerspective, step: BattleStep): WirePerspective {
+  const battle = board.battles.at(-1)!
+  const here = board.squares[battle.square.row * 3 + battle.square.column]!
+  const remaining = [battle.attacker, battle.attacked].filter((id) => here.some((card) => card.id === id))
+  const decided = { kind: 'バトルの勝敗が決まった', winner: remaining.length === 1 ? remaining[0] : undefined } as const
+  return {
+    ...withEvents(board, { kind: 'バトルのステップが変わった', step }, ...(step === 'バトル終了ステップ' ? [decided] : [])),
+    battles: [...board.battles.slice(0, -1), { ...battle, step }],
+  }
+}
+
+/**
+ * バトル終了ステップのルールの捨札（同 第3部 第16章 2-1・2-2）を済ませた盤面。エンジンは、捨札に置いた時点の盤面を
+ * 途中の盤面として書き留めてから、バトルの終わりの処理を済ませたことにする。`ruleDiscarded` の盤面が、書き留めた
+ * 途中の盤面にあたる。
+ */
+export function endOfBattleResolved(board: WirePerspective): WirePerspective {
+  const battle = board.battles.at(-1)!
+  return { ...board, battles: [...board.battles.slice(0, -1), { ...battle, endOfBattleTriggered: true }] }
+}
+
+/** バトルが `step` に進み、`hits` のバトルダメージを与えた盤面（同 第3部 第13章 1・第15章 1）。`from` が与えるユニット。 */
+export function battleDamaged(board: WirePerspective, step: BattleStep, hits: readonly { readonly from: CardId; readonly amount: number }[]): WirePerspective {
+  const stepped = battleStepped(board, step)
+  const here = stepped.squares[battleIndexOf(stepped)]!
+  const targetOf = (from: CardId): CardId => here.find(({ id }) => id !== from)!.id
+  const battle = stepped.battles.at(-1)!
+  return {
+    ...withEvents(stepped, ...hits.map(({ from, amount }) => ({ kind: 'バトルダメージを与えた', from, to: targetOf(from), amount }) as const)),
+    squares: stepped.squares.map((cards) =>
+      cards.map((card) => {
+        const dealt = hits.filter(({ from }) => targetOf(from) === card.id && here.includes(card))
+        return dealt.length === 0 ? card : { ...card, damage: card.damage + dealt.reduce((sum, { amount }) => sum + amount, 0) }
+      }),
+    ),
+    battles: [...stepped.battles.slice(0, -1), { ...battle, dealtDamage: [...battle.dealtDamage, ...hits.map(({ from }) => from)] }],
+  }
+}
+
+/** スクエアにいる `ids` のユニットを、ルールで持ち主の捨札に置いた盤面（同 第4部 第14章 4）。 */
+export function ruleDiscarded(board: WirePerspective, ids: readonly CardId[], trackingOf: (card: WireCardInstance) => TrackingId = (card) => (card.trackingId ?? 0) + 500): WirePerspective {
+  const gone = board.squares.flat().filter(({ id }) => ids.includes(id))
+  let zones = board.zones
+  for (const card of gone) {
+    const discarded: WireVisibleCard = { kind: '見えている', instance: { ...card, damage: 0, orientation: 'リリース', trackingId: undefined }, trackingId: trackingOf(card) }
+    zones = { ...zones, [card.owner]: { ...zones[card.owner], 捨札: [discarded, ...zones[card.owner].捨札] } }
+  }
+  return {
+    ...withEvents(board, { kind: 'ルールで捨札に置かれた', cards: ids }),
+    squares: board.squares.map((cards) => cards.filter(({ id }) => !ids.includes(id))),
+    zones,
+  }
+}
+
+/** バトルが終わった盤面（同 第3部 第16章 3・4）。待機中のバトルがあれば、そちらに戻る（同 第3部 第11章 2-1）。 */
+export function battleEnded(board: WirePerspective): WirePerspective {
+  const rest = board.battles.slice(0, -1)
+  const resumed = rest.at(-1)
+  return {
+    ...withEvents(board, { kind: 'バトルが終わった' }, ...(resumed === undefined ? [] : [{ kind: 'バトルが戻った', square: resumed.square } as const])),
+    battles: rest,
+  }
 }

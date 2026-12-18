@@ -52,7 +52,7 @@ describe('フェイズの一覧', () => {
   it('判定のステップの一覧を渡すと、その一覧だけを読み上げの対象にし、フェイズの一覧は見えないまま残す', () => {
     const phases: PhaseView[] = [{ phase: 'スマッシュフェイズ', status: '今' }]
     const steps = judgmentStepViews({ repeats: 2, step: '希望ステップ', round: 1 })
-    const { container, rerender } = render(<Phases phases={phases} judgment={{ whose: '相手', steps }} />)
+    const { container, rerender } = render(<Phases phases={phases} procedure={{ kind: 'スマッシュ判定', title: '相手のダメージ', steps }} />)
     const [kept, list] = [...container.querySelectorAll('ol')]
 
     expect(kept!.getAttribute('aria-hidden')).toBe('true')

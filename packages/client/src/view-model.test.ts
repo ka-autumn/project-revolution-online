@@ -27,6 +27,7 @@ import type { Opponent } from '@revolution/engine'
 import { emptyBoard, instance, logged, unitFace, withZone } from './test-support.js'
 import {
   appliedMoveIconOf,
+  battleStepViews,
   boardView,
   cardInfoRowsOf,
   lostMoveIconOf,
@@ -905,14 +906,23 @@ describe('バトル', () => {
     }
   }
 
-  it('どのステップかと、どのユニット同士かが出る', () => {
+  it('どのステップかと、どこで起きているかを表示し、カード名は含めない', () => {
     expect(boardView(inBattle('先攻')).battle).toEqual({
       square: { row: 1, column: 1 },
       where: '中央エリアの中央ライン',
+      place: '中央エリア・中',
       step: '第１ダメージステップ',
-      attacker: 'テスト・攻め手',
-      attacked: 'テスト・受け手',
     })
+  })
+
+  it('ステップの一覧は、第1バトルステップからバトル終了ステップまでを並べ、今のステップを示す（総合ルール 第3部 第11章 3）', () => {
+    expect(battleStepViews('第２バトルステップ').map(({ text, status }) => `${text}:${status}`)).toEqual([
+      '第1バトルステップ:済み',
+      '第1ダメージステップ:済み',
+      '第2バトルステップ:今',
+      '第2ダメージステップ:これから',
+      'バトル終了ステップ:これから',
+    ])
   })
 
   /** スクエアの呼び名は見る人によって入れ替わる（総合ルール 第2部 第22章 4・6）。 */

@@ -1,5 +1,6 @@
 /*
- * 見本：フェイズの中の演出（仕様書の「演出」の、数値の変化・プレイヤーへのダメージ・スマッシュ判定）。
+ * 見本：フェイズの中の演出（仕様書の「演出」の、数値の変化・プレイヤーへのダメージ・スマッシュ判定・バトル・
+ * 捨札に置かれるユニット）。
  * 動きは staged-mock.js が付ける。ここは、止まっている時の見た目だけを書く。
  */
 
@@ -19,10 +20,39 @@
   }
 
   .duel .duel__center > .procedure > .procedure__kind { flex: none; }
+
+  /* バトルを拡大している間は、拡大した枠のすぐ上（left は枠の中央、top は枠の上端。JS が測って置く） */
+  .duel .duel__center > .procedure--拡大 {
+    position: fixed;
+    z-index: 30;
+    font-size: 1.05rem;
+    translate: -50% calc(-100% - 8px);
+  }
 }
 
-/* スマッシュ判定の文は、カード名を含まず短いので、折り返さない。バトルの帯は、2 体の名前が長い時に折り返す */
-.procedure--スマッシュ判定 { white-space: nowrap; }
+/* 手順の帯の文は、カード名を含まず短いので、折り返さない */
+.procedure { white-space: nowrap; }
+
+/* 盤面を見ている間は、帯を押すと拡大に戻る */
+.duel .procedure--戻る {
+  padding-right: 0;
+  overflow: hidden;
+  border-color: #e0303c;
+  cursor: pointer;
+  animation: staged-return 1.4s ease-in-out infinite;
+}
+
+.procedure__return {
+  align-self: stretch;
+  display: inline-flex;
+  align-items: center;
+  margin: -0.2rem 0 -0.2rem 0.3rem;
+  padding: 0.2rem 0.8rem 0.2rem 0.7rem;
+  color: #fff;
+  background: #d32b37;
+}
+
+@keyframes staged-return { 50% { box-shadow: 0 0 20px 7px rgb(224 48 60 / 0.9); } }
 
 /* ---------- 左の列：手順のステップの一覧（フェイズの一覧と同じ枠・同じ見分け方） ---------- */
 
@@ -60,7 +90,31 @@
 
 .bands .transition-banner { display: block; animation: none; }
 
-/* ---------- ぶつかった所 ---------- */
+/* ---------- ダメージと、ぶつかった所 ---------- */
+
+.blow {
+  position: absolute;
+  z-index: 8;
+  translate: -50% -50%;
+  color: #fff;
+  font: 900 3.2rem/1 var(--heading-font);
+  white-space: nowrap;
+  paint-order: stroke fill;
+  -webkit-text-stroke: 8px #b5121f;
+  filter: drop-shadow(0 2px 5px rgb(90 0 0 / 0.6));
+}
+
+.no-damage {
+  position: absolute;
+  z-index: 8;
+  translate: -50% -50%;
+  padding: 0.6rem 1.4rem;
+  border-radius: 6px;
+  color: #fff;
+  background: rgb(60 50 45 / 0.92);
+  font: 700 1.5rem var(--heading-font);
+  white-space: nowrap;
+}
 
 .burst {
   position: absolute;
@@ -71,6 +125,10 @@
   border-radius: 50%;
   background: radial-gradient(circle, #fff 0 18%, rgb(255 214 90 / 0.95) 32%, rgb(224 40 40 / 0.75) 55%, transparent 70%);
 }
+
+/* カードの縁の光。色は、起きたことに合わせる */
+.duel .card--光る .card__face { box-shadow: 0 0 0 3px var(--ring), 0 0 16px 5px var(--ring); }
+.card--倒れる .card__face { filter: grayscale(1) brightness(0.7); transition: filter 0.2s; }
 
 /* めくったカードの縁の光 */
 .duel .card--めくった .card__face { box-shadow: 0 0 0 3px #ffd23a, 0 0 0 5px #fff, 0 0 18px 8px #fff; }
@@ -113,6 +171,128 @@
   -webkit-text-stroke: 5px #c4141f;
 }
 
+/* ---------- バトルの拡大 ---------- */
+
+/* 手札は、盤面に重なる所も含めて暗くしない */
+.duel:has(> .stage) .hand { z-index: 20 !important; }
+
+.stage-shade {
+  position: fixed;
+  z-index: 19;
+  border-radius: 10px;
+  background: rgb(40 20 0 / 0.45);
+  pointer-events: none;
+}
+
+.stage {
+  position: fixed;
+  z-index: 21;
+  display: flex;
+  gap: 1.6rem;
+  padding: 2.1rem 1.6rem 1.1rem;
+  border: 3px solid #e0303c;
+  border-radius: 12px;
+  background: rgb(255 250 238 / 0.97);
+  box-shadow: 0 0 26px rgb(224 48 60 / 0.75), 0 10px 30px rgb(60 20 0 / 0.5);
+}
+
+.stage--縮めた { pointer-events: none; }
+.stage .card { --card-width: 8.6rem; }
+.stage .card__whose { display: block; }
+.stage .card--フリーズ .card__whose { top: calc(var(--card-width) * 0.25 - 0.55em); }
+.stage .square__battle { padding: 0.2rem 0; border-radius: 8px 8px 0 0; font-size: 1rem; }
+
+.duel .stage__look {
+  position: absolute;
+  z-index: 2;
+  top: 0.2rem;
+  right: 0.35rem;
+  min-height: 0;
+  padding: 0.1rem 0.6rem;
+  border: 1px solid #fff;
+  border-radius: 999px;
+  color: #b3121e;
+  background: #fff;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+/* 盤面を見ている間の、バトルのスクエア。押すと拡大に戻る */
+.duel .square--戻る {
+  position: relative;
+  outline: 3px solid #e0303c;
+  outline-offset: 1px;
+  cursor: pointer;
+  animation: staged-return 1.4s ease-in-out infinite;
+}
+
+.square--戻る .card { cursor: pointer; }
+
+.square__expand {
+  position: absolute;
+  z-index: 12;
+  top: -10px;
+  right: -10px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  color: #fff;
+  background: #d32b37;
+  box-shadow: 0 2px 6px rgb(90 0 0 / 0.45);
+}
+
+.square__expand svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* 使えるトラップと手札。置き先の破線と見分けられるように、実線で囲む */
+.duel .zone--使える { outline: 3px solid #ff9d00; outline-offset: -2px; background: #fff3cf; cursor: pointer; }
+/* スマートフォンでは、拡大した枠と少し重なることがある。重なる所では、トラップゾーンを手前に表示する */
+.duel .board .zone--使える.zone--大きい {
+  position: relative;
+  z-index: 22;
+  transform: scale(var(--trap-scale));
+  transform-origin: 0 100%;
+  box-shadow: 0 4px 18px rgb(60 20 0 / 0.55);
+}
+
+.duel .card--使える .card__face { animation: staged-usable 1.4s ease-in-out infinite; }
+@keyframes staged-usable { 50% { box-shadow: 0 0 22px 8px rgb(255 170 0 / 0.95); } }
+
+/* 押したカードの詳細と、確認。画面の下に、別々の枠で上下に重ねる */
+.ask {
+  position: fixed;
+  z-index: 75;
+  bottom: 8px;
+  left: var(--ask-center, 50%);
+  display: grid;
+  gap: 8px;
+  width: 30rem;
+  translate: -50% 0;
+}
+
+.ask__detail,
+.ask__confirm {
+  padding: 0.8rem 1rem;
+  border: 2px solid #d9a441;
+  border-radius: 12px;
+  background: #fffaf0;
+  box-shadow: 0 8px 26px rgb(60 20 0 / 0.5);
+}
+
+.ask__detail { display: flex; gap: 1rem; align-items: flex-start; }
+.ask__detail .card { --card-width: 5.8rem; }
+.ask__name { display: block; }
+.ask__meta { display: block; margin-top: 0.1rem; color: #7a5a2c; font-size: 0.75rem; }
+.ask__text { margin: 0.4rem 0 0; font-size: 0.85rem; line-height: 1.6; }
+.ask__confirm { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; border-color: #ff9d00; }
+.ask__confirm p { grid-column: 1 / -1; margin: 0; font-weight: 700; }
+
+/* 効果のカットイン。今の形のまま、帯の層に置く */
+.bands .cut-in { display: block; }
+
 /* 見本の選択。演出の見本を流している間は、盤面を隠さないように、この 1 行だけを画面の右下に残す */
 .staged-choice { display: flex; gap: 0.3rem; align-items: center; width: 100%; white-space: nowrap; }
 .staged-choice select { max-width: 24rem; }
@@ -128,4 +308,22 @@
   .mock-switch--演出だけ { inset: 0 0 auto auto; }
   .mock-switch--演出だけ label { font-size: 0; }
   .burst { width: 100px; height: 100px; margin: -50px 0 0 -50px; }
+  /* 待つ文の 1 行に、同じ内容が表示される */
+  .controls__list .actions__none { display: none; }
+  .blow { font-size: 2.5rem; -webkit-text-stroke-width: 8px; }
+  .no-damage { font-size: 1.2rem; }
+  .stage { gap: 0.9rem; padding: 1.7rem 0.9rem 0.7rem; }
+  .stage .card { --card-width: 6.2rem; }
+  .stage:has(.stage__look) .square__battle { padding-left: 0.8rem; text-align: left; }
+  /* 盤面ごと縮めて表示するので、縮める前の大きさで書く */
+  .square__expand { top: -24px; right: -24px; width: 56px; height: 56px; border-width: 4px; }
+  .square__expand svg { width: 30px; height: 30px; }
+  .ask { width: calc(100vw - 16px); }
+  .ask__detail, .ask__confirm { padding: 0.6rem 0.8rem; }
+  .ask__detail .card { --card-width: 5.2rem; }
+  .ask__confirm button { min-height: 2.75rem; }
 }
+
+/* 動きを減らす設定。`.duel--動きを減らす` は、端末の設定を変更せずに見るための、モックの切り替え */
+.duel--動きを減らす :is(.procedure--戻る, .square--戻る, .card--使える .card__face) { animation: none; }
+.duel--動きを減らす :is(.procedure--戻る, .square--戻る) { box-shadow: 0 0 20px 7px rgb(224 48 60 / 0.9); }

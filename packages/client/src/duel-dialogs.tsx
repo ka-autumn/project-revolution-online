@@ -2,7 +2,7 @@ import type { MakerCatalog } from '@revolution/engine'
 import type { ComponentChildren, RefObject } from 'preact'
 import { useRef } from 'preact/hooks'
 
-import { SheetDetail } from './card-detail.js'
+import { BattleDetail, SheetDetail } from './card-detail.js'
 import { ChoiceButton } from './choice-button.js'
 import type { AskOption, AskView } from './input-model.js'
 import { Sending, useLayerKeys, useSenderLock } from './picker.js'
@@ -25,13 +25,15 @@ export interface AskHandlers {
  * 送ったあと、押せなくしたボタンからフォーカスを移す先である。暗くしたところを押すのは、閉じる操作と同じ。
  * Esc は、フォーカスがどこにあっても一番上の層が受ける。
  */
-function DialogLayer({ layer, box, className, describedBy, sent, onDismiss, children }: {
+function DialogLayer({ layer, box, className, describedBy, sent, onDismiss, above, children }: {
   readonly layer: RefObject<HTMLDivElement | null>
   readonly box: RefObject<HTMLDivElement | null>
   readonly className?: string
   readonly describedBy: string
   readonly sent: boolean
   readonly onDismiss: () => void
+  /** 箱の上に、別の枠で重ねるもの（バトル中のカードの詳細）。 */
+  readonly above?: ComponentChildren
   readonly children: ComponentChildren
 }) {
   return (
@@ -42,6 +44,7 @@ function DialogLayer({ layer, box, className, describedBy, sent, onDismiss, chil
         if (event.target === event.currentTarget) onDismiss()
       }}
     >
+      {above}
       <div
         ref={box}
         class="dialog__box"
@@ -79,12 +82,17 @@ const optionKeyOf = (option: AskOption): string => ('send' in option ? JSON.stri
  * `detailCard` の詳細を一番上の段に一緒に表示する。手が 1 つも無いときは、カードの詳細を見るだけのシートで、
  * 閉じるボタンは「閉じる」にする。
  */
-export function AskDialog({ view, handlers, detailCard, sentBefore = false, makerCatalog }: {
+export function AskDialog({ view, handlers, detailCard, sentBefore = false, makerCatalog, inBattle = false }: {
   readonly view: AskView
   readonly handlers: AskHandlers
   readonly detailCard?: CardView | undefined
   readonly sentBefore?: boolean | undefined
   readonly makerCatalog: MakerCatalog
+  /**
+   * バトル中に手を選んでいる時の確認か（対戦画面の仕様書の「バトル中に自分が手を選ぶ時」）。画面の下に、カードの詳細と
+   * 確認を、別々の枠で上下に重ねて表示する。拡大した枠と盤面が隠れないように、背面は暗くしない。PC もスマートフォンも同じ。
+   */
+  readonly inBattle?: boolean
 }) {
   const onCancel = (): void => {
     if (!lock.isSent()) handlers.onCancel()
@@ -115,11 +123,12 @@ export function AskDialog({ view, handlers, detailCard, sentBefore = false, make
     <DialogLayer
       layer={layer}
       box={box}
+      {...(inBattle ? { className: 'dialog--バトル', above: <BattleDetail card={detailCard} makerCatalog={makerCatalog} /> } : {})}
       describedBy={subject === undefined ? 'dialog-lead' : 'dialog-subject dialog-lead'}
       sent={lock.sent}
       onDismiss={onCancel}
     >
-      <SheetDetail card={detailCard} makerCatalog={makerCatalog} />
+      {!inBattle && <SheetDetail card={detailCard} makerCatalog={makerCatalog} />}
       <h2 class="dialog__title" id="dialog-title">
         {view.heading}
       </h2>

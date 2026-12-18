@@ -10,12 +10,12 @@ import type { BoardView, CardView } from './view-model.js'
 export const ACT_ATTRIBUTE = 'act'
 
 /** 動かす要素の種類。どのカードかは含めない（#95）。 */
-export type ActPart = '飛ぶカード' | '火花' | '数値' | '増減' | 'めくるカード' | '表' | '裏'
+export type ActPart = '飛ぶカード' | '火花' | '数値' | '増減' | 'めくるカード' | '表' | '裏' | 'ダメージ' | 'ダメージなし' | '捨札へ'
 
 const part = (name: ActPart): Record<string, string> => ({ [dataAttributeNameOf(ACT_ATTRIBUTE)]: name })
 
 /**
- * 場面の中の動き（スマッシュと、スマッシュ判定）で、盤面の上を動く要素の層。置く場所・大きさ・文字は、`act-motion.ts`
+ * 場面の中の動き（スマッシュ・スマッシュ判定・バトル）で、盤面の上を動く要素の層。置く場所・大きさ・文字は、`act-motion.ts`
  * が時刻ごとに決定する。山札から手札へ動くカードの層（`DrawFlights`）と同じく、絵だけの飾りで、名前も識別子も持たない。
  *
  * 動きを減らす設定では、めくったカードだけを表示する。ほかは、枠の光と、数値・向きの切り替えで伝わる。
@@ -67,8 +67,38 @@ export function ActFlights({ shown, view }: { readonly shown: ShownAct; readonly
           </div>
         </>,
       )
+    case 'バトルダメージ':
+      // 数字は、ダメージを受けたユニットの上に表示する。何番目の数字かは、`act.hits` の並びの順である。
+      return layer(
+        act.hits.map(({ amount }, at) => (
+          <div key={`hit:${at}`} class="blow" {...part('ダメージ')}>
+            {String(amount)}
+          </div>
+        )),
+      )
+    case 'バトルダメージなし':
+      return layer(
+        <div class="no-damage" {...part('ダメージなし')}>
+          バトルダメージなし
+        </div>,
+      )
+    case '捨札へ動く':
+      if (reducedMotion) return null
+      // 捨札に置いたカードと同じく、ダメージを持たない縦の向きで描く。横向きのカードは、動きながら縦に戻す（`act-motion.ts`）。
+      return layer(
+        act.falls.map(({ card }, at) => (
+          <div key={`fall:${at}`} class="draw-flights__card" {...part('捨札へ')}>
+            <Card card={drawnCardView({ ...card, damage: 0, orientation: 'リリース', trackingId: undefined }, view.own.player)} decorative />
+          </div>
+        )),
+      )
     case '判定の開始':
     case '判定の終了':
+    case 'バトルの開始':
+    case 'バトルのステップ':
+    case 'バトルの終了':
+    case '拡大をやめる':
+    case '拡大に戻る':
       return null
   }
 }

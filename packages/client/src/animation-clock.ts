@@ -1,4 +1,5 @@
 import type { Orientation, Phase, Player, TrackingId, WireEventBreak, WireLoggedEvent, WirePerspective } from '@revolution/engine'
+import { fallenBoardAt, fallingDiscardsOf, withBattleStep, zoomOf } from './battle-acts.js'
 import { continuedDraws, drawEndsAt, drawsOf, shownDrawsAt } from './card-draw.js'
 import type { ShownDraw, TimedDraw } from './card-draw.js'
 import { isCountedOnPhone, orientedCardsOf, withOrientations } from './card-orientation.js'
@@ -83,6 +84,16 @@ export interface Scene {
    */
   readonly act?: SceneAct | undefined
   readonly before?: WirePerspective | undefined
+  /**
+   * バトルの拡大をやめて、盤面全体を見せる場面か。バトル中に盤面のカードかスクエアを選んだ後、続きの盤面を
+   * 見せ終えるまでの場面である（仕様書の「バトル」）。
+   */
+  readonly aside?: boolean | undefined
+  /**
+   * 途中の盤面（`eventBreaks`）を省略した、古いサーバの盤面の場面か。真なら、バトルのスクエアを拡大せず、これまでと
+   * 同じ見え方にする。今のサーバは、入り直した時にも空の並びを送るので、こうならない。
+   */
+  readonly unstaged?: boolean | undefined
 }
 
 /** 時刻を決定した場面。`serial` は、表示する要素を場面ごとに別にするための通し番号。 */
@@ -133,6 +144,24 @@ export interface AnimationTimeline {
 /** 盤面がまだ届いていない並び。席についた時（入り直しを含む）もここから始める。 */
 export const NO_TIMELINE: AnimationTimeline = { scenes: [], rotations: [], draws: [], nextSerial: 0 }
 
+/** 盤面が届いた時の、画面の側の状態。 */
+export interface ArrivalOptions {
+  /**
+   * バトル中に盤面のカードかスクエアを選ぶ選択に答えて、拡大をやめているか。真なら、届いた分を拡大をやめたまま
+   * 見せる（仕様書の「バトル」）。
+   */
+  readonly aside?: boolean
+}
+
+/**
+ * 今進めている手順がバトルか。スマッシュ判定と両方ある時は、後から始まったほう（`view-model.ts` の
+ * `currentProcedure` と同じ判定）。
+ */
+export function isInBattle({ battles, smashJudgments }: WirePerspective): boolean {
+  const [battle, judgment] = [battles.at(-1), smashJudgments.at(-1)]
+  return battle !== undefined && (judgment === undefined || judgment.startedAt < battle.startedAt)
+}
+
 /** 届いた盤面のメッセージのうち、演出に使う所（`ToClient` の `盤面`）。 */
 export interface BoardArrival {
   readonly perspective: WirePerspective
@@ -157,15 +186,21 @@ export function latestBoardOf(timeline: AnimationTimeline): WirePerspective | un
  *
  * 入り直した時は、サーバが起点をその時点のログの件数にして送るので、場面に見出しが無くなり、すぐに表示される。
  */
-export function receiveBoards(timeline: AnimationTimeline, arrival: BoardArrival, now: number): AnimationTimeline {
+export function receiveBoards(timeline: AnimationTimeline, arrival: BoardArrival, now: number, { aside = false }: ArrivalOptions = {}): AnimationTimeline {
   const board = arrival.perspective
   const previous = latestBoardOf(timeline)
   const { animateFrom } = arrival
+  const unstaged = arrival.eventBreaks === undefined
   if (animateFrom === undefined || (previous !== undefined && board.log.length < previous.log.length)) {
-    return shownAtOnce(timeline, board, now)
+    return shownAtOnce(timeline, board, now, unstaged)
   }
 
-  const scenes = arrivingScenes(previous, arrival, Math.max(previous?.log.length ?? 0, animateFrom))
+  const arrived = arrivingScenes(previous, arrival, Math.max(previous?.log.length ?? 0, animateFrom))
+  const arriving = unstaged ? arrived.map((scene) => ({ ...scene, unstaged })) : arrived
+  // 拡大をやめていた時は、届いた分を見せ終えるまで拡大をやめたままにして、バトルが続いていれば拡大に戻る。
+  const scenes: readonly FrameScene[] = aside
+    ? [...arriving.map((scene) => ({ ...scene, aside: true })), ...(isInBattle(board) && !unstaged ? [actScene({ kind: '拡大に戻る' }, board, board)] : [])]
+    : arriving
 
   const kept = withoutFinished(timeline.scenes, now)
   const last = kept.at(-1)
@@ -206,19 +241,20 @@ function arrivingScenes(previous: WirePerspective | undefined, { perspective, ph
     .filter((each) => each === perspective || each.log.length > from)
     .sort((a, b) => a.log.length - b.log.length)
   const { log } = perspective
+  const falls = fallingDiscardsOf(log, recorded, perspective)
   const scenes: FrameScene[] = []
   let before = previous
   let seen = from
   for (const frame of frames) {
     const until = Math.max(frame.log.length, seen)
     // 古いサーバからは途中の盤面が届かない。動きの前後の盤面が無いので、分けずに、これまでと同じ見え方にする。
-    const ranges = eventBreaks === undefined ? [{ kind: 'ほか', from: seen, to: until } as const] : rangesOf(log, seen, until)
+    const ranges = eventBreaks === undefined ? [{ kind: 'ほか', from: seen, to: until } as const] : rangesOf(log, seen, until, falls)
     for (const range of ranges) {
       const last = range === ranges.at(-1)
       const board = last ? frame : (recorded.filter((each) => each.log.length > (before?.log.length ?? 0) && each.log.length <= range.to).at(-1) ?? before ?? frame)
       const act = actOf(range, log, before ?? board, board)
       const segment = log.slice(range.from, range.to)
-      const shown = act === undefined ? scenesOfFrame(board, range.kind === 'ほか' ? segment : []) : [actScene(act, before ?? board, board)]
+      const shown = act === undefined ? scenesOfFrame(board, range.kind === 'ほか' ? segment : []) : actScenes(act, before ?? board, board)
       // 盤面は最初の場面で切り替わるので、引いたカードもその場面で動き始める。
       const arrivingFrom = { before, segment }
       scenes.push(...shown.map((scene, at) => (at === 0 ? { ...scene, arrivingFrom } : scene)))
@@ -238,9 +274,21 @@ function eventBoardOf({ logLength, ...board }: WireEventBreak, { log, namedInLog
   return { ...board, log: log.slice(0, logLength), namedInLog }
 }
 
-/** スマッシュと判定の動き 1 つ分の場面。 */
+/** スマッシュ・判定・バトルの動き 1 つ分の場面。 */
 function actScene(act: SceneAct, before: WirePerspective, board: WirePerspective): Scene {
   return { board, before, act, durationMs: actDurationOf(act), headings: actHeadings(act), cutIns: [] }
+}
+
+/**
+ * 動き 1 つ分の場面と、その前後に挟む場面。バトルの途中でスマッシュ判定が始まった時は、判定の前に拡大をやめ、判定が
+ * 終わってバトルに戻る時に、拡大に戻る（総合ルール 第3部 第11章 2-2、仕様書の「バトル」）。バトルの途中で別のスクエアの
+ * バトルが始まった時（同 2-1）も、前の枠を縮めてから新しい枠を広げ、新しいバトルが終わったら、元のバトルの枠を広げ直す。
+ */
+function actScenes(act: SceneAct, before: WirePerspective, board: WirePerspective): readonly Scene[] {
+  const scene = actScene(act, before, board)
+  if ((act.kind === '判定の開始' || act.kind === 'バトルの開始') && isInBattle(before)) return [actScene({ kind: '拡大をやめる' }, before, before), scene]
+  if ((act.kind === '判定の終了' || act.kind === 'バトルの終了') && isInBattle(board)) return [scene, actScene({ kind: '拡大に戻る' }, board, board)]
+  return [scene]
 }
 
 /** 判定の開始と終了の見出し（仕様書の「スマッシュ判定」）。 */
@@ -335,13 +383,22 @@ function rotationsOf(before: WirePerspective, { board, releases, serial, startsA
  */
 export function skipAnimations(timeline: AnimationTimeline, now: number): AnimationTimeline {
   const latest = latestBoardOf(timeline)
-  return latest === undefined ? timeline : shownAtOnce(timeline, latest, now)
+  return latest === undefined ? timeline : shownAtOnce(timeline, latest, now, timeline.scenes.at(-1)?.unstaged === true)
+}
+
+/**
+ * まだ始まっていない「拡大に戻る」の場面を取りやめた並び。盤面を選ぶ選択に答えた後、続けて次の盤面を選ぶ選択が
+ * 届いた時に使う。拡大に戻ってすぐにまた拡大をやめないよう、盤面全体を見せたままにする（仕様書の「バトル」）。
+ */
+export function withoutPendingReturn(timeline: AnimationTimeline, now: number): AnimationTimeline {
+  const scenes = timeline.scenes.filter((scene) => scene.act?.kind !== '拡大に戻る' || scene.startsAt <= now)
+  return scenes.length === timeline.scenes.length ? timeline : { ...timeline, scenes }
 }
 
 /** `board` をすぐに表示する場面 1 つだけの並び。演出を打ち切る時に使う。 */
-function shownAtOnce(timeline: AnimationTimeline, board: WirePerspective, now: number): AnimationTimeline {
+function shownAtOnce(timeline: AnimationTimeline, board: WirePerspective, now: number, unstaged: boolean): AnimationTimeline {
   return {
-    scenes: [{ board, durationMs: 0, headings: [], cutIns: [], serial: timeline.nextSerial, startsAt: now }],
+    scenes: [{ board, durationMs: 0, headings: [], cutIns: [], serial: timeline.nextSerial, startsAt: now, ...(unstaged ? { unstaged } : {}) }],
     rotations: [],
     draws: [],
     nextSerial: timeline.nextSerial + 1,
@@ -509,6 +566,21 @@ export interface AnimationFrame {
   readonly cutIns: readonly ShownCutIn[]
   /** 今の場面の中の動き。無ければ `undefined`。 */
   readonly act: ShownAct | undefined
+  /**
+   * バトルのスクエアの拡大の進み具合。0 は拡大していない、1 は拡大した枠。表示している盤面にバトルが無ければ 0 である。
+   * 画面の側で拡大をやめている時（「盤面を見る」・盤面を選ぶ選択）は、呼ぶ側がさらに掛け合わせる。
+   */
+  readonly battleZoom: number
+  /**
+   * バトルのスクエアを拡大した枠を置くか。拡大している間と、広がり始める場面の始めから真になる。枠が置かれている間は、
+   * 枠の中のカードがカードの詳細・キーボード・読み上げを受け持つ（`battle-stage.tsx`）。
+   */
+  readonly battleStaged: boolean
+  /**
+   * 表示している場面が、途中の盤面を省略した古いサーバの盤面か（`Scene` の `unstaged`）。真なら、バトル中でも拡大した枠を
+   * 置かず、手を選ぶ時の見え方もこれまでどおりにする。
+   */
+  readonly battleUnstaged: boolean
   /** 動いている盤面のカードと、スマッシュ判定で表向きに置いてあるカード。 */
   readonly actedCards: ReadonlyMap<TrackingId, ActedCard>
   /** 動きの途中のプレイヤーの枠。 */
@@ -539,6 +611,9 @@ export function animationAt(timeline: AnimationTimeline, now: number, options: T
       headings: [],
       cutIns: [],
       act: undefined,
+      battleZoom: 0,
+      battleStaged: false,
+      battleUnstaged: false,
       actedCards: new Map(),
       playerEffects: new Map(),
       caughtUp: true,
@@ -573,10 +648,23 @@ export function animationAt(timeline: AnimationTimeline, now: number, options: T
   const reducedMotion = options.reducedMotion ?? false
   const act = playing ? scene.act : undefined
   const state = act === undefined ? undefined : actStateAt(act, elapsed, reducedMotion)
-  const arrived = act !== undefined && elapsed < boardSwitchesAt(act, reducedMotion) ? (scene.before ?? scene.board) : scene.board
+  const unswitched = act !== undefined && elapsed < boardSwitchesAt(act, reducedMotion)
+  const before = scene.before ?? scene.board
+  // 手順の帯とステップの一覧は、場面の始めからそのステップにする。自動で優先権を放棄して、バトル終了ステップの後に
+  // ルールの捨札まで続けて進んだ時は、途中の盤面が無く、場面の盤面が前のステップのままのためである。
+  const switched = !unswitched
+    ? act?.kind === 'バトルのステップ'
+      ? withBattleStep(scene.board, act.step)
+      : scene.board
+    : act?.kind === 'バトルダメージ'
+      ? withBattleStep(before, act.step)
+      : before
+  // 捨札へ動いている間は、着いたユニットから捨札に置く。
+  const arrived = act?.kind === '捨札へ動く' ? fallenBoardAt(act, elapsed, reducedMotion, scene.before ?? scene.board, scene.board) : switched
   const damaged = state?.damage === undefined ? arrived : withDamage(arrived, state.damage.player, state.damage.value)
   const actedCards = new Map<TrackingId, ActedCard>(placedCardsOf(arrived).map((id) => [id, '置いた']))
   if (state?.moving !== undefined) actedCards.set(state.moving, '動いている')
+  for (const [id, falling] of state?.falling ?? []) actedCards.set(id, falling)
 
   // 次に変化する時刻: この場面の中で見出しが出入りする時刻、この場面の終わり、次の場面の始まり、カードの向きが
   // 変化する時刻、引いたカードが動き始める・着く・光り終わる時刻、場面の中の動きで要素が出入りする時刻のうち、最も早いもの。
@@ -589,6 +677,7 @@ export function animationAt(timeline: AnimationTimeline, now: number, options: T
     ...(scene.act === undefined ? [] : actChangesAt(scene.act, reducedMotion).map((at) => scene.startsAt + at)),
   ].filter((at) => at > now)
   const isLast = index === scenes.length - 1
+  const battleZoom = battleZoomOf(scene, act, elapsed, reducedMotion)
 
   return {
     board: turning.waiting.size === 0 ? damaged : withOrientations(damaged, turning.waiting),
@@ -601,6 +690,9 @@ export function animationAt(timeline: AnimationTimeline, now: number, options: T
       act === undefined
         ? undefined
         : { key: `${scene.serial}`, act, startedAt: scene.startsAt, reducedMotion },
+    battleZoom,
+    battleStaged: battleZoom > 0 || act?.kind === '拡大に戻る' || (act?.kind === 'バトルの開始' && scene.aside !== true),
+    battleUnstaged: scene.unstaged === true,
     actedCards,
     playerEffects: new Map(state?.player === undefined ? [] : [[state.player.player, state.player.effect]]),
     // 回っているカードと引いたカードは条件に含めない。見出しのある場面の分は場面の中で終わり、それ以外は操作を
@@ -608,6 +700,20 @@ export function animationAt(timeline: AnimationTimeline, now: number, options: T
     caughtUp: isLast && !playing && elapsed >= 0,
     nextChangeAt: ahead.length === 0 ? undefined : Math.min(...ahead),
   }
+}
+
+/**
+ * バトルのスクエアの拡大の進み具合（仕様書の「バトル」）。広がる・戻る動きの場面ではその途中の値で、それ以外は、
+ * 場面の盤面でバトルを進めていれば拡大し、そうでなければ拡大しない。拡大をやめて見せる場面（`aside`）と、
+ * バトルに戻る前のスマッシュ判定の終了の場面は、拡大しない。
+ */
+function battleZoomOf(scene: Scene, act: SceneAct | undefined, elapsed: number, reducedMotion: boolean): number {
+  if (scene.unstaged === true) return 0
+  const moving = act === undefined || act.kind === 'スマッシュ' || act.kind === '判定の開始' || act.kind === 'めくる' || act.kind === '裏返す' || act.kind === '判定の終了' ? undefined : zoomOf(act, elapsed, reducedMotion)
+  if (moving !== undefined && (scene.aside !== true || act?.kind === '拡大に戻る')) return moving
+  if (scene.aside === true || act?.kind === '判定の終了') return 0
+  // 盤面を切り替える前（判定の開始の回復の前など）も、場面の盤面で決定する。判定の開始と一緒に拡大へ戻らないためである。
+  return isInBattle(scene.board) ? 1 : 0
 }
 
 /**
