@@ -127,6 +127,7 @@ import { createNoticesFeed } from './notices-view.js'
 import type { NoticesAction, NoticesPending, NoticesState } from './notices-view.js'
 import { settlePhoneScroll } from './phone-scroll.js'
 import { createActMotion } from './act-motion.js'
+import { createBandMotion } from './band-motion.js'
 import { createBattleMotion } from './battle-motion.js'
 import { picksOnBoard } from './battle-stage.js'
 import { createDrawMotion } from './draw-motion.js'
@@ -1520,11 +1521,12 @@ function duelOf(
   // 演出・決着の層。決着は時計で消える演出とは別で、消えずに出続ける（`DuelOverlay`）。層の要素は、
   // 描き直しをまたいで残す（ADR-0080）。見出しとカットインは場面ごとの `key` で見分ける。
   const overlayNode: ComponentChild =
-    animation.headings.length > 0 || animation.cutIns.length > 0 || boardData.result !== undefined
+    animation.headings.length > 0 || animation.cutIns.length > 0 || animation.bands.length > 0 || boardData.result !== undefined
       ? h(DuelOverlay, {
           key: 'overlay',
           headings: animation.headings,
           cutIns: animation.cutIns,
+          bands: animation.bands,
           result: boardData.result,
           onLeave: leavesAfterResult ? lobby.onLeave : undefined,
         })
@@ -1746,6 +1748,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   const clock = (): number => performance.now()
   const drawMotion = createDrawMotion({ root, clock, isPhone: isPhoneWidth })
   const actMotion = createActMotion({ root, clock, isPhone: isPhoneWidth })
+  const bandMotion = createBandMotion({ root, clock, isPhone: isPhoneWidth, reducedMotion: prefersReducedMotion })
   const battleMotion = createBattleMotion({ root, clock, isPhone: isPhoneWidth, reducedMotion: prefersReducedMotion })
   /** 「盤面を見る」で拡大をやめているか（`DuelInteraction` の `battleAway`）。 */
   let battleLookAway = false
@@ -2698,6 +2701,8 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       }
       // 引いたカードの位置と光を、今の時刻の状態にする。盤面の大きさを合わせた後に測る。
       drawMotion.show(animation.draws, animation.board?.viewer)
+      // 帯の位置は、拡大した枠の位置から測る。数値は、帯に重ならない所までずらすので、帯の後に塗る。
+      bandMotion.show(animation.bands)
       actMotion.show(animation.act, animation.board?.viewer)
       // 拡大した枠は、場面が決定する進み具合を、塗るたびに時計から計算し直す。
       const zoomOptions = { reducedMotion: prefersReducedMotion(), zonesAsCounts: isPhoneWidth() }
@@ -2974,10 +2979,14 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   const onResize = (): void => {
     if (isPhoneWidth()) settlePhoneBoard(root)
     drawMotion.repaint()
+    bandMotion.repaint()
     actMotion.repaint()
     battleMotion.repaint()
   }
   window.addEventListener('resize', onResize)
+  // 盤面を縦に送った時は、帯の場所（中央エリアと味方エリアの境目）を測り直す。送る要素は画面の幅で違うので、捕捉で受ける。
+  const onScroll = (): void => bandMotion.repaint()
+  document.addEventListener('scroll', onScroll, { capture: true, passive: true })
   // アドレスバーが出入りしても window の resize は届かないことがある。いま見えている高さ（visualViewport）の
   // 変わり方を見て、測り直す。
   window.visualViewport?.addEventListener('resize', onResize)
@@ -3002,10 +3011,12 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
     dropPayList()
     phoneQuery.removeEventListener('change', onPhoneWidthChange)
     window.removeEventListener('resize', onResize)
+    document.removeEventListener('scroll', onScroll, { capture: true })
     window.visualViewport?.removeEventListener('resize', onResize)
     stopWatchingControls()
     drawMotion.stop()
     actMotion.stop()
+    bandMotion.stop()
     battleMotion.stop()
     unwireFinger()
     window.removeEventListener('keydown', onKeyDown)

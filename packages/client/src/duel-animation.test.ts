@@ -1284,7 +1284,7 @@ describe('スマッシュとスマッシュ判定', () => {
     expectNothingLeft()
   })
 
-  it('「希望」の選択の問いは、カットインの後に表示して答えられ、続きの盤面が届いたら裏返す（総合ルール 第3部 第19章 1）', () => {
+  it('「希望」の選択の問いは、効果の帯の後に表示して答えられ、続きの盤面が届いたら、結果の帯を見せて裏返す（総合ルール 第3部 第19章 1）', () => {
     const socket = seated({ opening: STARTED })
     send(socket, STARTED, REVEALED, CHOOSING)
     socket.receive({ kind: '選んでほしい', choice: TARGET_CHOICE })
@@ -1292,11 +1292,11 @@ describe('スマッシュとスマッシュ判定', () => {
       [...root.querySelectorAll<HTMLButtonElement>('.picker button, .choice button')].find((button) => button.textContent === '選ばない')
 
     advance(1050)
-    expect(root.querySelector('.cut-in')).not.toBeNull()
+    expect(root.querySelector('.effect-band')).not.toBeNull()
     expect(root.querySelector('.picker, .choice')).toBeNull()
 
-    advance(2000)
-    expect(root.querySelector('.cut-in')).toBeNull()
+    advance(1250)
+    expect(root.querySelector('.effect-band')).toBeNull()
     expect(waiting()).toBe(false)
     socket.sent.length = 0
     declining()!.click()
@@ -1306,7 +1306,8 @@ describe('スマッシュとスマッシュ判定', () => {
     send(socket, CHOOSING, declined)
     expect(root.querySelector('.zone--スマッシュゾーン .card--めくった')).not.toBeNull()
     send(socket, declined, cardFlipped(declined))
-    advance(150)
+    expect(root.querySelector('.effect-band')?.textContent).toBe('選択しなかった')
+    advance(1150 + 150)
     expect(root.querySelector('[data-act="表"]')).not.toBeNull()
     advance(300)
     expectNothingLeft()

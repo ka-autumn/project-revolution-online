@@ -1,5 +1,7 @@
 import { useState } from 'preact/hooks'
-import type { ShownCutIn, ShownHeading } from './animation-clock.js'
+import type { ShownBand, ShownCutIn, ShownHeading } from './animation-clock.js'
+import { BAND_ATTRIBUTE } from './band-motion.js'
+import { dataAttributeNameOf } from './phone.js'
 import { ChoiceButton } from './choice-button.js'
 import type { ResultView } from './view-model.js'
 
@@ -52,6 +54,21 @@ function Banner({ heading }: { readonly heading: ShownHeading }) {
 }
 
 /**
+ * 効果の帯・結果の帯 1 本（対戦画面の仕様書の「効果の帯と結果の帯」）。位置・濃さ・動きは、`band-motion.ts` が時刻ごとに
+ * 設定する。塗るまでは見えない（`style.css` の `.effect-band`）。効果の帯には、誰の効果かを、色だけでなく札の文字でも
+ * 表示する。
+ */
+function EffectBandLine({ shown }: { readonly shown: ShownBand }) {
+  const { band } = shown
+  return (
+    <p class={`effect-band effect-band--${band.whose}${band.heading ? ' effect-band--見出し' : ''}`} {...{ [dataAttributeNameOf(BAND_ATTRIBUTE)]: shown.key }}>
+      {band.heading && <span class="effect-band__whose">{band.whose}</span>}
+      {band.text}
+    </p>
+  )
+}
+
+/**
  * 流れている演出を飛ばすボタン（CPU とのデュエルだけ。ADR-0083）。
  *
  * 演出の層の中には置かない。層は押せない作り（`pointer-events: none`）で、Tab でも止まらない。DOM では左の列の
@@ -85,9 +102,10 @@ export function SkipAnimationButton({ onSkip, keyHint }: { readonly onSkip: () =
  * 決着した後に押すのはこれだけなので、左の列の操作パネルではなく目に入る所に置く。層は
  * 押せないようにしているので、このボタンだけ押せるようにしてある（`style.css` の `.result__leave`）。
  */
-export function DuelOverlay({ headings, cutIns, result, onLeave }: {
+export function DuelOverlay({ headings, cutIns, bands = [], result, onLeave }: {
   readonly headings: readonly ShownHeading[]
   readonly cutIns: readonly ShownCutIn[]
+  readonly bands?: readonly ShownBand[] | undefined
   readonly result?: ResultView | undefined
   readonly onLeave?: (() => void) | undefined
 }) {
@@ -95,6 +113,9 @@ export function DuelOverlay({ headings, cutIns, result, onLeave }: {
     <div class={`overlay-layer${result === undefined ? '' : ` overlay-layer--結果-${result.kind}`}`}>
       {headings.map((heading) => (
         <Banner key={heading.key} heading={heading} />
+      ))}
+      {bands.map((shown) => (
+        <EffectBandLine key={`band:${shown.key}`} shown={shown} />
       ))}
       {cutIns.map(({ key, view }) => (
         <div key={key} class={`cut-in cut-in--${view.whose}`}>

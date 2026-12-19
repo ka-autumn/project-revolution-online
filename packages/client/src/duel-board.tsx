@@ -50,7 +50,15 @@ export const ActedCardsContext = createContext<ReadonlyMap<TrackingId, ActedCard
 
 /** 別の要素で動かしている間の、盤面のカードのクラス。隠しておき、動かす先の位置を測るのに使う（`act-motion.ts`）。 */
 export const MOVING_CARD = 'card--動いている'
-const ACTED_CLASS: Readonly<Record<ActedCard, string>> = { 動いている: MOVING_CARD, 置いた: 'card--めくった', 倒れる: 'card--倒れる' }
+const ACTED_CLASS: Readonly<Record<ActedCard, string>> = {
+  動いている: MOVING_CARD,
+  置いた: 'card--めくった',
+  倒れる: 'card--倒れる',
+  // 数え上げている数値は、拡大した数値（`number-tally.ts`）を別に描くので、カードの数値を隠す。
+  BPを数えている: 'card--BPを数えている',
+  SPを数えている: 'card--SPを数えている',
+  BPとSPを数えている: 'card--BPを数えている card--SPを数えている',
+}
 
 /** 中身を一覧で開ける置き場。捨札・リムーブは PC でも開ける。エネルギー・スマッシュは、スマートフォンだけが一覧で開く（ADR-0034）。 */
 export type ListZone = '捨札' | 'リムーブゾーン' | 'エネルギーゾーン' | 'スマッシュゾーン'

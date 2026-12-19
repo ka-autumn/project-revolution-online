@@ -332,15 +332,15 @@ describe('バトル終了ステップでルールで捨札に置かれるユニ�
     expect(actsOf(timeline)).toContain('捨札へ動く')
   })
 
-  it('効果の後のルールの捨札は、今までどおり動かさず、カットインの間に最新の盤面に追いつく', () => {
+  it('効果の後のルールの捨札は、効果の帯を見せてから、暗くして捨札へ動かす（総合ルール 第4部 第14章 2）', () => {
     const before = battleStepped(battleStarted(duel(), OWN, ENEMY), '第２バトルステップ')
     const resolved = withEvents(before, { kind: '能力を解決した', controller: '先攻', source: undefined, via: '発動' } as never)
     const discarded = ruleDiscarded(resolved, [ENEMY.id])
     const timeline = playing(before, inMessages(before, [[resolved, discarded]]))
 
-    expect(actsOf(timeline)).not.toContain('捨札へ動く')
-    // 場面の始めから、捨札に置いた後の盤面を表示し、場面が終わったら追いついている。
-    expect(animationAt(timeline, 0).board!.squares.flat().map(({ id }) => id)).not.toContain(ENEMY.id)
+    expect(actsOf(timeline).filter((kind) => kind !== undefined)).toEqual(['効果の帯', '捨札へ動く'])
+    // 効果の帯の間は、まだスクエアにいる。
+    expect(animationAt(timeline, 999).board!.squares.flat().map(({ id }) => id)).toContain(ENEMY.id)
     const ends = Math.max(...timeline.scenes.map(({ startsAt, durationMs }) => startsAt + durationMs))
     expect(animationAt(timeline, ends)).toMatchObject({ caughtUp: true, board: discarded })
   })

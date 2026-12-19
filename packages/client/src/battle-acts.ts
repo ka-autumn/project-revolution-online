@@ -66,8 +66,11 @@ export type BattleAct =
   | { readonly kind: 'バトルダメージ'; readonly step: BattleStep; readonly hits: readonly BattleHit[]; readonly falling: readonly TrackingId[] }
   /** ユニットがスクエアを離れていて、第2ダメージステップにダメージが発生しない（同 第15章 1）。 */
   | { readonly kind: 'バトルダメージなし' }
-  /** バトルダメージで倒れたユニットを、ルールで捨札に置く（同 第4部 第14章 4）。 */
-  | { readonly kind: '捨札へ動く'; readonly falls: readonly FallingCard[] }
+  /**
+   * バトルダメージ・効果で倒れたユニットを、ルールで捨札に置く（同 第4部 第14章 2・4）。`zeroed` は、BP が 0 になって
+   * 置かれるユニットで、動く前に「BP 0」を表示する。
+   */
+  | { readonly kind: '捨札へ動く'; readonly falls: readonly FallingCard[]; readonly zeroed?: readonly CardId[] | undefined }
   /** バトルが終わり、拡大をやめる（同 第3部 第16章 3・4）。 */
   | { readonly kind: 'バトルの終了' }
   /** バトルの途中で、拡大をやめて盤面全体を見せる（スマッシュ判定が始まる前）。 */
@@ -302,7 +305,10 @@ export function battleChangesAt(act: BattleAct, reducedMotion: boolean): readonl
       // 止めて表示し始める時刻と、消え始める時刻。止まっている間は塗り直さない（`battleMovingSpansOf`）。
       return [NONE_SHOWN_MS, NONE_FADES_MS]
     case '捨札へ動く':
-      return act.falls.flatMap(({ delay }) => [delay, delay + (reducedMotion ? 0 : FALL_MS.move)])
+      return [
+        ...(act.zeroed === undefined || act.zeroed.length === 0 ? [] : [BATTLE_MS.number, Math.min(...act.falls.map(({ delay }) => delay)) - FALL_MS.dim]),
+        ...act.falls.flatMap(({ delay }) => [delay, delay + (reducedMotion ? 0 : FALL_MS.move)]),
+      ]
     case 'バトルの終了':
       return [BATTLE_MS.zoom]
     default:
@@ -334,8 +340,11 @@ export function battleMovingSpansOf(act: BattleAct, reducedMotion: boolean): rea
         { from: NONE_FADES_MS, until: BATTLE_MS.none },
       ]
     case '捨札へ動く':
-      // バトル終了ステップで置く時は、暗くしている間は動かない。
-      return reducedMotion ? [] : [{ from: Math.min(...act.falls.map(({ delay }) => delay)), until: fallEndsAt(act.falls) }]
+      // バトル終了ステップで置く時は、暗くしている間は動かない。「BP 0」は、表示している間に大きさが変化する。
+      return [
+        ...(act.zeroed === undefined || act.zeroed.length === 0 ? [] : [{ from: 0, until: BATTLE_MS.number }]),
+        ...(reducedMotion ? [] : [{ from: Math.min(...act.falls.map(({ delay }) => delay)), until: fallEndsAt(act.falls) }]),
+      ]
     case 'バトルの開始':
     case 'バトルの終了':
     case '拡大をやめる':
@@ -356,8 +365,10 @@ export function fallingStatesAt(act: BattleAct, elapsed: number, reducedMotion: 
     return states
   }
   if (act.kind !== '捨札へ動く') return states
+  // 暗くするのは、最初の 1 枚が動き始める `FALL_MS.dim` 前から。「BP 0」を表示している間は、まだ暗くしない。
+  const dimsAt = Math.min(...act.falls.map(({ delay }) => delay)) - FALL_MS.dim
   for (const { trackingId, delay } of act.falls) {
-    if (trackingId === undefined || elapsed >= delay + (reducedMotion ? 0 : FALL_MS.move)) continue
+    if (trackingId === undefined || elapsed < dimsAt || elapsed >= delay + (reducedMotion ? 0 : FALL_MS.move)) continue
     states.set(trackingId, elapsed >= delay && !reducedMotion ? '動いている' : '倒れる')
   }
   return states
@@ -368,7 +379,7 @@ export function fallingStatesAt(act: BattleAct, elapsed: number, reducedMotion: 
  * 捨札に置き、まだ着いていないユニットは、元のスクエアに残す。捨札の枚数は、着いた時に変化する。操作ログは、最後の
  * 1 枚が着くまで前の盤面のものにする。まだ見せていない結果を、ログで先に読めないようにするためである。
  */
-export function fallenBoardAt(act: Extract<BattleAct, { readonly kind: '捨札へ動く' }>, elapsed: number, reducedMotion: boolean, before: WirePerspective, board: WirePerspective): WirePerspective {
+export function fallenBoardAt(act: { readonly falls: readonly FallingCard[] }, elapsed: number, reducedMotion: boolean, before: WirePerspective, board: WirePerspective): WirePerspective {
   const pending = new Set(act.falls.filter(({ delay }) => elapsed < delay + (reducedMotion ? 0 : FALL_MS.move)).map(({ card }) => card.id))
   if (pending.size === 0) return board
 

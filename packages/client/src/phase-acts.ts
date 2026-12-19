@@ -7,9 +7,21 @@ import {
   battleMovingSpansOf,
   battleRangeAt,
   battleSwitchesAt,
+  FALL_MS,
   fallingStatesAt,
 } from './battle-acts.js'
-import type { BattleAct, BattleRangeKind, FallingState, MovingSpan } from './battle-acts.js'
+import type { BattleAct, BattleRangeKind, FallingCard, FallingState, MovingSpan } from './battle-acts.js'
+import {
+  beginsEffect,
+  countingStatsAt,
+  effectChangesAt,
+  effectDurationOf,
+  effectMovingSpansOf,
+  effectRangeEnd,
+  effectSwitchesAt,
+  DISCARD_MOVE_AT_MS,
+} from './effect-acts.js'
+import type { EffectAct } from './effect-acts.js'
 import { TALLY_COUNT_MS } from './number-tally.js'
 import type { TallyTiming } from './number-tally.js'
 
@@ -92,10 +104,15 @@ export type SceneAct =
   | { readonly kind: '判定の終了'; readonly player: Player; readonly repeats: number }
   /** バトルの動き（`battle-acts.ts`）。 */
   | BattleAct
+  /** 効果の帯と結果の帯（`effect-acts.ts`）。 */
+  | EffectAct
 
-/** ログの、場面 1 つ分の範囲（`from` 以上 `to` 未満）。`ほか` は、このファイルが動きを付けない範囲。 */
+/**
+ * ログの、場面 1 つ分の範囲（`from` 以上 `to` 未満）。`ほか` は、このファイルが動きを付けない範囲。`効果` は、効果の
+ * 解決 1 つ分の範囲で、効果の帯と結果の帯の場面に割る（`effect-acts.ts` の `effectScenesOf`）。
+ */
 export interface LogRange {
-  readonly kind: SceneAct['kind'] | 'ほか' | '決着'
+  readonly kind: SceneAct['kind'] | 'ほか' | '決着' | '効果'
   readonly from: number
   readonly to: number
 }
@@ -145,6 +162,8 @@ export function rangesOf(
       cut('裏返す', at, at + 1)
     } else if (event.kind === 'スマッシュ判定が終わった') {
       cut('判定の終了', at, next?.kind === 'スマッシュ判定が戻った' ? at + 2 : at + 1)
+    } else if (beginsEffect(event)) {
+      cut('効果', at, effectRangeEnd(at, eventAt, falls))
     } else if (event.kind === '決着した' && ranges.length > 0) {
       cut('決着', at, at + 1)
     } else {
@@ -166,6 +185,7 @@ export function actOf(range: LogRange, log: readonly WireLoggedEvent[], before: 
   switch (range.kind) {
     case 'ほか':
     case '決着':
+    case '効果':
       return undefined
     case 'バトルの開始':
     case 'バトルのステップ':
@@ -202,6 +222,9 @@ export function actOf(range: LogRange, log: readonly WireLoggedEvent[], before: 
       const placed = faceUpCard(before, judgment.player, judgment.faceUp)
       return placed === undefined ? undefined : { kind: '裏返す', player: judgment.player, ...placed }
     }
+    case '効果の帯':
+    case '結果の帯':
+      return undefined
     case '判定の終了': {
       const ended = events[0]
       // 終わった判定は、範囲を済ませた盤面には残っていない。
@@ -237,6 +260,9 @@ export function actDurationOf(act: SceneAct): number {
       return FLIP_MS
     case '判定の終了':
       return JUDGMENT_END_MS
+    case '効果の帯':
+    case '結果の帯':
+      return effectDurationOf(act)
     default:
       return battleDurationOf(act)
   }
@@ -254,6 +280,9 @@ export function boardSwitchesAt(act: SceneAct | undefined, reducedMotion: boolea
     case 'めくる':
     case '判定の終了':
       return 0
+    case '効果の帯':
+    case '結果の帯':
+      return effectSwitchesAt(act)
     default:
       return act === undefined ? 0 : battleSwitchesAt(act, reducedMotion)
   }
@@ -276,7 +305,7 @@ export function placedCardsOf(board: WirePerspective): readonly TrackingId[] {
  * 盤面のカード 1 枚の状態。`動いている` は別の要素で描くので隠し、`置いた` はめくって表向きに置いてあるカード、
  * `倒れる` は捨札へ動く前に暗くしているユニット。
  */
-export type ActedCard = '動いている' | '置いた' | FallingState
+export type ActedCard = '動いている' | '置いた' | FallingState | 'BPを数えている' | 'SPを数えている' | 'BPとSPを数えている'
 
 /** 動きの途中の、プレイヤーの枠の状態。 */
 export interface PlayerEffect {
@@ -305,6 +334,8 @@ export interface ActState {
   readonly damage: { readonly player: Player; readonly value: number } | undefined
   /** バトルダメージで倒れて、暗くしているユニットと、捨札へ動いているユニット。 */
   readonly falling?: ReadonlyMap<TrackingId, FallingState> | undefined
+  /** 数え上げている BP・SP（`effect-acts.ts`）。盤面の値の代わりに、変化の前の値を表示して隠す。 */
+  readonly counting?: ReturnType<typeof countingStatsAt> | undefined
 }
 
 /** 動きの途中で、要素の出入りか、盤面の切り替えが起きる時刻。 */
@@ -320,6 +351,9 @@ export function actChangesAt(act: SceneAct, reducedMotion: boolean): readonly nu
       return [FLIP_REST_MS]
     case '判定の終了':
       return []
+    case '効果の帯':
+    case '結果の帯':
+      return effectChangesAt(act, reducedMotion)
     default:
       return battleChangesAt(act, reducedMotion)
   }
@@ -352,6 +386,10 @@ export function actStateAt(act: SceneAct, elapsed: number, reducedMotion: boolea
       return reducedMotion || elapsed < FLIP_REST_MS ? none : { ...none, moving: act.trackingId }
     case '判定の終了':
       return none
+    case '効果の帯':
+      return none
+    case '結果の帯':
+      return { ...none, falling: act.result.kind === '捨札へ' ? discardStatesAt(act.result.falls, elapsed, reducedMotion) : undefined, counting: countingStatsAt(act, elapsed, reducedMotion) }
     default:
       return { ...none, falling: fallingStatesAt(act, elapsed, reducedMotion) }
   }
@@ -375,9 +413,25 @@ export function movingSpansOf(act: SceneAct, reducedMotion: boolean): readonly M
       return reducedMotion ? [] : [{ from: FLIP_REST_MS, until: FLIP_MS }]
     case '判定の終了':
       return []
+    case '効果の帯':
+    case '結果の帯':
+      return effectMovingSpansOf(act, reducedMotion)
     default:
       return battleMovingSpansOf(act, reducedMotion)
   }
+}
+
+/**
+ * 効果で破壊した・捨札に置いたユニットの状態（仕様書の「捨札に置かれるユニット」）。光らせている間に暗くし、動き始めたら
+ * 別の要素で描く。着いたユニットは含めない。
+ */
+function discardStatesAt(falls: readonly FallingCard[], elapsed: number, reducedMotion: boolean): ReadonlyMap<TrackingId, FallingState> {
+  const states = new Map<TrackingId, FallingState>()
+  for (const { trackingId, delay } of falls) {
+    if (trackingId === undefined || elapsed < DISCARD_MOVE_AT_MS - FALL_MS.dim || elapsed >= delay + (reducedMotion ? 0 : FALL_MS.move)) continue
+    states.set(trackingId, elapsed >= delay && !reducedMotion ? '動いている' : '倒れる')
+  }
+  return states
 }
 
 /** `player` の受けているダメージだけを `value` にした盤面。 */

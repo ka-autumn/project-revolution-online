@@ -868,7 +868,7 @@ const allDamaged = (text, nodes, amount) => ({ text, act: () => { for (const nod
 function frozen(node) {
   return { text: () => `${node().dataset.name}をフリーズ`, act: () => { ring(node(), '#2f7fd6', MS.band.result); setFrozen(node(), true, !still && stopAt === undefined) } }
 }
-const statChanged = (text, changes) => ({ text, duration: still ? MS.band.result : MS.tally.total, act: () => { for (const change of changes) changeStat(...change) } })
+const statChanged = (text, changes) => ({ text, duration: MS.tally.total, act: () => { for (const change of changes) changeStat(...change) } })
 const destroyed = (node) => ({ text: `${node.dataset.name}を破壊した`, act: () => { ring(node, DAMAGE, 500); fall([node], now + 550) } })
 const ownDraw = {
   text: 'カードを2枚引く',

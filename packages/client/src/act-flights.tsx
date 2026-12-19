@@ -10,12 +10,20 @@ import type { BoardView, CardView } from './view-model.js'
 export const ACT_ATTRIBUTE = 'act'
 
 /** 動かす要素の種類。どのカードかは含めない（#95）。 */
-export type ActPart = '飛ぶカード' | '火花' | '数値' | '増減' | 'めくるカード' | '表' | '裏' | 'ダメージ' | 'ダメージなし' | '捨札へ'
+export type ActPart = '飛ぶカード' | '火花' | '数値' | '増減' | 'めくるカード' | '表' | '裏' | 'ダメージ' | 'ダメージなし' | '捨札へ' | '飛ぶ値' | 'BP0'
 
 const part = (name: ActPart): Record<string, string> => ({ [dataAttributeNameOf(ACT_ATTRIBUTE)]: name })
 
+/** 捨札へ動くカード。捨札に置いたカードと同じく、ダメージを持たない縦の向きで描く。横向きのカードは、動きながら縦に戻す（`act-motion.ts`）。 */
+const fallingFlights = (falls: readonly { readonly card: WireCardInstance }[], view: BoardView) =>
+  falls.map(({ card }, at) => (
+    <div key={`fall:${at}`} class="draw-flights__card" {...part('捨札へ')}>
+      <Card card={drawnCardView({ ...card, damage: 0, orientation: 'リリース', trackingId: undefined }, view.own.player)} decorative />
+    </div>
+  ))
+
 /**
- * 場面の中の動き（スマッシュ・スマッシュ判定・バトル）で、盤面の上を動く要素の層。置く場所・大きさ・文字は、`act-motion.ts`
+ * 場面の中の動き（スマッシュ・スマッシュ判定・バトル・効果の結果）で、盤面の上を動く要素の層。置く場所・大きさ・文字は、`act-motion.ts`
  * が時刻ごとに決定する。山札から手札へ動くカードの層（`DrawFlights`）と同じく、絵だけの飾りで、名前も識別子も持たない。
  *
  * 動きを減らす設定では、めくったカードだけを表示する。ほかは、枠の光と、数値・向きの切り替えで伝わる。
@@ -23,7 +31,7 @@ const part = (name: ActPart): Record<string, string> => ({ [dataAttributeNameOf(
 export function ActFlights({ shown, view }: { readonly shown: ShownAct; readonly view: BoardView }) {
   const { key, act, reducedMotion } = shown
   const layer = (parts: preact.ComponentChildren) => (
-    <div key={key} class="draw-flights" aria-hidden="true">
+    <div key={key} class={`draw-flights${act.kind === '結果の帯' ? ' draw-flights--効果' : ''}`} aria-hidden="true">
       {parts}
     </div>
   )
@@ -82,16 +90,59 @@ export function ActFlights({ shown, view }: { readonly shown: ShownAct; readonly
           バトルダメージなし
         </div>,
       )
-    case '捨札へ動く':
-      if (reducedMotion) return null
-      // 捨札に置いたカードと同じく、ダメージを持たない縦の向きで描く。横向きのカードは、動きながら縦に戻す（`act-motion.ts`）。
-      return layer(
-        act.falls.map(({ card }, at) => (
-          <div key={`fall:${at}`} class="draw-flights__card" {...part('捨札へ')}>
-            <Card card={drawnCardView({ ...card, damage: 0, orientation: 'リリース', trackingId: undefined }, view.own.player)} decorative />
-          </div>
-        )),
-      )
+    case '捨札へ動く': {
+      // BP が 0 になって倒れたユニットには、動く前に「BP 0」を表示する。動きを減らす設定でも表示する。
+      const zeroed = (act.zeroed ?? []).map((card, at) => (
+        <div key={`zero:${card}:${at}`} class="blow blow--BP0" {...part('BP0')}>
+          BP 0
+        </div>
+      ))
+      if (reducedMotion) return zeroed.length === 0 ? null : layer(zeroed)
+      return layer([...zeroed, ...fallingFlights(act.falls, view)])
+    }
+    case '効果の帯':
+      return null
+    case '結果の帯': {
+      const { result } = act
+      switch (result.kind) {
+        case 'ダメージ':
+          // 数字は、ダメージを受けたユニットの上に表示する。何番目の数字かは、`result.hits` の並びの順である。
+          return layer(
+            result.hits.map(({ amount }, at) => (
+              <div key={`hit:${at}`} class="blow" {...part('ダメージ')}>
+                {String(amount)}
+              </div>
+            )),
+          )
+        case '数値':
+          if (reducedMotion) return null
+          return layer(
+            result.changes.map((_, at) => (
+              <>
+                <div key={`tally:${at}`} class="tally tally--カード" {...part('数値')} />
+                <div key={`gain:${at}`} class="gain" {...part('増減')} />
+              </>
+            )),
+          )
+        case 'プレイヤーへのダメージ':
+          if (reducedMotion) return null
+          return layer(
+            <>
+              <div key="shot" class="shot" {...part('飛ぶ値')}>
+                {String(result.amount)}
+              </div>
+              <div key="burst" class="burst" {...part('火花')} />
+              <div key="tally" class="tally" {...part('数値')} />
+              <div key="gain" class="gain" {...part('増減')} />
+            </>,
+          )
+        case '捨札へ':
+          return reducedMotion ? null : layer(fallingFlights(result.falls, view))
+        case '光る':
+        case '帯だけ':
+          return null
+      }
+    }
     case '判定の開始':
     case '判定の終了':
     case 'バトルの開始':

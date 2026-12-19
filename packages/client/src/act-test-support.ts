@@ -1,9 +1,9 @@
-import type { BattleStep, CardId, Player, Square, TrackingId, WireCardInstance, WireDuelEvent, WireEventBreak, WireLoggedEvent, WirePerspective, WireVisibleCard } from '@revolution/engine'
+import type { BattleStep, CardId, LoggedInstruction, Player, Square, SquareIndex, TrackingId, WireCardInstance, WireDuelEvent, WireEventBreak, WireLoggedEvent, WirePerspective, WireVisibleCard } from '@revolution/engine'
 
 import type { BoardArrival } from './animation-clock.js'
 
 /**
- * テストで、スマッシュ・スマッシュ判定・バトルが進む盤面を組み立てる道具。
+ * テストで、スマッシュ・スマッシュ判定・バトル・効果の解決が進む盤面を組み立てる道具。
  *
  * クライアントはエンジンを動かせない（ADR-0010）ので、エンジンが途中の盤面を書き留める時点（ADR-0081）と同じ順番で、
  * 1 つずつ進めた盤面を作成する。関数はどれも、渡した盤面を 1 段階進めた盤面を返す。
@@ -221,4 +221,63 @@ export function battleEnded(board: WirePerspective): WirePerspective {
     ...withEvents(board, { kind: 'バトルが終わった' }, ...(resumed === undefined ? [] : [{ kind: 'バトルが戻った', square: resumed.square } as const])),
     battles: rest,
   }
+}
+
+/** `controller` が、`source` の効果の解決を始めた盤面（総合ルール 第4部 第8章 2）。 */
+export function effectBegun(board: WirePerspective, controller: Player, source: CardId | undefined, via: '誘発' | '起動' | '発動' | 'プレイ' | '希望' = 'プレイ'): WirePerspective {
+  return withEvents(board, { kind: '能力を解決した', controller, via, source })
+}
+
+const instructed = (board: WirePerspective, controller: Player, instruction: LoggedInstruction): WirePerspective =>
+  withEvents(board, { kind: '命令を実行した', controller, instruction })
+
+const mapUnit = (board: WirePerspective, id: CardId, change: (card: WireCardInstance) => WireCardInstance): WirePerspective['squares'] =>
+  board.squares.map((cards) => cards.map((card) => (card.id === id ? change(card) : card)))
+
+/** 効果が、盤面の `card`（カード・エリア）を選んだ盤面。 */
+export function effectChose(board: WirePerspective, controller: Player, chosen: { readonly card?: CardId; readonly areaRow?: SquareIndex }): WirePerspective {
+  return instructed(board, controller, { kind: '選ぶ', card: chosen.card, square: undefined, ...(chosen.areaRow === undefined ? {} : { areaRow: chosen.areaRow }) })
+}
+
+/** 効果が、ユニット `card` に `amount` のダメージを与えた盤面。 */
+export function unitDamaged(board: WirePerspective, controller: Player, card: CardId, amount: number): WirePerspective {
+  return { ...instructed(board, controller, { kind: 'ユニットにダメージを与える', card, amount }), squares: mapUnit(board, card, (unit) => ({ ...unit, damage: unit.damage + amount })) }
+}
+
+/** 効果が、プレイヤー `player` に `amount` のダメージを与えた盤面。 */
+export function playerDamaged(board: WirePerspective, controller: Player, player: Player, amount: number): WirePerspective {
+  return { ...instructed(board, controller, { kind: 'プレイヤーにダメージを与える', player, amount }), damage: { ...board.damage, [player]: board.damage[player] + amount } }
+}
+
+/** 効果が、ユニット `card` の BP か SP を、ターンの終わりまで `amount` 変更した盤面（総合ルール 第4部 第12章）。 */
+export function statChanged(board: WirePerspective, controller: Player, card: CardId, part: 'bp' | 'sp', amount: number): WirePerspective {
+  const unit = board.squares.flat().find(({ id }) => id === card)!
+  const face = unit.card.type === 'ユニット' ? unit.card : { bp: 0, sp: 0 }
+  const current = board.effective.find((each) => each.card === card) ?? { card, bp: face.bp, sp: face.sp, attributes: [] }
+  const applied = { ...current, [part]: current[part] + amount }
+  return {
+    ...instructed(board, controller, { kind: '継続効果を作成する', card, duration: 'ターンの終わりまで', change: { kind: part === 'bp' ? 'ＢＰの変更' : 'ＳＰの変更', amount } }),
+    effective: [...board.effective.filter((each) => each.card !== card), applied],
+  }
+}
+
+/** 効果が、ユニット `card` を破壊して、持ち主の捨札に置いた盤面（総合ルール 第2部 第21章 1-5・5-1）。 */
+export function unitDestroyed(board: WirePerspective, controller: Player, card: CardId): WirePerspective {
+  const unit = board.squares.flat().find(({ id }) => id === card)!
+  const discarded: WireVisibleCard = { kind: '見えている', instance: { ...unit, damage: 0, orientation: 'リリース', trackingId: undefined }, trackingId: (unit.trackingId ?? 0) + 500 }
+  return {
+    ...instructed(board, controller, { kind: '破壊する', card }),
+    squares: board.squares.map((cards) => cards.filter(({ id }) => id !== card)),
+    zones: { ...board.zones, [unit.owner]: { ...board.zones[unit.owner], 捨札: [discarded, ...board.zones[unit.owner].捨札] } },
+  }
+}
+
+/** 効果が、山札をシャッフルした盤面（盤面に動くものが無い結果）。 */
+export function deckShuffled(board: WirePerspective, controller: Player): WirePerspective {
+  return instructed(board, controller, { kind: '山札をシャッフルする', withPlan: false })
+}
+
+/** 効果が、ユニット `card` を `orientation` の向きにした盤面。 */
+export function unitTurned(board: WirePerspective, controller: Player, card: CardId, orientation: 'リリース' | 'フリーズ'): WirePerspective {
+  return { ...instructed(board, controller, { kind: '向きを変える', card, orientation }), squares: mapUnit(board, card, (unit) => ({ ...unit, orientation })) }
 }
