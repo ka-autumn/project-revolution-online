@@ -2592,6 +2592,12 @@ body {
         <li class="log__item log__item--決着 log__item--勝利"><span class="log__text">決着：勝利（相手のスマッシュが7枚以上になった）</span></li>
         <li class="log__item log__item--決着 log__item--敗北"><span class="log__text">決着：敗北（自分の山札が0枚になった）</span></li>
         <li class="log__item log__item--決着 log__item--引き分け"><span class="log__text">決着：引き分け（自分のスマッシュが7枚以上になった／相手のスマッシュが7枚以上になり、山札も0枚になった）</span></li>
+        <!-- まとめて対象になる効果の行（仕様書の「操作ログの効果の行」）。並べ方は URL の log-group で切り替える（下のスクリプト） -->
+        <li class="log__item" data-log-group="捨札"><span class="log__text">ルールで捨札：見本・メカナイト、見本・霧島透</span></li>
+        <li class="log__item log__item--自分" data-log-group="1体"><span class="log__whose">自分</span><span>見本・霧島透に5000ダメージ</span></li>
+        <li class="log__item log__item--自分" data-log-group="1体"><span class="log__whose">自分</span><span>見本・メカナイトに5000ダメージ</span></li>
+        <li class="log__item log__item--自分" data-log-group="まとめ"><span class="log__whose">自分</span><span>敵エリアに5000ダメージ</span></li>
+        <li class="log__item log__item--自分" data-log-group="手"><span class="log__whose">自分</span><span>見本・光の祈り手をフリーズし、見本・竜の飛翔をプレイした</span></li>
         <li class="log__item log__item--相手"><span class="log__whose">相手</span><span>相手は、自身のターンの終わりに、見本・メカナイトをエネルギーゾーンにフリーズして置く</span></li>
         <li class="log__item log__item--相手"><span class="log__whose">相手</span><span>相手は、こちらのターンの終わりまで、自身のカードがスマッシュゾーンに置かれるたびに、山札をシャッフルしてもよい</span></li>
         <li class="log__item log__item--自分"><span class="log__whose">自分</span><span>相手のターンの終わりまで、自分のカードがスマッシュゾーンに置かれるたびに、山札をシャッフルしてもよい</span></li>
@@ -4267,6 +4273,18 @@ apply()
 // 「捨札 〈置かれたユニット〉（〈いたスクエアの呼び名〉）」、「勇気」なら
 // 「置かれた 〈ユニット名〉（〈スクエアの呼び名〉）」（「勇気」の起動条件はトリガーアイコンと関係が無いので、
 // 侵入とは呼ばない）。番号のボタンだけで、盤面のカードを押す形にはしない。
+// 操作ログの、まとめの行と 1 体ずつの行の並べ方の見本。`?log-group=` で切り替える
+// - flat（既定）: 起きた順のまま、字下げしない。新しい行が上なので、まとめの行は 1 体ずつの行の下に並ぶ
+// - indent: 起きた順のまま、1 体ずつの行を 1 段字下げする
+// - head: まとめの行を 1 体ずつの行の上に置き、1 体ずつの行を 1 段字下げする（まとめの行を見出しとして読む）
+{
+  const layout = new URLSearchParams(location.search).get('log-group') ?? 'flat'
+  const members = [...document.querySelectorAll('[data-log-group="1体"]')]
+  const summary = document.querySelector('[data-log-group="まとめ"]')
+  if (layout !== 'flat') for (const node of members) node.style.setProperty('--log-depth', '1')
+  if (layout === 'head') members[0].before(summary)
+}
+
 if (new URLSearchParams(location.search).has('trap-occasions')) {
   const asking = document.getElementById('choice-asking')
   asking.hidden = false
