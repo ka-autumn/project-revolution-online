@@ -344,6 +344,24 @@ describe('操作ログと、見る人に届いていない情報（#95）', () =
     expect(lines(1900)).toContain('テスト・敵Bに1000ダメージ')
   })
 
+  it('まとめた帯と同じ文のまとめの行を、1 体ずつの行の前に出力し、エリアを選んだ行の代わりにする', () => {
+    const { timeline, boards } = resolving(
+      duel(),
+      play,
+      (b) => effectChose(b, ME, { areaRow: 2 }),
+      (b) => unitDamaged(b, ME, ENEMY_A.id, 1000),
+      (b) => unitDamaged(b, ME, ENEMY_B.id, 1000),
+    )
+    // ログは新しい行が上に並ぶ。
+    const logged = logLines(boards.at(-1)!).map(({ text }) => text)
+    expect(logged.slice(0, 3)).toEqual(['テスト・敵Bに1000ダメージ', 'テスト・敵Aに1000ダメージ', '敵エリアに1000ダメージ'])
+    expect(logged).not.toContain('敵エリアを選択した')
+    // 帯を見せた時に、まとめの行と 1 体ずつの行がそろって出る。
+    const shownLog = logLines(animationAt(timeline, 1000).board!).map(({ text }) => text)
+    expect(shownLog.slice(0, 3)).toEqual(logged.slice(0, 3))
+    expect(bandsAt(timeline, 1000).at(-1)).toBe(logged[2])
+  })
+
   it('1 本ずつの帯の文は、操作ログの効果の行と同じである', () => {
     const { timeline, boards } = resolving(duel(), play, (b) => unitDamaged(b, ME, OWN.id, 1000), (b) => deckShuffled(b, ME))
     const logged = logLines(boards.at(-1)!).map(({ text }) => text)
