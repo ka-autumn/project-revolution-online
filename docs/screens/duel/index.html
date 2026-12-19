@@ -384,9 +384,9 @@ body {
 
 /* 演出の間は、行える手を表示せず、待つ文だけを表示する（モックではターンの境目・ドロー・フェイズの中の演出の時） */
 .actions__none--演出中 { display: none; }
-:is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal, .show-draw-effect, .duel--演出中) .actions__none--演出中 { display: block; }
-:is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal, .show-draw-effect, .duel--演出中) .controls__list,
-:is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal, .show-draw-effect, .duel--演出中) .controls__reason { display: none; }
+:is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal, .duel--演出中) .actions__none--演出中 { display: block; }
+:is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal, .duel--演出中) .controls__list,
+:is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal, .duel--演出中) .controls__reason { display: none; }
 
 /* 選ばせている問いの行と、盤面から押す案内（実装の `choice__title`・`choice__none`） */
 .choice__title {
@@ -1511,14 +1511,11 @@ body {
 }
 
 .show-transition .overlay-layer,
-.show-cut-in .overlay-layer,
 .show-result .overlay-layer { display: flex; }
 
-.transition-banner,
-.cut-in { display: none; }
+.transition-banner { display: none; }
 
-.show-transition .transition-banner,
-.show-cut-in .cut-in { display: block; }
+.show-transition .transition-banner { display: block; }
 
 .transition-banner {
   width: 100%;
@@ -1534,48 +1531,6 @@ body {
   text-align: center;
   text-shadow: 0 2px 6px rgb(120 50 0 / 0.7);
 }
-
-.cut-in {
-  width: 100%;
-  padding: 1rem 0;
-  color: #fff;
-  text-align: center;
-}
-
-.cut-in--相手 {
-  border-block: 2px solid #fff;
-  background: linear-gradient(90deg, transparent, rgb(211 54 74 / 0.95) 18%, rgb(211 54 74 / 0.95) 82%, transparent);
-}
-
-.cut-in--自分 {
-  border-block: 2px solid #fff;
-  background: linear-gradient(90deg, transparent, rgb(42 111 214 / 0.95) 18%, rgb(42 111 214 / 0.95) 82%, transparent);
-}
-
-.cut-in__whose {
-  padding: 0 0.5rem;
-  border-radius: 4px;
-  color: var(--ink);
-  background: #fff;
-  font-size: 0.8rem;
-}
-
-.cut-in__heading {
-  margin: 0.3rem 0 0.2rem;
-  font-family: var(--heading-font);
-  font-size: 1.7rem;
-  font-weight: 700;
-  text-shadow: 0 2px 6px rgb(0 0 0 / 0.35);
-}
-
-.cut-in__lines { margin-top: 2px; }
-.cut-in__line { margin: 0; }
-
-/* カットインは、効果の支配者のぶんだけ出す（モックでは切り替えで選ぶ） */
-.show-cut-in .cut-in--自分,
-.show-cut-in-own .cut-in--相手 { display: none; }
-.show-cut-in-own .overlay-layer { display: flex; }
-.show-cut-in-own .cut-in--自分 { display: block; }
 
 /*
  * 見出しの出入り。演出の層は描き直しをまたいで残すので、animation を使う（ADR-0080）。
@@ -1597,16 +1552,14 @@ body {
 .show-turn-change .overlay-layer,
 .show-draw .overlay-layer,
 .show-draw-opponent .overlay-layer,
-.show-deal .overlay-layer,
-.show-draw-effect .overlay-layer { display: flex; }
+.show-deal .overlay-layer { display: flex; }
 .show-turn-change .transition-banner--ターン,
 .show-turn-change .transition-banner--リリース,
 .show-draw .transition-banner--ドロー,
 .show-draw .transition-banner--引いた,
 .show-draw-opponent .transition-banner--ドロー,
 .show-draw-opponent .transition-banner--引いた,
-.show-deal .transition-banner--開始,
-.show-draw-effect .cut-in--自分 { display: block; }
+.show-deal .transition-banner--開始 { display: block; }
 
 @keyframes banner-in {
   from { transform: translateX(60%); opacity: 0; }
@@ -2499,7 +2452,7 @@ body {
   .result__reason { font-size: 1rem; text-wrap: balance; word-break: auto-phrase; }
   .result__reason + .result__reason { margin-top: 0.6rem; }
   /* 演出の間は、操作の帯の「行える手」のボタンも表示しない */
-  :is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal, .show-draw-effect, .duel--演出中) .controls .phone-actions-open { display: none; }
+  :is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal, .duel--演出中) .controls .phone-actions-open { display: none; }
   .mock-switch:hover, .mock-switch:focus-within { max-height: 60vh; overflow-y: auto; }
 }
 .block-logos { display: inline-flex; align-items: center; justify-content: center; gap: 0.1em; flex: 1; }
@@ -2681,20 +2634,6 @@ body {
     <p class="transition-banner transition-banner--開始">デュエル開始</p>
     <p class="transition-banner transition-banner--ドロー">ドローフェイズ</p>
     <p class="transition-banner transition-banner--後 transition-banner--引いた">見本・星の剣士を引いた</p>
-    <div class="cut-in cut-in--相手">
-      <span class="cut-in__whose">相手</span>
-      <p class="cut-in__heading">見本・竜の飛翔をプレイ！</p>
-      <div class="cut-in__lines">
-        <p class="cut-in__line">見本・パルフェ・若葉にダメージ2000</p>
-      </div>
-    </div>
-    <div class="cut-in cut-in--自分">
-      <span class="cut-in__whose">自分</span>
-      <p class="cut-in__heading">見本・アクアシールドをプレイ！</p>
-      <div class="cut-in__lines">
-        <p class="cut-in__line">見本・パルフェ・若葉はターンの終わりまでBP+2000</p>
-      </div>
-    </div>
     <div class="result result--勝利">
       <div class="result__ribbon">
         <div class="result__burst" aria-hidden="true"></div>
@@ -2752,8 +2691,6 @@ body {
   <label><input type="checkbox" data-show="show-cost">コストの選択</label>
   <label><input type="checkbox" data-show="show-battle">バトル中（拡大していない時の、スクエアと手順の帯。拡大は「フェイズの中の演出」の「バトル」で見る）</label>
   <label><input type="checkbox" data-show="show-transition">切り替わり</label>
-  <label><input type="checkbox" data-show="show-cut-in">カットイン（相手）</label>
-  <label><input type="checkbox" data-show="show-cut-in-own">カットイン（自分）</label>
   <label><input type="checkbox" data-show="show-result">決着（勝利）</label>
   <label><input type="checkbox" data-show="show-result-lose">決着（敗北）</label>
   <label><input type="checkbox" data-show="show-result-draw">決着（引き分け）</label>
@@ -2762,7 +2699,6 @@ body {
   <label><input type="checkbox" data-show="show-draw">自分のドロー（「ドローフェイズ」と、0.5 秒遅れの「〈名前〉を引いた」。山札から 1 枚が動き、着くと光る。「プランにカードあり」なら表向きのまま動く）</label>
   <label><input type="checkbox" data-show="show-draw-opponent">相手のドロー（光らない。「プランにカードあり」なら表向きのまま動き、着くと裏向きになる）</label>
   <label><input type="checkbox" data-show="show-deal">デュエル開始の初手 5 枚（両者同時。光らない）</label>
-  <label><input type="checkbox" data-show="show-draw-effect">効果で 2 枚引く（カットインと一緒に動き、着くと光る。「プランにカードあり」なら 1 枚目だけ表向きのまま動く）</label>
   <label><input type="checkbox" data-show="show-skip">CPU 戦の演出中（右下に「演出を飛ばす」）</label>
   <label><input type="checkbox" data-show="show-picker-view">一覧（捨札を見る）</label>
   <label><input type="checkbox" data-show="show-picker-choose">一覧（候補から選ぶ）</label>
@@ -4167,16 +4103,9 @@ function applyDrawing() {
   document.querySelector('.transition-banner--引いた').textContent = show === 'show-draw-opponent' ? '相手がカードを1枚引いた' : `${whose}を引いた`
   startDraw(show)
 }
-// カットイン（自分）の文。効果で引く見本の間だけ、引く効果の文にする
-const ownCutIn = document.querySelector('.cut-in--自分')
-const ownCutInText = ownCutIn.querySelector('.cut-in__line').textContent
-function applyCutInText() {
-  ownCutIn.querySelector('.cut-in__line').textContent = duel.classList.contains('show-draw-effect') ? 'カードを2枚引く' : ownCutInText
-}
 function apply() {
   for (const box of document.querySelectorAll('.mock-switch input')) duel.classList.toggle(box.dataset.show, box.checked)
   if (wasDrawing === '') applyMany(duel.classList.contains('show-many'))
-  applyCutInText()
   // 決着の行は、選んでいる間だけ件数に含める。
   document.querySelector('#log .panel__title').textContent = `操作ログ（${[...document.querySelectorAll('#log .log__item')].filter((line) => getComputedStyle(line).display !== 'none').length}）`
   applyTurning()
