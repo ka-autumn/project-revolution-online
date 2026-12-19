@@ -302,6 +302,12 @@ interface Picking {
  */
 interface DuelInteraction {
   /**
+   * 操作ログで開いている、まとめの行のまとまり（対戦画面の仕様書の「操作ログの効果の行」）。まとめの行のログでの位置で
+   * 覚えるので、描き直しや新しい行の追加・入り直しをまたいで残る。ロビーに戻ると忘れる。
+   */
+  readonly logOpen: ReadonlySet<number>
+  readonly onToggleLogGroup: (key: number) => void
+  /**
    * 開いている一覧（捨札・リムーブの中身を見る。スマートフォンでは、エネルギー・スマッシュの中身も）。
    * 無ければ何も開いていない。
    */
@@ -1555,6 +1561,7 @@ function duelOf(
         act: animation.act,
         actedCards: animation.actedCards,
         playerEffects: animation.playerEffects,
+        logFold: { open: duel.logOpen, onToggle: duel.onToggleLogGroup },
         battleStage: animation.battleStaged
           ? { live: !battleAway, look: choosingInBattle ? { away: lookingAway, onLook: duel.onLookAtBoard } : undefined }
           : undefined,
@@ -1754,6 +1761,8 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   let battleLookAway = false
   /** バトル中に盤面を選ぶ選択に答えて、次に届く盤面を拡大をやめたまま見せるか。 */
   let answeredAside = false
+  /** 操作ログで開いている、まとめの行のまとまり（`DuelInteraction` の `logOpen`）。 */
+  let logOpen: ReadonlySet<number> = new Set()
   /** 最後に描いた画面で、画面の側の操作で拡大をやめていたか。 */
   let battleAwayDrawn = false
   /**
@@ -1850,6 +1859,13 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   }
 
   const duelInteraction = (): DuelInteraction => ({
+    logOpen,
+    onToggleLogGroup: (key) => {
+      const next = new Set(logOpen)
+      if (!next.delete(key)) next.add(key)
+      logOpen = next
+      redraw()
+    },
     viewingPile,
     onOpenPile: (player, zone) => {
       viewingPile = { player, zone }
@@ -2865,6 +2881,8 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       // 開いている束が空になった時に閉じるのは、表示している盤面で決定する（`settleDuelView`）。
       // 席についた時（入り直しを含む）は、前の盤面の並びを持ち越さない。続いて届く盤面の演出の起点
       // （`animateFrom`）で、デュエルの始まりから見せるか、すぐに最新の盤面を表示するかが決まる（ADR-0080）。
+      // 開いたまとまりは、入り直しでは忘れず、ロビーに戻った時に忘れる。別のデュエルのログの位置を持ち越さないためである。
+      if (message.kind === 'ロビー') logOpen = new Set()
       if (message.kind === '席についた' || message.kind === 'ロビー') {
         timeline = NO_TIMELINE
         answeredAside = false

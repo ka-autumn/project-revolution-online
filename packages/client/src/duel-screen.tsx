@@ -86,6 +86,8 @@ export interface DuelScreenProps {
   readonly act?: ShownAct | undefined
   readonly actedCards?: ReadonlyMap<TrackingId, ActedCard> | undefined
   readonly playerEffects?: ReadonlyMap<Player, PlayerEffect> | undefined
+  /** 操作ログのまとめの行の開閉（`duel-side.tsx` の `LogPanel`）。 */
+  readonly logFold?: { readonly open: ReadonlySet<number>; readonly onToggle: (key: number) => void } | undefined
   /**
    * バトルのスクエアを拡大した枠（`battle-stage.tsx`）。`live` は、枠の中のカードがカードの詳細・キーボード・読み上げを
    * 受け持つか（拡大をやめている間は偽）。`look` は、クリックモードでバトル中に手を選ぶ時の「盤面を見る」の操作。
@@ -444,12 +446,12 @@ export function DuelScreen(props: DuelScreenProps) {
   const right =
     phone === undefined ? (
       <aside key="right" class="duel__right">
-        <LogPanel lines={view.log} />
+        <LogPanel lines={view.log} fold={props.logFold} />
         <DetailPanel store={store} defaultId={defaultId} cardsById={props.cardsById} makerCatalog={props.makerCatalog} />
       </aside>
     ) : sheet === 'ログ' ? (
       <aside key="right" class="duel__right">
-        <LogPanel lines={view.log} sheet={{ onClose: closeSheet }} />
+        <LogPanel lines={view.log} sheet={{ onClose: closeSheet }} fold={props.logFold} />
       </aside>
     ) : undefined
 

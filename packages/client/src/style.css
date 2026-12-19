@@ -3941,6 +3941,58 @@ body {
   padding-inline-start: calc(0.9rem + var(--log-depth, 0) * 1em);
 }
 
+/*
+ * まとめの行（対戦画面の仕様書の「操作ログの効果の行」）。行全体を押せるボタンにして、その下の 1 体ずつの行を開閉する。
+ * 開いているかは、行頭の印と `aria-expanded` で伝える。1 体ずつの行は、まとめの行より 1 段字下げする。
+ */
+.duel .log__item[hidden] {
+  display: none;
+}
+
+.duel .log__item--まとめ {
+  padding-block: 0;
+}
+
+.duel .log__fold {
+  display: flex;
+  flex: 1;
+  gap: 0.5rem;
+  align-items: baseline;
+  min-width: 0;
+  min-height: 0;
+  padding: 0.4rem 0;
+  border: 0;
+  border-radius: 0;
+  color: inherit;
+  background: none;
+  box-shadow: none;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.duel .log__fold:hover .log__text {
+  text-decoration: underline;
+}
+
+.duel .log__mark {
+  flex: none;
+  width: 1em;
+  color: var(--heading);
+}
+
+.duel .log__mark::before {
+  content: '▸';
+}
+
+.duel .log__fold[aria-expanded='true'] .log__mark::before {
+  content: '▾';
+}
+
+.duel .log__item--1体 {
+  padding-inline-start: calc(0.9rem + var(--log-depth, 0) * 1em + 1em);
+}
+
 .duel .log__item::before {
   content: '';
   flex: none;

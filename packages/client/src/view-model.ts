@@ -391,6 +391,12 @@ export interface LogLine {
    * しない——深さは届いた並び（`log.ts` の `LoggedEvent.during`）から決まる。
    */
   readonly depth: number
+  /**
+   * まとめて対象になる効果の、まとめの行と 1 体ずつの行のまとまり（対戦画面の仕様書の「操作ログの効果の行」）。まとめの行を
+   * 見出しにして、1 体ずつの行をその下に並べ、開閉する。`key` は、まとめの行を置いたできごとのログでの位置で、描き直しや
+   * 新しい行の追加をまたいで、開いたまとまりを見分けるのに使う。`count` は、まとまりの中の 1 体ずつの行の数。
+   */
+  readonly fold?: { readonly key: number; readonly role: 'まとめ' | '1体'; readonly count: number } | undefined
 }
 
 /**
@@ -1403,22 +1409,23 @@ export function logLines(board: WirePerspective, choosing = false): readonly Log
   )
   const grouped = continuousLineGroups(board.log.map(({ event }) => event))
   const headed = resolutionsHeadedByActions(board.log.map(({ event }) => event))
-  const summaries = summaryLinesOf(board, choosing)
+  const { summaries, members } = summaryLinesOf(board, choosing)
 
-  return withCostsJoined(board.log)
+  const lines = withCostsJoined(board.log)
     .flatMap((entry) => {
       const { event, during } = entry.kind === '手' ? entry.action : entry.entry
       const summary = summaries.get(event)
-      const summaryLine: readonly LinePart[] = summary === undefined || event.kind !== '命令を実行した' ? [] : [{ whose: whose(event.controller), text: summary.text }]
-      const lines =
-        entry.kind === '手'
-          ? [paidActionLine(entry.costs, entry.action.event)]
-          : summary?.replaces === true
-            ? summaryLine
-            : [...summaryLine, ...linesOf(event)]
-      return lines.map((line): LogLine => ({ ...line, kind: line.kind ?? 'できごと', depth: depthOf(event, during) }))
+      const member = members.get(event)
+      const summaryLine: readonly LinePart[] =
+        summary === undefined || event.kind !== '命令を実行した' ? [] : [{ whose: whose(event.controller), text: summary.text, fold: { key: summary.key, role: 'まとめ', count: summary.count } }]
+      const own = (summary?.replaces === true ? [] : linesOf(event)).map((line) =>
+        member === undefined ? line : { ...line, fold: { key: member.key, role: '1体' as const, count: member.count } },
+      )
+      const parts = entry.kind === '手' ? [paidActionLine(entry.costs, entry.action.event)] : [...summaryLine, ...own]
+      return parts.map((line): LogLine => ({ ...line, kind: line.kind ?? 'できごと', depth: depthOf(event, during) }))
     })
     .reverse()
+  return withSummariesOnTop(lines)
 
   /**
    * コストを支払って行った手を、1 行の文にする（ADR-0051）。
@@ -2439,8 +2446,15 @@ export function effectResolutionsOf(board: WirePerspective, fresh: readonly Wire
  * そのできごとの行（エリアを選んだ行）の代わりに置く。
  *
  */
-function summaryLinesOf(board: WirePerspective, choosing: boolean): ReadonlyMap<WireDuelEvent, { readonly text: string; readonly replaces: boolean }> {
-  const summaries = new Map<WireDuelEvent, { readonly text: string; readonly replaces: boolean }>()
+function summaryLinesOf(
+  board: WirePerspective,
+  choosing: boolean,
+): {
+  readonly summaries: ReadonlyMap<WireDuelEvent, { readonly text: string; readonly replaces: boolean; readonly key: number; readonly count: number }>
+  readonly members: ReadonlyMap<WireDuelEvent, { readonly key: number; readonly count: number }>
+} {
+  const summaries = new Map<WireDuelEvent, { readonly text: string; readonly replaces: boolean; readonly key: number; readonly count: number }>()
+  const members = new Map<WireDuelEvent, { readonly key: number; readonly count: number }>()
   const { log } = board
   for (const { begins, lines } of resolutionLinesOf(board, log, choosing)) {
     const shown = new Set(lines.map(({ events }) => events[0]!))
@@ -2448,12 +2462,34 @@ function summaryLinesOf(board: WirePerspective, choosing: boolean): ReadonlyMap<
       const covered = lines.filter(({ events }) => events.some((at) => band.events.includes(at)))
       if (covered.length < 2) continue
       const first = covered[0]!
-      const event = log[first.events.find((at) => shown.has(at)) ?? first.events[0]!]!.event
+      const key = first.events.find((at) => shown.has(at)) ?? first.events[0]!
+      const event = log[key]!.event
       const replaces = event.kind === '命令を実行した' && event.instruction.kind === '選ぶ' && event.instruction.areaRow !== undefined
-      summaries.set(event, { text: band.text, replaces })
+      const memberLines = replaces ? covered.slice(1) : covered
+      summaries.set(event, { text: band.text, replaces, key, count: memberLines.length })
+      for (const line of memberLines) members.set(log[line.events.find((at) => shown.has(at)) ?? line.events[0]!]!.event, { key, count: memberLines.length })
     }
   }
-  return summaries
+  return { summaries, members }
+}
+
+/**
+ * まとめの行を、そのまとまりの 1 体ずつの行の上に置く。ログは新しい行が上に並ぶが、まとまりの中だけは、まとめの行を
+ * 見出しとして先に読ませる（仕様書の「操作ログの効果の行」）。1 体ずつの行どうしは、新しい行が上のままにする。
+ */
+function withSummariesOnTop(lines: readonly LogLine[]): readonly LogLine[] {
+  const placed: LogLine[] = []
+  for (const line of lines) {
+    if (line.fold?.role !== 'まとめ') {
+      placed.push(line)
+      continue
+    }
+    const { key } = line.fold
+    const firstMember = placed.findIndex((each) => each.fold?.role === '1体' && each.fold.key === key)
+    if (firstMember < 0) placed.push(line)
+    else placed.splice(firstMember, 0, line)
+  }
+  return placed
 }
 
 /** まとめる命令の種類と値。同じ値の命令が続いた時に、1 本の帯にまとめる。まとめない命令は `undefined`。 */

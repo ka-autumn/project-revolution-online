@@ -2906,19 +2906,22 @@ describe('操作ログのまとめ', () => {
       expect(texts(board)).toEqual(['誘発：テスト・A', 'テスト・Aはターンの終わりまで移動方向が→になった'])
     })
 
-    it('数値の変更は、同じ対象・同じ期限でも 1 件ずつの行のまま残し、結果の帯と同じまとめの行をその前に出力する', () => {
+    it('数値の変更は、同じ対象・同じ期限でも 1 件ずつの行のまま残し、結果の帯と同じまとめの行を見出しにして、その下に並べる', () => {
       const board = withLog(
         RESOLVED,
         change('A', { kind: 'ＢＰの変更', amount: 1000 }),
         change('A', { kind: 'ＳＰの変更', amount: 500 }),
       )
 
-      expect(texts(board)).toEqual([
-        '誘発：テスト・A',
-        'テスト・Aはターンの終わりまでBP+1000、SP+500',
-        'テスト・Aはターンの終わりまでBP+1000',
-        'テスト・Aはターンの終わりまでSP+500',
+      // ログは新しい行が上に並ぶ。まとまりの中だけは、まとめの行を上に置く。
+      expect(logLines(board).map(({ text, fold }) => [text, fold?.role])).toEqual([
+        ['テスト・Aはターンの終わりまでBP+1000、SP+500', 'まとめ'],
+        ['テスト・Aはターンの終わりまでSP+500', '1体'],
+        ['テスト・Aはターンの終わりまでBP+1000', '1体'],
+        ['誘発：テスト・A', undefined],
       ])
+      const keys = new Set(logLines(board).flatMap(({ fold }) => (fold === undefined ? [] : [fold.key])))
+      expect(keys.size).toBe(1)
     })
 
   /**

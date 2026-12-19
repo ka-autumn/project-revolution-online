@@ -352,14 +352,14 @@ describe('操作ログと、見る人に届いていない情報（#95）', () =
       (b) => unitDamaged(b, ME, ENEMY_A.id, 1000),
       (b) => unitDamaged(b, ME, ENEMY_B.id, 1000),
     )
-    // ログは新しい行が上に並ぶ。
+    // まとめの行を見出しにして、その下に 1 体ずつの行を、新しい行が上の順に並べる。
     const logged = logLines(boards.at(-1)!).map(({ text }) => text)
-    expect(logged.slice(0, 3)).toEqual(['テスト・敵Bに1000ダメージ', 'テスト・敵Aに1000ダメージ', '敵エリアに1000ダメージ'])
+    expect(logged.slice(0, 3)).toEqual(['敵エリアに1000ダメージ', 'テスト・敵Bに1000ダメージ', 'テスト・敵Aに1000ダメージ'])
     expect(logged).not.toContain('敵エリアを選択した')
     // 帯を見せた時に、まとめの行と 1 体ずつの行がそろって出る。
     const shownLog = logLines(animationAt(timeline, 1000).board!).map(({ text }) => text)
     expect(shownLog.slice(0, 3)).toEqual(logged.slice(0, 3))
-    expect(bandsAt(timeline, 1000).at(-1)).toBe(logged[2])
+    expect(bandsAt(timeline, 1000).at(-1)).toBe(logged[0])
   })
 
   it('1 本ずつの帯の文は、操作ログの効果の行と同じである', () => {
