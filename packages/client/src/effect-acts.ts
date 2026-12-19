@@ -139,7 +139,7 @@ export function effectScenesOf(
   const discarded = fresh.at(-1)?.event.kind === 'ルールで捨札に置かれた' ? to - 1 : undefined
   const resolutionEnd = discarded ?? to
   const startBoard = log[from]?.event.kind === '能力を解決した' ? boardAt(from + 1) : before
-  const [resolution] = effectResolutionsOf(startBoard, fresh.slice(0, resolutionEnd - from))
+  const [resolution] = effectResolutionsOf(boardAt(resolutionEnd), fresh.slice(0, resolutionEnd - from), startBoard)
   const steps: EffectScenes['steps'][number][] = []
   let shown = before
   let covered = from

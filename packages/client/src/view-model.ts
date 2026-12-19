@@ -2413,14 +2413,15 @@ export interface EffectResolutionView {
  * まとめて対象になる効果（エリア・全員・条件に合う一部に及ぶもの）は、行が対象の数だけ並ぶ。結果の帯は、これを 1 本に
  * まとめる（`groupedBands`）。1 体ずつ選んだ効果は、1 体につき 1 本のままにする。
  *
- * `board` は、解決を始めた時点の盤面である。「全員」かどうかを、その時に場にいたユニットの数と比べて決定する。
+ * `board` は、行の名前を取得する盤面で、`fresh` を全部済ませた後の盤面である（引いたカードの名前は、引いた後の盤面に
+ * ある）。`start` は解決を始めた時点の盤面で、「全員」かどうかを、その時に場にいたユニットの数と比べて決定する。
  */
-export function effectResolutionsOf(board: WirePerspective, fresh: readonly WireLoggedEvent[]): readonly EffectResolutionView[] {
+export function effectResolutionsOf(board: WirePerspective, fresh: readonly WireLoggedEvent[], start: WirePerspective = board): readonly EffectResolutionView[] {
   return resolutionLinesOf(board, fresh, false).map(({ whose, heading, begins, lines }) => ({
     whose,
     heading,
     begins,
-    results: groupedBands(board, fresh, begins, lines),
+    results: groupedBands({ ...start, namedInLog: board.namedInLog }, fresh, begins, lines),
   }))
 }
 

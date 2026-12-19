@@ -13,6 +13,7 @@ import {
   unitDamaged,
   unitDestroyed,
   unitTurned,
+  withEvents,
 } from './act-test-support.js'
 import { NO_TIMELINE, animationAt, receiveBoards, skipAnimations } from './animation-clock.js'
 import type { AnimationTimeline, BoardArrival } from './animation-clock.js'
@@ -160,6 +161,20 @@ describe('1 体ずつか、まとめてか', () => {
     const { timeline } = resolving(duel(), (b) => effectBegun(b, RIVAL, undefined, '発動'), (b) => unitDamaged(b, RIVAL, ENEMY_A.id, 500), (b) => unitDamaged(b, RIVAL, ENEMY_B.id, 500))
     expect(bandsAt(timeline, 1000).at(-1)).toBe('敵全員にダメージ500')
     expect(animationAt(timeline, 0).bands[0]?.band).toEqual({ whose: '相手', text: 'トラップを発動！', heading: true })
+  })
+})
+
+describe('効果で引いたカード（総合ルール 第2部 第21章 1-5）', () => {
+  it('効果の帯ではなく、「引いた」の結果の帯と同時に、山札から手札へ動き始める', () => {
+    const drawn = instance('引いた', ME)
+    const draw = (b: WirePerspective): WirePerspective => ({
+      ...withEvents(b, { kind: '命令を実行した', controller: ME, instruction: { kind: 'カードを引く', player: ME, count: 1, cards: [drawn.id] } }),
+      zones: { ...b.zones, [ME]: { ...b.zones[ME], 手札: [...b.zones[ME].手札, { kind: '見えている', instance: drawn, trackingId: 77 }] } },
+    })
+    const { timeline } = resolving(duel(), play, (b) => deckShuffled(b, ME), draw)
+
+    expect(bandsAt(timeline, 1900).at(-1)).toBe('自分が引いた：テスト・引いた')
+    expect(timeline.draws.map(({ startsAt }) => startsAt)).toEqual([1900])
   })
 })
 
