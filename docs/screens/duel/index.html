@@ -1331,6 +1331,36 @@ body {
 .log__item--相手 .log__whose { color: var(--opponent); }
 .log__whose::after { content: "："; }
 
+/* まとめの行。押すと、その下の 1 体ずつの行を開閉する。行全体を押せるボタンにする */
+.log__item--まとめ { padding-block: 0; }
+.log__fold {
+  display: flex;
+  flex: 1;
+  gap: 0.5rem;
+  align-items: baseline;
+  min-width: 0;
+  padding: 0.4rem 0;
+  border: 0;
+  color: inherit;
+  background: none;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.log__list .log__fold { min-height: 0; border: 0; border-radius: 0; box-shadow: none; background: none; }
+.log__fold:hover .log__text { text-decoration: underline; }
+.log__item[hidden] { display: none; }
+.log__mark { flex: none; width: 1em; color: var(--heading); }
+.log__count { display: none; flex: none; color: #8a6d3b; }
+[data-mark="arrow"] .log__mark::before { content: "▸"; }
+[data-mark="arrow"] [aria-expanded="true"] .log__mark::before { content: "▾"; }
+[data-mark="plus"] .log__mark::before { content: "＋"; }
+[data-mark="plus"] [aria-expanded="true"] .log__mark::before { content: "－"; }
+[data-mark="count"] .log__mark::before { content: "▸"; }
+[data-mark="count"] [aria-expanded="true"] .log__mark::before { content: "▾"; }
+[data-mark="count"] .log__count { display: inline; }
+.log__item--1体 { padding-inline-start: calc(0.9rem + var(--log-depth, 0) * 1em + var(--log-member-indent, 1em)); }
+
 .log__item--区切り {
   justify-content: center;
   color: var(--heading);
@@ -2592,12 +2622,13 @@ body {
         <li class="log__item log__item--決着 log__item--勝利"><span class="log__text">決着：勝利（相手のスマッシュが7枚以上になった）</span></li>
         <li class="log__item log__item--決着 log__item--敗北"><span class="log__text">決着：敗北（自分の山札が0枚になった）</span></li>
         <li class="log__item log__item--決着 log__item--引き分け"><span class="log__text">決着：引き分け（自分のスマッシュが7枚以上になった／相手のスマッシュが7枚以上になり、山札も0枚になった）</span></li>
-        <!-- まとめて対象になる効果の行（仕様書の「操作ログの効果の行」）。並べ方は URL の log-group で切り替える（下のスクリプト） -->
-        <li class="log__item" data-log-group="捨札"><span class="log__text">ルールで捨札：見本・メカナイト、見本・霧島透</span></li>
-        <li class="log__item log__item--自分" data-log-group="1体"><span class="log__whose">自分</span><span>見本・霧島透に5000ダメージ</span></li>
-        <li class="log__item log__item--自分" data-log-group="1体"><span class="log__whose">自分</span><span>見本・メカナイトに5000ダメージ</span></li>
-        <li class="log__item log__item--自分" data-log-group="まとめ"><span class="log__whose">自分</span><span>敵エリアに5000ダメージ</span></li>
-        <li class="log__item log__item--自分" data-log-group="手"><span class="log__whose">自分</span><span>見本・光の祈り手をフリーズし、見本・竜の飛翔をプレイした</span></li>
+        <!-- まとめて対象になる効果の行（仕様書の「操作ログの効果の行」）。まとめの行を見出しにして、1 体ずつの行をその下に
+             字下げして並べ、最初は折りたたむ。まとめの行を押すと開閉する。印と字下げの幅は URL の log-mark・log-indent で切り替える -->
+        <li class="log__item"><span class="log__text">ルールで捨札：見本・メカナイト、見本・霧島透</span></li>
+        <li class="log__item log__item--自分 log__item--まとめ"><button type="button" class="log__fold" aria-expanded="false" aria-controls="log-member-1 log-member-2"><span class="log__mark" aria-hidden="true"></span><span class="log__whose">自分</span><span class="log__text">敵エリアに5000ダメージ</span><span class="log__count">（2）</span></button></li>
+        <li class="log__item log__item--自分 log__item--1体" id="log-member-1" hidden><span class="log__whose">自分</span><span>見本・霧島透に5000ダメージ</span></li>
+        <li class="log__item log__item--自分 log__item--1体" id="log-member-2" hidden><span class="log__whose">自分</span><span>見本・メカナイトに5000ダメージ</span></li>
+        <li class="log__item log__item--自分"><span class="log__whose">自分</span><span>見本・光の祈り手をフリーズし、見本・竜の飛翔をプレイした</span></li>
         <li class="log__item log__item--相手"><span class="log__whose">相手</span><span>相手は、自身のターンの終わりに、見本・メカナイトをエネルギーゾーンにフリーズして置く</span></li>
         <li class="log__item log__item--相手"><span class="log__whose">相手</span><span>相手は、こちらのターンの終わりまで、自身のカードがスマッシュゾーンに置かれるたびに、山札をシャッフルしてもよい</span></li>
         <li class="log__item log__item--自分"><span class="log__whose">自分</span><span>相手のターンの終わりまで、自分のカードがスマッシュゾーンに置かれるたびに、山札をシャッフルしてもよい</span></li>
@@ -4273,16 +4304,20 @@ apply()
 // 「捨札 〈置かれたユニット〉（〈いたスクエアの呼び名〉）」、「勇気」なら
 // 「置かれた 〈ユニット名〉（〈スクエアの呼び名〉）」（「勇気」の起動条件はトリガーアイコンと関係が無いので、
 // 侵入とは呼ばない）。番号のボタンだけで、盤面のカードを押す形にはしない。
-// 操作ログの、まとめの行と 1 体ずつの行の並べ方の見本。`?log-group=` で切り替える
-// - flat（既定）: 起きた順のまま、字下げしない。新しい行が上なので、まとめの行は 1 体ずつの行の下に並ぶ
-// - indent: 起きた順のまま、1 体ずつの行を 1 段字下げする
-// - head: まとめの行を 1 体ずつの行の上に置き、1 体ずつの行を 1 段字下げする（まとめの行を見出しとして読む）
+// 操作ログの、まとめの行の開閉。まとめの行を押すと、その下の 1 体ずつの行を開閉する（仕様書の「操作ログの効果の行」）。
+// 見比べるために、印は `?log-mark=arrow|plus|count`、字下げの幅は `?log-indent=1|2`（文字数）で切り替える
 {
-  const layout = new URLSearchParams(location.search).get('log-group') ?? 'flat'
-  const members = [...document.querySelectorAll('[data-log-group="1体"]')]
-  const summary = document.querySelector('[data-log-group="まとめ"]')
-  if (layout !== 'flat') for (const node of members) node.style.setProperty('--log-depth', '1')
-  if (layout === 'head') members[0].before(summary)
+  const params = new URLSearchParams(location.search)
+  const log = document.querySelector('.log__list')
+  log.dataset.mark = params.get('log-mark') ?? 'arrow'
+  log.style.setProperty('--log-member-indent', `${params.get('log-indent') ?? '1'}em`)
+  for (const fold of document.querySelectorAll('.log__fold')) {
+    fold.addEventListener('click', () => {
+      const open = fold.getAttribute('aria-expanded') !== 'true'
+      fold.setAttribute('aria-expanded', String(open))
+      for (const id of fold.getAttribute('aria-controls').split(' ')) document.getElementById(id).hidden = !open
+    })
+  }
 }
 
 if (new URLSearchParams(location.search).has('trap-occasions')) {
