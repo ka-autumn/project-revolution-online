@@ -2418,18 +2418,18 @@ export interface EffectResolutionView {
 /**
  * 新しく届いた分を、効果の解決ごとの、効果の帯と結果の帯にする。結果の帯の文は、操作ログの効果の行と同じである。
  *
- * まとめて対象になる効果（エリア・全員・条件に合う一部に及ぶもの）は、行が対象の数だけ並ぶ。結果の帯は、これを 1 本に
+ * まとめて対象になる効果（エリア・敵の全部・条件に合う一部に及ぶもの）は、行が対象の数だけ並ぶ。結果の帯は、これを 1 本に
  * まとめる（`groupedBands`）。1 体ずつ選んだ効果は、1 体につき 1 本のままにする。
  *
  * `board` は、行の名前を取得する盤面で、`fresh` を全部済ませた後の盤面である（引いたカードの名前は、引いた後の盤面に
- * ある）。`start` は解決を始めた時点の盤面で、「全員」かどうかを、その時に場にいたユニットの数と比べて決定する。
+ * ある）。
  */
-export function effectResolutionsOf(board: WirePerspective, fresh: readonly WireLoggedEvent[], start: WirePerspective = board): readonly EffectResolutionView[] {
+export function effectResolutionsOf(board: WirePerspective, fresh: readonly WireLoggedEvent[]): readonly EffectResolutionView[] {
   return resolutionLinesOf(board, fresh, false).map(({ whose, heading, begins, lines }) => ({
     whose,
     heading,
     begins,
-    results: groupedBands({ ...start, namedInLog: board.namedInLog }, fresh, begins, lines, true),
+    results: groupedBands(board, fresh, begins, lines),
   }))
 }
 
@@ -2438,14 +2438,13 @@ export function effectResolutionsOf(board: WirePerspective, fresh: readonly Wire
  * 結果の帯と同じ文の行を、1 体ずつの行の前に出力する。キーは、まとめの行を置く位置のできごとで、`replaces` が真なら、
  * そのできごとの行（エリアを選んだ行）の代わりに置く。
  *
- * ログは今の盤面から組み立てるので、解決した時点に場にいたユニットの数は分からない。「全員」とは言わず、数で言う。
  */
 function summaryLinesOf(board: WirePerspective, choosing: boolean): ReadonlyMap<WireDuelEvent, { readonly text: string; readonly replaces: boolean }> {
   const summaries = new Map<WireDuelEvent, { readonly text: string; readonly replaces: boolean }>()
   const { log } = board
   for (const { begins, lines } of resolutionLinesOf(board, log, choosing)) {
     const shown = new Set(lines.map(({ events }) => events[0]!))
-    for (const band of groupedBands(board, log, begins, lines, false)) {
+    for (const band of groupedBands(board, log, begins, lines)) {
       const covered = lines.filter(({ events }) => events.some((at) => band.events.includes(at)))
       if (covered.length < 2) continue
       const first = covered[0]!
@@ -2481,8 +2480,9 @@ function groupKeyOf(instruction: LoggedInstruction): string | undefined {
  *
  * - 1 体ずつか、まとめてかは、命令の前の選んだ行で決定する。対象のユニットを選んだ行（`選ぶ` の `card`）があれば、
  *   1 体ずつ選んだ効果なので、まとめない。
- * - エリアを選んだ行（`選ぶ` の `areaRow`）があれば「〈エリア〉に…」、無ければ、見る人から見た敵・味方ごとに、場の
- *   全部に及んだ時は「敵全員」、一部なら「敵3体」と言う。両方に及んだ時は「敵2体と味方2体」のように並べる。
+ * - エリアを選んだ行（`選ぶ` の `areaRow`）があれば「〈エリア〉に…」、無ければ、見る人から見た敵・味方ごとに、数で
+ *   「敵3体」と言う。両方に及んだ時は「敵2体と味方2体」のように並べる。敵の全部に及んでも「全員」とは言わない。操作ログは
+ *   今の盤面だけから行を組み立てるので、解決した時点に場にいた敵の数を取得できないためである。
  * - 同じユニットの BP と SP が続けて変化した時は、1 本にまとめる（「〈名前〉はターンの終わりまでBP+2000、SP+500」）。
  */
 function groupedBands(
@@ -2490,8 +2490,6 @@ function groupedBands(
   fresh: readonly WireLoggedEvent[],
   begins: number,
   lines: readonly ResolutionLine[],
-  /** 解決を始めた時点の盤面か。真なら、場の全部に及んだ時に「全員」と言う。 */
-  wholeKnown: boolean,
 ): readonly EffectBandView[] {
   const instructionAt = (at: number): { readonly instruction: LoggedInstruction; readonly controller: Player } | undefined => {
     const event = fresh[at]?.event
@@ -2538,7 +2536,7 @@ function groupedBands(
     while (key !== undefined && until < lines.length && keyOf(lines[until]!) === key) until += 1
     const members = lines.slice(at + head, until)
     if (members.length >= 2 || (head === 1 && members.length === 1 && key !== undefined)) {
-      bands.push({ text: groupedText(board, ownOf(first!)!.instruction, members.map(targetOf) as CardId[], head === 1 ? area : undefined, wholeKnown), events: lines.slice(at, until).flatMap(({ events }) => events) })
+      bands.push({ text: groupedText(board, ownOf(first!)!.instruction, members.map(targetOf) as CardId[], head === 1 ? area : undefined), events: lines.slice(at, until).flatMap(({ events }) => events) })
       at = until
       continue
     }
@@ -2556,24 +2554,22 @@ function groupedBands(
 }
 
 /**
- * まとめた帯の、対象の言い方（「敵エリア」「敵全員」「敵3体」「敵2体と味方2体」）。敵か味方かは、カードの支配者で決定する。
+ * まとめた帯の、対象の言い方（「敵エリア」「敵3体」「敵2体と味方2体」）。敵か味方かは、カードの支配者で決定する。
  * 倒れて場を離れたユニットは、ログが名指ししているカード（`namedInLog`）から取得する。
  */
-function groupSubject(board: WirePerspective, cards: readonly CardId[], area: SquareIndex | undefined, wholeKnown: boolean): string {
+function groupSubject(board: WirePerspective, cards: readonly CardId[], area: SquareIndex | undefined): string {
   if (area !== undefined) return areaLabel(board.viewer, area)
-  const units = board.squares.flat()
   const known = namableInstances(board)
   const sides = (['敵', '味方'] as const).flatMap((side) => {
     const own = (controller: Player): boolean => (controller === board.viewer) === (side === '味方')
     const hit = cards.filter((card) => known.some((unit) => unit.id === card && own(unit.controller))).length
-    const all = units.filter((unit) => own(unit.controller)).length
-    return hit === 0 ? [] : [wholeKnown && hit === all ? `${side}全員` : `${side}${hit}体`]
+    return hit === 0 ? [] : [`${side}${hit}体`]
   })
   return sides.length === 0 ? `${cards.length}体` : sides.join('と')
 }
 
-function groupedText(board: WirePerspective, instruction: LoggedInstruction, cards: readonly CardId[], area: SquareIndex | undefined, wholeKnown: boolean): string {
-  const subject = groupSubject(board, cards, area, wholeKnown)
+function groupedText(board: WirePerspective, instruction: LoggedInstruction, cards: readonly CardId[], area: SquareIndex | undefined): string {
+  const subject = groupSubject(board, cards, area)
   switch (instruction.kind) {
     case 'ユニットにダメージを与える':
       return `${subject}に${instruction.amount}ダメージ`

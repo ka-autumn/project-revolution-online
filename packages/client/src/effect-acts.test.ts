@@ -147,19 +147,19 @@ describe('1 体ずつか、まとめてか', () => {
     expect(actAt(timeline, 1900)).toBeUndefined()
   })
 
-  it('選ばずに敵の全部に及んだ時は「敵全員」、一部だけに及んだ時は「敵2体」、両方に及んだ時は並べて言う', () => {
+  it('選ばずに及んだ時は、敵の全部でも一部でも「敵2体」と数で言い、両方に及んだ時は並べて言う', () => {
     const all = resolving(duel(), play, (b) => unitDamaged(b, ME, ENEMY_A.id, 500), (b) => unitDamaged(b, ME, ENEMY_B.id, 500))
     const some = resolving(duel(true), play, (b) => unitDamaged(b, ME, ENEMY_A.id, 500), (b) => unitDamaged(b, ME, ENEMY_B.id, 500))
     const both = resolving(duel(true), play, (b) => unitDamaged(b, ME, ENEMY_A.id, 500), (b) => unitDamaged(b, ME, ENEMY_B.id, 500), (b) => unitDamaged(b, ME, OWN.id, 500))
 
-    expect(bandsAt(all.timeline, 1000).at(-1)).toBe('敵全員に500ダメージ')
+    expect(bandsAt(all.timeline, 1000).at(-1)).toBe('敵2体に500ダメージ')
     expect(bandsAt(some.timeline, 1000).at(-1)).toBe('敵2体に500ダメージ')
-    expect(bandsAt(both.timeline, 1000).at(-1)).toBe('敵2体と味方全員に500ダメージ')
+    expect(bandsAt(both.timeline, 1000).at(-1)).toBe('敵2体と味方1体に500ダメージ')
   })
 
   it('相手の効果でも、敵・味方は見る人から見て言う', () => {
     const { timeline } = resolving(duel(), (b) => effectBegun(b, RIVAL, undefined, '発動'), (b) => unitDamaged(b, RIVAL, ENEMY_A.id, 500), (b) => unitDamaged(b, RIVAL, ENEMY_B.id, 500))
-    expect(bandsAt(timeline, 1000).at(-1)).toBe('敵全員に500ダメージ')
+    expect(bandsAt(timeline, 1000).at(-1)).toBe('敵2体に500ダメージ')
     expect(animationAt(timeline, 0).bands[0]?.band).toEqual({ whose: '相手', text: 'トラップを発動！', heading: true })
   })
 })

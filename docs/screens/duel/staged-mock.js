@@ -1014,7 +1014,7 @@ const SCENES = {
     }],
     'effect-all': ['相手の効果で、味方全員にダメージ（中央エリアにもいる）', () => clearBattle('相手'), () => {
       const nodes = units('自分')
-      return effect('相手', '見本・竜の飛翔をプレイ！', [allDamaged('味方全員に3000ダメージ', nodes, 3000)], { fallen: () => nodes.filter((node) => Number(node.dataset.bp ?? cards[node.dataset.name].bp) <= 3000) })
+      return effect('相手', '見本・竜の飛翔をプレイ！', [allDamaged(`味方${nodes.length}体に3000ダメージ`, nodes, 3000)], { fallen: () => nodes.filter((node) => Number(node.dataset.bp ?? cards[node.dataset.name].bp) <= 3000) })
     }],
     'effect-long': ['長い文（スマートフォンでは 2 行に折り返す）', () => clearBattle('相手', '自分'), () => {
       const node = square('味方エリア', '中').querySelector('.card')
@@ -1031,7 +1031,7 @@ const SCENES = {
       const node = square('味方エリア', '中').querySelector('.card')
       return effect('自分', '見本・アクアシールドをプレイ！', [statChanged('見本・突撃兵はターンの終わりまでBP+2000、SP+500', [[node, 'bp', 2000, -1], [node, 'sp', 500, 1]])])
     }],
-    'stat-all': ['味方全員の BP が上がる', () => clearBattle('相手', '自分'), () => effect('自分', '見本・アクアシールドをプレイ！', [statChanged('味方全員はターンの終わりまでBP+1000', units('自分').map((node) => [node, 'bp', 1000]))])],
+    'stat-all': ['味方全員の BP が上がる', () => clearBattle('相手', '自分'), () => effect('自分', '見本・アクアシールドをプレイ！', [statChanged(`味方${units('自分').length}体はターンの終わりまでBP+1000`, units('自分').map((node) => [node, 'bp', 1000]))])],
     'stat-end': ['ターンの終わりに元へ戻る（拡大せず、一瞬で切り替える）', () => {
       clearBattle('相手', '自分')
       const node = square('味方エリア', '中').querySelector('.card')
@@ -1058,7 +1058,7 @@ const SCENES = {
       for (const node of units('相手')) setStat(node, 'bp', 1000)
     }, () => {
       const nodes = units('相手')
-      return [...effect('自分', '見本・竜の飛翔をプレイ！', [statChanged('敵全員はターンの終わりまでBP-1000', nodes.map((node) => [node, 'bp', -1000]))]), (time) => {
+      return [...effect('自分', '見本・竜の飛翔をプレイ！', [statChanged(`敵${nodes.length}体はターンの終わりまでBP-1000`, nodes.map((node) => [node, 'bp', -1000]))]), (time) => {
         for (const node of nodes) blow(node, 'BP 0')
         return fall(nodes, time + MS.battle.number)
       }]
