@@ -863,7 +863,8 @@ function refan(whose) {
   label.textContent = label.textContent.replace(/\d+/, nodes.length)
 }
 const free = (whose) => units(whose).find((node) => !node.classList.contains('card--フリーズ') && !node.closest('.mock-battle'))
-const damaged = (node, amount) => ({ text: `${node.dataset.name}にダメージ${amount}`, act: () => blow(node, amount, { total: amount }) })
+// 拡大した枠の中のユニットには、バトルダメージと同じ大きさの数字を表示する
+const damaged = (node, amount) => ({ text: `${node.dataset.name}にダメージ${amount}`, act: () => blow(node, amount, { total: amount, zoomed: node.closest('.stage') !== null }) })
 const allDamaged = (text, nodes, amount) => ({ text, act: () => { for (const node of nodes) blow(node, amount, { total: amount }) } })
 function frozen(node) {
   return { text: () => `${node().dataset.name}をフリーズ`, act: () => { ring(node(), '#2f7fd6', MS.band.result); setFrozen(node(), true, !still && stopAt === undefined) } }

@@ -4606,6 +4606,12 @@ body {
   -webkit-text-stroke-width: 6px;
 }
 
+/* 拡大した枠の中のユニットに与えた効果のダメージは、バトルダメージと同じ大きさにする。 */
+.duel .draw-flights--効果 .blow.blow--拡大 {
+  font-size: 3.2rem;
+  -webkit-text-stroke-width: 8px;
+}
+
 /* 効果のダメージの値。結果の帯から、プレイヤーの数値へ飛ぶ。位置と大きさは、時刻ごとに設定する（`act-motion.ts`）。 */
 .duel .shot {
   position: absolute;
@@ -4638,6 +4644,11 @@ body {
   .duel .shot {
     font-size: 2rem;
     -webkit-text-stroke-width: 6px;
+  }
+
+  .duel .draw-flights--効果 .blow.blow--拡大 {
+    font-size: 2.5rem;
+    -webkit-text-stroke-width: 8px;
   }
 
   .duel .no-damage {

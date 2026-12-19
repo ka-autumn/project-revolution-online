@@ -327,6 +327,8 @@ const STRUCK_CARD = 'card--打たれた'
 const STRUCK_GLOW_MS = 450
 const SHIVER_MS = 350
 
+/** 拡大した枠の中のユニットの、ダメージの数字のクラス。 */
+const ZOOMED_BLOW = 'blow--拡大'
 /** 光らせているカードのクラス。色は `--ring` に設定する。 */
 const RINGED_CARD = 'card--光る'
 /** 結果ごとの、カードの縁の光の色。 */
@@ -390,7 +392,10 @@ function paintEffect(
             shifts.set(target, valuesAt(points.map((each, index) => ({ at: index / (points.length - 1), values: { x: each } })), elapsed / SHIVER_MS).x)
           }
         }
-        if (number !== undefined) paintBlow(number, centerOf(target.getBoundingClientRect()), elapsed, BATTLE_MS.number, reducedMotion)
+        if (number === undefined) return
+        // 拡大した枠の中のユニットには、バトルダメージと同じ大きさの数字を表示する。
+        number.classList.toggle(ZOOMED_BLOW, target.closest('.stage') !== null)
+        paintBlow(number, centerOf(target.getBoundingClientRect()), elapsed, BATTLE_MS.number, reducedMotion)
       })
       for (const [card, x] of shifts) card.style.translate = `${x}px 0`
       return { touched, shaken: undefined }
