@@ -870,7 +870,9 @@ function frozen(node) {
   return { text: () => `${node().dataset.name}をフリーズ`, act: () => { ring(node(), '#2f7fd6', MS.band.result); setFrozen(node(), true, !still && stopAt === undefined) } }
 }
 const statChanged = (text, changes) => ({ text, duration: MS.tally.total, act: () => { for (const change of changes) changeStat(...change) } })
-const destroyed = (node) => ({ text: `${node.dataset.name}を破壊した`, act: () => { ring(node, DAMAGE, 500); fall([node], now + 550) } })
+// 効果で破壊した・捨札に置いたユニットは、その結果の帯の中で、0.5 秒光らせてから 0.55 秒に動かす。帯は、着くまで表示する
+const leaving = (node, text, color) => ({ text, duration: 550 + MS.fall.move, act: () => { ring(node, color, 500); fall([node], now + 550) } })
+const destroyed = (node) => leaving(node, `${node.dataset.name}を破壊した`, DAMAGE)
 const ownDraw = {
   text: 'カードを2枚引く',
   duration: MS.band.result,
@@ -903,7 +905,7 @@ const waitInBattle = (usable = ['トラップ']) => fight(
       },
       ...(node.closest('.hand')
         ? outside('自分', '見本・勇敢な見習いの効果、起動！', [damaged(square('中央エリア', '左').querySelector('.card'), 5000)], { fallen: () => [square('中央エリア', '左').querySelector('.card')] })
-        : effect('自分', `${node.dataset.name}を発動！`, [{ text: '見本・メカナイトを相手の捨札に置いた', act: () => fall([stage.zoomed('相手')], now + 300) }])),
+        : effect('自分', `${node.dataset.name}を発動！`, [leaving(stage.zoomed('相手'), '見本・メカナイトを相手の捨札に置いた', '#ffd23a')])),
       quiet(1), quiet(2), node.closest('.hand') ? strike(3, both) : noDamage,
     ],
     onPass: [quiet(1), quiet(2), strike(3, both)],
@@ -977,7 +979,7 @@ const SCENES = {
     'battle-ability': ['受けた時の能力で、自分のユニットが捨札に置かれる（効果の帯は枠のすぐ下）', () => setBattle('見本・霧島透', '見本・身代わり人形'), () => fight(
       quiet(1), quiet(2),
       strike(3, [{ by: '自分', amount: 5000, total: 5000, dies: true }, { by: '相手', amount: 4500, total: 4500 }]),
-      ...effect('自分', '見本・身代わり人形の効果、誘発！', [{ text: '見本・身代わり人形を捨札に置いた', act: () => { ring(stage.zoomed('自分'), '#ffd23a', 550); fall([stage.zoomed('自分')], now + 550) } }]),
+      ...effect('自分', '見本・身代わり人形の効果、誘発！', [leaving(stage.zoomed('自分'), '見本・身代わり人形を捨札に置いた', '#ffd23a')]),
     )],
     'battle-corner': ['盤面の端で起きる（味方エリア・左）', () => { setBattle('見本・霧島透', '見本・身代わり人形'); moveBattle('味方エリア', '左') }, () => SCENES.バトル['battle-ability'][2]()],
     'battle-choose': ['バトル中に、効果で盤面の敵を選ぶ（拡大をやめて、結果まで見せたら戻る）', () => setTrap('見本・凍える罠'), () => {
