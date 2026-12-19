@@ -83,7 +83,7 @@ for (const { width, height } of SIZES) {
     await expect(currentBand(page)).toHaveText(/カードをプレイ！/)
     expect(Math.abs((await middle()) - (await borderLine(page)))).toBeLessThan(2)
     await page.clock.runFor(1000)
-    await expect(currentBand(page)).toHaveText(`${LONG_NAME}にダメージ1000`)
+    await expect(currentBand(page)).toHaveText(`${LONG_NAME}に1000ダメージ`)
     expect(Math.abs((await middle()) - (await borderLine(page)))).toBeLessThan(2)
 
     // 大きさを変更すると、時計を進めなくても、新しい境目に置き直す。

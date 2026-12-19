@@ -69,8 +69,8 @@ describe('効果の帯と結果の帯の時刻（総合ルール 第4部 第8章
     expect(bandsAt(timeline, 0)).toEqual(['カードをプレイ！'])
     expect(actAt(timeline, 999)).toBe('効果の帯')
     expect(actAt(timeline, 1000)).toBe('結果の帯')
-    expect(bandsAt(timeline, 1000)).toEqual(['カードをプレイ！', 'テスト・自分にダメージ1000'])
-    expect(bandsAt(timeline, 1900)).toEqual(['テスト・自分にダメージ1000', '自分の山札をシャッフルした'])
+    expect(bandsAt(timeline, 1000)).toEqual(['カードをプレイ！', 'テスト・自分に1000ダメージ'])
+    expect(bandsAt(timeline, 1900)).toEqual(['テスト・自分に1000ダメージ', '自分の山札をシャッフルした'])
     expect(animationAt(timeline, 2799).caughtUp).toBe(false)
     expect(bandsAt(timeline, 2800)).toEqual(['自分の山札をシャッフルした'])
     expect(animationAt(timeline, 3049).caughtUp).toBe(false)
@@ -123,8 +123,8 @@ describe('1 体ずつか、まとめてか', () => {
       (b) => unitDamaged(b, ME, ENEMY_B.id, 1000),
     )
 
-    expect(bandsAt(timeline, 1000).at(-1)).toBe('テスト・敵Aにダメージ1000')
-    expect(bandsAt(timeline, 1900).at(-1)).toBe('テスト・敵Bにダメージ1000')
+    expect(bandsAt(timeline, 1000).at(-1)).toBe('テスト・敵Aに1000ダメージ')
+    expect(bandsAt(timeline, 1900).at(-1)).toBe('テスト・敵Bに1000ダメージ')
     expect([999, 1000, 1899, 1900].map((now) => [damageOf(animationAt(timeline, now).board, ENEMY_A.id), damageOf(animationAt(timeline, now).board, ENEMY_B.id)])).toEqual([
       [0, 0],
       [1000, 0],
@@ -142,7 +142,7 @@ describe('1 体ずつか、まとめてか', () => {
       (b) => unitDamaged(b, ME, ENEMY_B.id, 1000),
     )
 
-    expect(bandsAt(timeline, 1000).at(-1)).toBe('敵エリアにダメージ1000')
+    expect(bandsAt(timeline, 1000).at(-1)).toBe('敵エリアに1000ダメージ')
     expect(animationAt(timeline, 1000).act?.act).toMatchObject({ result: { kind: 'ダメージ', hits: [{ card: ENEMY_A.id }, { card: ENEMY_B.id }] } })
     expect(actAt(timeline, 1900)).toBeUndefined()
   })
@@ -152,14 +152,14 @@ describe('1 体ずつか、まとめてか', () => {
     const some = resolving(duel(true), play, (b) => unitDamaged(b, ME, ENEMY_A.id, 500), (b) => unitDamaged(b, ME, ENEMY_B.id, 500))
     const both = resolving(duel(true), play, (b) => unitDamaged(b, ME, ENEMY_A.id, 500), (b) => unitDamaged(b, ME, ENEMY_B.id, 500), (b) => unitDamaged(b, ME, OWN.id, 500))
 
-    expect(bandsAt(all.timeline, 1000).at(-1)).toBe('敵全員にダメージ500')
-    expect(bandsAt(some.timeline, 1000).at(-1)).toBe('敵2体にダメージ500')
-    expect(bandsAt(both.timeline, 1000).at(-1)).toBe('敵2体と味方全員にダメージ500')
+    expect(bandsAt(all.timeline, 1000).at(-1)).toBe('敵全員に500ダメージ')
+    expect(bandsAt(some.timeline, 1000).at(-1)).toBe('敵2体に500ダメージ')
+    expect(bandsAt(both.timeline, 1000).at(-1)).toBe('敵2体と味方全員に500ダメージ')
   })
 
   it('相手の効果でも、敵・味方は見る人から見て言う', () => {
     const { timeline } = resolving(duel(), (b) => effectBegun(b, RIVAL, undefined, '発動'), (b) => unitDamaged(b, RIVAL, ENEMY_A.id, 500), (b) => unitDamaged(b, RIVAL, ENEMY_B.id, 500))
-    expect(bandsAt(timeline, 1000).at(-1)).toBe('敵全員にダメージ500')
+    expect(bandsAt(timeline, 1000).at(-1)).toBe('敵全員に500ダメージ')
     expect(animationAt(timeline, 0).bands[0]?.band).toEqual({ whose: '相手', text: 'トラップを発動！', heading: true })
   })
 })
@@ -322,7 +322,7 @@ describe('飛ばした時・巻き戻した時・途中の盤面が無い時', (
     const boards = [play(duel())]
     boards.push(unitDamaged(boards[0]!, ME, OWN.id, 1000))
     const timeline = playing(duel(), [{ ...arrivalOf(duel(), ...boards), eventBreaks: undefined }])
-    expect(animationAt(timeline, 0)).toMatchObject({ bands: [], cutIns: [{ view: { heading: 'カードをプレイ！', lines: ['テスト・自分にダメージ1000'] } }] })
+    expect(animationAt(timeline, 0)).toMatchObject({ bands: [], cutIns: [{ view: { heading: 'カードをプレイ！', lines: ['テスト・自分に1000ダメージ'] } }] })
   })
 })
 
@@ -339,9 +339,9 @@ describe('操作ログと、見る人に届いていない情報（#95）', () =
     const lines = (now: number) => logLines(animationAt(timeline, now).board!).map(({ text }) => text).join('\n')
 
     expect(lines(999)).not.toContain('ダメージ')
-    expect(lines(1000)).toContain('テスト・敵Aにダメージ1000')
-    expect(lines(1000)).not.toContain('テスト・敵Bにダメージ1000')
-    expect(lines(1900)).toContain('テスト・敵Bにダメージ1000')
+    expect(lines(1000)).toContain('テスト・敵Aに1000ダメージ')
+    expect(lines(1000)).not.toContain('テスト・敵Bに1000ダメージ')
+    expect(lines(1900)).toContain('テスト・敵Bに1000ダメージ')
   })
 
   it('1 本ずつの帯の文は、操作ログの効果の行と同じである', () => {

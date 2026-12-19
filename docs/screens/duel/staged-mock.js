@@ -421,7 +421,7 @@ function burnPlayer(target, amount) {
   const struck = MS.smash.back + MS.smash.dash
   const total = struck + MS.tally.count + MS.smash.settle
   return {
-    text: `${target}にダメージ${amount}`,
+    text: `${target}に${amount}ダメージ`,
     duration: total,
     act: () => {
       const spot = tally(damageOf(target), amount, { size: SIZE.player(), kind: 'プレイヤー', timing: { gain: null, count: struck, total } })
@@ -864,7 +864,7 @@ function refan(whose) {
 }
 const free = (whose) => units(whose).find((node) => !node.classList.contains('card--フリーズ') && !node.closest('.mock-battle'))
 // 拡大した枠の中のユニットには、バトルダメージと同じ大きさの数字を表示する
-const damaged = (node, amount) => ({ text: `${node.dataset.name}にダメージ${amount}`, act: () => blow(node, amount, { total: amount, zoomed: node.closest('.stage') !== null }) })
+const damaged = (node, amount) => ({ text: `${node.dataset.name}に${amount}ダメージ`, act: () => blow(node, amount, { total: amount, zoomed: node.closest('.stage') !== null }) })
 const allDamaged = (text, nodes, amount) => ({ text, act: () => { for (const node of nodes) blow(node, amount, { total: amount }) } })
 function frozen(node) {
   return { text: () => `${node().dataset.name}をフリーズ`, act: () => { ring(node(), '#2f7fd6', MS.band.result); setFrozen(node(), true, !still && stopAt === undefined) } }
@@ -939,7 +939,7 @@ const SCENES = {
       let target
       return judge('自分', 2, {
         names: ['見本・暁の導き手', '見本・紅葉'],
-        between: { 1: effect('自分', '見本・暁の導き手の希望！', [{ text: () => `${target.dataset.name}にダメージ3500`, act: () => blow(target, 3500, { total: 3500 }) }], {
+        between: { 1: effect('自分', '見本・暁の導き手の希望！', [{ text: () => `${target.dataset.name}に3500ダメージ`, act: () => blow(target, 3500, { total: 3500 }) }], {
           lead: [chooseOnBoard({ guide: 'ダメージを与える敵を選択してください', nodes: () => units('相手'), chosen: (node) => { target = node } })],
           fallen: () => (cards[target.dataset.name].bp <= 3500 ? [target] : []),
         }) },
@@ -1000,8 +1000,8 @@ const SCENES = {
   プレイヤーへのダメージ: {
     'smash-own': ['自分のユニットがスマッシュ（500。判定は始まらない）', () => { clearBattle('相手'); setStat($('.mock-battle .card'), 'sp', 500); setPlayerDamage('相手', 0) }, () => [smash($('.mock-battle .card'), 500)]],
     'smash-opponent': ['相手のユニットがスマッシュ（1000。判定へ続く）', () => { clearBattle('自分'); setPlayerDamage('自分', 500) }, () => [smash($('.mock-battle .card'), 1000), ...judge('自分', 1)]],
-    'burn-opponent': ['効果で、相手にダメージ500', () => { clearBattle('相手', '自分'); setPlayerDamage('相手', 0) }, () => effect('自分', '見本・竜の飛翔をプレイ！', [burnPlayer('相手', 500)])],
-    'burn-own': ['相手の効果で、自分にダメージ1500（判定へ続く）', () => { clearBattle('相手', '自分'); setPlayerDamage('自分', 0) }, () => [...effect('相手', '見本・竜の飛翔をプレイ！', [burnPlayer('自分', 1500)]), ...judge('自分', 1)]],
+    'burn-opponent': ['効果で、相手に500ダメージ', () => { clearBattle('相手', '自分'); setPlayerDamage('相手', 0) }, () => effect('自分', '見本・竜の飛翔をプレイ！', [burnPlayer('相手', 500)])],
+    'burn-own': ['相手の効果で、自分に1500ダメージ（判定へ続く）', () => { clearBattle('相手', '自分'); setPlayerDamage('自分', 0) }, () => [...effect('相手', '見本・竜の飛翔をプレイ！', [burnPlayer('自分', 1500)]), ...judge('自分', 1)]],
   },
   効果の帯と結果の帯: {
     'effect-each': ['敵を 2 体選んでダメージ（1 体ずつ順番）', () => clearBattle('自分'), () => {
@@ -1010,11 +1010,11 @@ const SCENES = {
     }],
     'effect-area': ['敵エリアにダメージ（まとめて）', () => clearBattle('相手', '自分'), () => {
       const nodes = units('相手')
-      return effect('自分', '見本・竜の飛翔をプレイ！', [allDamaged('敵エリアにダメージ5000', nodes, 5000)], { fallen: () => nodes })
+      return effect('自分', '見本・竜の飛翔をプレイ！', [allDamaged('敵エリアに5000ダメージ', nodes, 5000)], { fallen: () => nodes })
     }],
     'effect-all': ['相手の効果で、味方全員にダメージ（中央エリアにもいる）', () => clearBattle('相手'), () => {
       const nodes = units('自分')
-      return effect('相手', '見本・竜の飛翔をプレイ！', [allDamaged('味方全員にダメージ3000', nodes, 3000)], { fallen: () => nodes.filter((node) => Number(node.dataset.bp ?? cards[node.dataset.name].bp) <= 3000) })
+      return effect('相手', '見本・竜の飛翔をプレイ！', [allDamaged('味方全員に3000ダメージ', nodes, 3000)], { fallen: () => nodes.filter((node) => Number(node.dataset.bp ?? cards[node.dataset.name].bp) <= 3000) })
     }],
     'effect-long': ['長い文（スマートフォンでは 2 行に折り返す）', () => clearBattle('相手', '自分'), () => {
       const node = square('味方エリア', '中').querySelector('.card')
@@ -1047,11 +1047,11 @@ const SCENES = {
   捨札に置かれるユニット: {
     'fall-4': ['効果のダメージで 4 枚が倒れる', () => clearBattle('相手', '自分'), () => {
       const nodes = units().slice(0, 4)
-      return effect('自分', '見本・竜の飛翔をプレイ！', [allDamaged('敵2体と味方2体にダメージ5000', nodes, 5000)], { fallen: () => nodes })
+      return effect('自分', '見本・竜の飛翔をプレイ！', [allDamaged('敵2体と味方2体に5000ダメージ', nodes, 5000)], { fallen: () => nodes })
     }],
     'fall-square': ['同じスクエアの 2 枚が倒れる', () => {}, () => {
       const nodes = [...$('.mock-battle').querySelectorAll('.card')]
-      return effect('相手', '見本・竜の飛翔をプレイ！', [allDamaged('中央エリアにダメージ5000', nodes, 5000)], { fallen: () => nodes })
+      return effect('相手', '見本・竜の飛翔をプレイ！', [allDamaged('中央エリアに5000ダメージ', nodes, 5000)], { fallen: () => nodes })
     }],
     'fall-bp0': ['BP が 0 になる', () => {
       clearBattle('相手', '自分')

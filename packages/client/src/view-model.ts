@@ -1494,7 +1494,7 @@ export function logLines(board: WirePerspective, choosing = false): readonly Log
           : { whose: whose(event.controller), text }
       }
       case 'ダメージを受けた':
-        return { whose: whose(event.player), text: `ダメージ${event.amount}を受けた` }
+        return { whose: whose(event.player), text: `${event.amount}ダメージを受けた` }
       // フェイズやステップの始めに自動で行われる処理（#157）。行われた時しか届かない
       // ので、「行われなかった」を言い分ける必要はここに無い（`log.ts` の `リリースした`）。
       // リリースだけはゾーンごとに分けて何行かになるので、`linesOf` の側にある。
@@ -1518,14 +1518,14 @@ export function logLines(board: WirePerspective, choosing = false): readonly Log
         }
       }
       case 'ダメージを回復した':
-        return { whose: whose(event.player), text: `ダメージ${event.amount}を回復した` }
+        return { whose: whose(event.player), text: `${event.amount}ダメージを回復した` }
       case 'バトルが始まった': {
         const where = squareLabel(board.viewer, event.square)
         const units = [named(event.attacker), named(event.attacked)].filter((name) => name !== undefined)
         return separator('===', undefined, `バトル開始（${where}）${units.length === 0 ? '' : `：${units.join(' と ')}`}`)
       }
       case 'バトルダメージを与えた':
-        return { whose: undefined, text: about(named(event.to), 'に', `バトルダメージ${event.amount}`) }
+        return { whose: undefined, text: about(named(event.to), 'に', `${event.amount}バトルダメージ`) }
       case 'バトルが終わった':
         // 勝敗はここでは言わない。決まったのはバトル終了ステップの始めである（#160）。
         return separator('===', undefined, 'バトル終了')
@@ -2137,9 +2137,9 @@ function instructionLine(
       return line === undefined ? OMITTED : withSubject(line, controller, whose)
     }
     case 'プレイヤーにダメージを与える':
-      return `${whose(instruction.player)}にダメージ${instruction.amount}`
+      return `${whose(instruction.player)}に${instruction.amount}ダメージ`
     case 'ユニットにダメージを与える':
-      return about(named(instruction.card), 'に', `ダメージ${instruction.amount}`)
+      return about(named(instruction.card), 'に', `${instruction.amount}ダメージ`)
     case '向きを変える':
       return about(named(instruction.card), 'を', instruction.orientation)
     // カードのテキストと同じ、支配者の行動として言う（ADR-0076）。置いた先のゾーンのプレイヤーを、いつも言う。
@@ -2533,7 +2533,7 @@ function groupedText(board: WirePerspective, instruction: LoggedInstruction, car
   const subject = groupSubject(board, cards, area)
   switch (instruction.kind) {
     case 'ユニットにダメージを与える':
-      return `${subject}にダメージ${instruction.amount}`
+      return `${subject}に${instruction.amount}ダメージ`
     case '破壊する':
       return `${subject}を破壊した`
     case '向きを変える':

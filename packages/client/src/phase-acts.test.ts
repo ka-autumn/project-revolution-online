@@ -208,8 +208,8 @@ describe('「希望」の解決（総合ルール 第3部 第19章 1）', () => 
     expect(bands(1050)).toEqual(['希望！'])
     expect(animationAt(timeline, 1050).actedCards).toEqual(new Map([[101, '置いた']]))
     // 効果のダメージは 1.5 秒ずつ。最後の帯が 0.25 秒で消えてから裏返す。
-    expect(bands(2050)).toEqual(['希望！', '相手にダメージ100'])
-    expect(bands(3550)).toEqual(['相手にダメージ100', '相手にダメージ200'])
+    expect(bands(2050)).toEqual(['希望！', '相手に100ダメージ'])
+    expect(bands(3550)).toEqual(['相手に100ダメージ', '相手に200ダメージ'])
     expect(animationAt(timeline, 5299).actedCards).toEqual(new Map([[101, '置いた']]))
     expect(actAt(timeline, 5299)).toBeUndefined()
     expect(actAt(timeline, 5300)).toBe('裏返す')
@@ -302,7 +302,7 @@ describe('動きを付けない途中の盤面', () => {
     const boards = lines.map((_, at) => ({ ...withEvents(before, ...resolved('プレイ', ...lines.slice(0, at + 1))), damage: { 先攻: 600 + at, 後攻: 0 } }))
     const timeline = playing(before, [{ ...arrivalOf(before, ...boards), eventBreaks: undefined }])
 
-    expect(animationAt(timeline, 0).cutIns.map(({ view }) => view.lines)).toEqual([lines.map(({ amount }) => `自分にダメージ${amount}`)])
+    expect(animationAt(timeline, 0).cutIns.map(({ view }) => view.lines)).toEqual([lines.map(({ amount }) => `自分に${amount}ダメージ`)])
     expect(animationAt(timeline, 0)).toMatchObject({ board: boards.at(-1), bands: [] })
     expect(animationAt(timeline, 1999).cutIns).toHaveLength(1)
     expect(animationAt(timeline, 2000)).toMatchObject({ caughtUp: true, cutIns: [] })

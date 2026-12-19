@@ -1234,7 +1234,7 @@ describe('操作ログ', () => {
     })
 
     expect(logLines(board)).toEqual([
-      { kind: 'できごと', whose: '相手', text: 'テスト・置いてあるにダメージ500', depth: 0 },
+      { kind: 'できごと', whose: '相手', text: 'テスト・置いてあるに500ダメージ', depth: 0 },
     ])
   })
 
@@ -2042,7 +2042,7 @@ describe('操作ログ', () => {
     it('回復ステップで回復した量が出る', () => {
       const board = withLog({ kind: 'ダメージを回復した', player: '後攻', amount: 2000 })
 
-      expect(logLines(board)).toEqual([{ kind: 'できごと', whose: '相手', text: 'ダメージ2000を回復した', depth: 0 }])
+      expect(logLines(board)).toEqual([{ kind: 'できごと', whose: '相手', text: '2000ダメージを回復した', depth: 0 }])
     })
 
     /** 効果によるドロー（総合ルール 第2部 第21章 1-5）も、枚数と名指しの出し方は同じ。 */
@@ -2292,7 +2292,7 @@ describe('操作ログ', () => {
         { kind: 'ダメージを受けた', player: '後攻', amount: 2 },
       )
 
-      expect(texts(board)).toEqual(['ダメージ2を受けた', '（表示できないログ）', 'ダメージ1を受けた'])
+      expect(texts(board)).toEqual(['2ダメージを受けた', '（表示できないログ）', '1ダメージを受けた'])
     })
 
     /** できごとの種類は読めても、中の命令の種類を知らないことがある。同じ行にする。 */
@@ -2629,7 +2629,7 @@ describe('操作ログのまとめ', () => {
         instruct({ kind: 'ユニットにダメージを与える', card: 'B', amount: 3000 }),
       )
 
-      expect(texts(board)).toEqual(['誘発：テスト・A', 'テスト・Aを自分の手札に加えた', 'テスト・Bにダメージ3000'])
+      expect(texts(board)).toEqual(['誘発：テスト・A', 'テスト・Aを自分の手札に加えた', 'テスト・Bに3000ダメージ'])
     })
 
     it('カードとスクエアを選んで、そのカードをそのスクエアへ置くなら、置く行だけになる', () => {
@@ -2955,7 +2955,7 @@ describe('操作ログのまとめ', () => {
 
       expect(linesOf(board)).toEqual([
         ['自分', 'テスト・Eをフリーズし、テスト・Sをプレイした'],
-        ['自分', 'テスト・Bにダメージ4000'],
+        ['自分', 'テスト・Bに4000ダメージ'],
       ])
     })
 
@@ -2964,7 +2964,7 @@ describe('操作ログのまとめ', () => {
 
       expect(linesOf(board)).toEqual([
         ['相手', 'テスト・Eをフリーズし、テスト・Sをプレイした'],
-        ['相手', 'テスト・Bにダメージ4000'],
+        ['相手', 'テスト・Bに4000ダメージ'],
       ])
     })
 
@@ -2975,7 +2975,7 @@ describe('操作ログのまとめ', () => {
 
       expect(linesOf(board)).toEqual([
         ['相手', 'カードをプレイした'],
-        ['相手', 'テスト・Bにダメージ4000'],
+        ['相手', 'テスト・Bに4000ダメージ'],
       ])
     })
 
@@ -2995,7 +2995,7 @@ describe('操作ログのまとめ', () => {
 
       expect(linesOf(board)).toEqual([
         ['自分', line],
-        ['自分', 'テスト・Bにダメージ4000'],
+        ['自分', 'テスト・Bに4000ダメージ'],
       ])
     })
 
@@ -3039,7 +3039,7 @@ describe('操作ログのまとめ', () => {
 
       expect(linesOf(board)).toEqual([
         ['自分', 'テスト・Sをプレイした'],
-        ['自分', 'テスト・Bにダメージ4000'],
+        ['自分', 'テスト・Bに4000ダメージ'],
         ['自分', 'プレイ：テスト・S'],
       ])
     })
@@ -3049,7 +3049,7 @@ describe('操作ログのまとめ', () => {
 
       expect(linesOf(board)).toEqual([
         ['自分', `${via}：テスト・A`],
-        ['自分', 'テスト・Bにダメージ4000'],
+        ['自分', 'テスト・Bに4000ダメージ'],
       ])
     })
 
@@ -3059,7 +3059,7 @@ describe('操作ログのまとめ', () => {
 
       expect(linesOf(board)).toEqual([
         ['自分', 'テスト・Sをプレイした'],
-        ['自分', 'テスト・Bにダメージ4000'],
+        ['自分', 'テスト・Bに4000ダメージ'],
       ])
     })
 
@@ -3077,7 +3077,7 @@ describe('操作ログのまとめ', () => {
       const board = seenBy('先攻')
       const fresh = logged([cost, act('カードをプレイする', 'S'), resolve('プレイ', 'S'), damage])
 
-      expect(cutInViews(board, fresh)).toEqual([{ whose: '自分', heading: 'テスト・Sをプレイ！', lines: ['テスト・Bにダメージ4000'] }])
+      expect(cutInViews(board, fresh)).toEqual([{ whose: '自分', heading: 'テスト・Sをプレイ！', lines: ['テスト・Bに4000ダメージ'] }])
     })
   })
 })
@@ -3136,7 +3136,7 @@ describe('カットイン', () => {
       { kind: '命令を実行した', controller: '先攻', instruction: { kind: 'プレイヤーにダメージを与える', player: '後攻', amount: 500 } },
     ]
 
-    expect(cutInViews(board, logged(fresh))[0]?.lines).toEqual([`${NAME}を破壊した`, '相手にダメージ500'])
+    expect(cutInViews(board, logged(fresh))[0]?.lines).toEqual([`${NAME}を破壊した`, '相手に500ダメージ'])
   })
 
   // ADR-0064。選んだカードを、同じ解決の中の後の命令が名指しするなら、選んだ行は並べない。
