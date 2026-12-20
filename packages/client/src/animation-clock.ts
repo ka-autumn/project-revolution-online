@@ -1,5 +1,5 @@
 import type { Orientation, Phase, Player, TrackingId, WireEventBreak, WireLoggedEvent, WirePerspective } from '@revolution/engine'
-import { fallenBoardAt, fallingDiscardsOf, withBattleStep, zoomOf } from './battle-acts.js'
+import { fallenBoardAt, fallingDiscardsOf, isBattleAct, withBattleStep, zoomOf } from './battle-acts.js'
 import { continuedDraws, drawEndsAt, drawsOf, shownDrawsAt } from './card-draw.js'
 import type { ShownDraw, TimedDraw } from './card-draw.js'
 import { isCountedOnPhone, orientedCardsOf, withOrientations } from './card-orientation.js'
@@ -19,6 +19,9 @@ import {
   withDamage,
 } from './phase-acts.js'
 import type { ActedCard, PlayerEffect, SceneAct, ShownAct } from './phase-acts.js'
+import type { BattleAct } from './battle-acts.js'
+import { BAND_MS, bandLeavingMs, burnStateAt, effectScenesOf, withStatsBefore } from './effect-acts.js'
+import type { EffectBand, StatChange } from './effect-acts.js'
 import { cutInViews, nameOf, namesIn } from './view-model.js'
 import type { CutInView } from './view-model.js'
 
@@ -94,6 +97,11 @@ export interface Scene {
    * 同じ見え方にする。今のサーバは、入り直した時にも空の並びを送るので、こうならない。
    */
   readonly unstaged?: boolean | undefined
+  /**
+   * 効果の結果がバトルの外のカードに起きるので挟んだ、拡大をやめる・拡大に戻る場面か。盤面を選ぶ選択に答えた後の
+   * 続き（`aside`）では、もう拡大をやめているので、挟まない。
+   */
+  readonly inEffect?: boolean | undefined
 }
 
 /** 時刻を決定した場面。`serial` は、表示する要素を場面ごとに別にするための通し番号。 */
@@ -139,6 +147,11 @@ export interface AnimationTimeline {
   readonly draws: readonly TimedDraw[]
   /** 次の場面に振る通し番号。 */
   readonly nextSerial: number
+  /**
+   * 最後に届いた盤面と、それを受け取る前の並び（`receiveBoards`）。続いて「選んでほしい」が届いた時に、まだ確定していない
+   * 選択の帯を除いて、同じ時刻で組み立て直すのに使う（`awaitChoice`）。演出を打ち切ったら持たない。
+   */
+  readonly lastArrival?: { readonly timeline: AnimationTimeline; readonly arrival: BoardArrival; readonly now: number; readonly options: ArrivalOptions } | undefined
 }
 
 /** 盤面がまだ届いていない並び。席についた時（入り直しを含む）もここから始める。 */
@@ -151,6 +164,11 @@ export interface ArrivalOptions {
    * 見せる（仕様書の「バトル」）。
    */
   readonly aside?: boolean
+  /**
+   * 届いた盤面の続きで、選択に答えるのを待っているか（「選んでほしい」が届いた）。真なら、最後の解決の中の選んだ行は、
+   * まだ確定していない（「ひとつ戻る」で取り消せる）ので、結果の帯にしない（ADR-0064）。
+   */
+  readonly choosing?: boolean
 }
 
 /**
@@ -186,7 +204,8 @@ export function latestBoardOf(timeline: AnimationTimeline): WirePerspective | un
  *
  * 入り直した時は、サーバが起点をその時点のログの件数にして送るので、場面に見出しが無くなり、すぐに表示される。
  */
-export function receiveBoards(timeline: AnimationTimeline, arrival: BoardArrival, now: number, { aside = false }: ArrivalOptions = {}): AnimationTimeline {
+export function receiveBoards(timeline: AnimationTimeline, arrival: BoardArrival, now: number, options: ArrivalOptions = {}): AnimationTimeline {
+  const { aside = false, choosing = false } = options
   const board = arrival.perspective
   const previous = latestBoardOf(timeline)
   const { animateFrom } = arrival
@@ -195,11 +214,14 @@ export function receiveBoards(timeline: AnimationTimeline, arrival: BoardArrival
     return shownAtOnce(timeline, board, now, unstaged)
   }
 
-  const arrived = arrivingScenes(previous, arrival, Math.max(previous?.log.length ?? 0, animateFrom))
+  const arrived = arrivingScenes(previous, arrival, Math.max(previous?.log.length ?? 0, animateFrom), choosing)
   const arriving = unstaged ? arrived.map((scene) => ({ ...scene, unstaged })) : arrived
   // 拡大をやめていた時は、届いた分を見せ終えるまで拡大をやめたままにして、バトルが続いていれば拡大に戻る。
   const scenes: readonly FrameScene[] = aside
-    ? [...arriving.map((scene) => ({ ...scene, aside: true })), ...(isInBattle(board) && !unstaged ? [actScene({ kind: '拡大に戻る' }, board, board)] : [])]
+    ? [
+        ...arriving.filter((scene) => scene.inEffect !== true).map((scene) => ({ ...scene, aside: true })),
+        ...(isInBattle(board) && !unstaged ? [actScene({ kind: '拡大に戻る' }, board, board)] : []),
+      ]
     : arriving
 
   const kept = withoutFinished(timeline.scenes, now)
@@ -221,7 +243,18 @@ export function receiveBoards(timeline: AnimationTimeline, arrival: BoardArrival
     startsAt += scene.durationMs
   }
 
-  return { scenes: timed, rotations, draws, nextSerial: serial }
+  return { scenes: timed, rotations, draws, nextSerial: serial, lastArrival: { timeline: { ...timeline, lastArrival: undefined }, arrival, now, options } }
+}
+
+/**
+ * 「選んでほしい」が届いた時の並び。直前に届いた盤面を、選択を待っているものとして、同じ時刻で組み立て直す。まだ確定して
+ * いない選択の帯（「ひとつ戻る」で取り消せる）を見せないためである（ADR-0064）。盤面のメッセージは「選んでほしい」より
+ * 先に届くので、受け取った時点では、選択が続くかが分からない。
+ */
+export function awaitChoice(timeline: AnimationTimeline): AnimationTimeline {
+  const arrived = timeline.lastArrival
+  if (arrived === undefined || arrived.options.choosing === true) return timeline
+  return receiveBoards(arrived.timeline, arrived.arrival, arrived.now, { ...arrived.options, choosing: true })
 }
 
 /**
@@ -234,7 +267,7 @@ export function receiveBoards(timeline: AnimationTimeline, arrival: BoardArrival
  * 動きを付けない範囲は、途中の盤面が何枚あっても分けない。効果のカットインを命令ごとに分けず、これまでと同じ長さで
  * 見せるためである。
  */
-function arrivingScenes(previous: WirePerspective | undefined, { perspective, phaseBreaks = [], eventBreaks }: BoardArrival, from: number): readonly FrameScene[] {
+function arrivingScenes(previous: WirePerspective | undefined, { perspective, phaseBreaks = [], eventBreaks }: BoardArrival, from: number, choosing: boolean): readonly FrameScene[] {
   // 見せたログより前の時点の盤面は、もう表示した後なので並べない。最後の盤面は必ず並べる。
   const frames = [...phaseBreaks.filter(({ log }) => log.length > from), perspective]
   const recorded = [...(eventBreaks ?? []).map((each) => eventBoardOf(each, perspective)), ...frames]
@@ -252,6 +285,20 @@ function arrivingScenes(previous: WirePerspective | undefined, { perspective, ph
     for (const range of ranges) {
       const last = range === ranges.at(-1)
       const board = last ? frame : (recorded.filter((each) => each.log.length > (before?.log.length ?? 0) && each.log.length <= range.to).at(-1) ?? before ?? frame)
+      if (range.kind === '効果') {
+        // 結果の帯の盤面は、その帯が言うできごとまでに書き留めた、最も新しい盤面。ログは、帯が言うできごとまで伸ばす。
+        const shownFrom = before?.log.length ?? 0
+        const boardAt = (logLength: number): WirePerspective => {
+          const found = last && logLength >= range.to ? frame : (recorded.filter((each) => each.log.length > shownFrom && each.log.length <= logLength).at(-1) ?? before ?? frame)
+          return found.log.length >= logLength ? found : { ...found, log: log.slice(0, logLength), namedInLog: perspective.namedInLog }
+        }
+        // 選択を待っているのは、届いたログの最後まで続く解決だけである。
+        const awaiting = choosing && last && range.to === log.length
+        const effect = effectSceneList(effectScenesOf(log, range.from, range.to, before ?? boardAt(range.from), boardAt, { choosing: awaiting }), before ?? board)
+        scenes.push(...effect)
+        before = effect.at(-1)?.board ?? before
+        continue
+      }
       const act = actOf(range, log, before ?? board, board)
       const segment = log.slice(range.from, range.to)
       const shown = act === undefined ? scenesOfFrame(board, range.kind === 'ほか' ? segment : []) : actScenes(act, before ?? board, board)
@@ -272,6 +319,39 @@ function arrivingScenes(previous: WirePerspective | undefined, { perspective, ph
  */
 function eventBoardOf({ logLength, ...board }: WireEventBreak, { log, namedInLog }: WirePerspective): WirePerspective {
   return { ...board, log: log.slice(0, logLength), namedInLog }
+}
+
+/**
+ * 効果の範囲の場面（仕様書の「効果の帯と結果の帯」）。効果の帯、結果の帯を 1 本ずつ、最後に倒れたユニットを捨札へ
+ * 動かす場面か、帯が消えるのを待つ場面を並べる。
+ *
+ * バトルの途中で、結果がバトルしているユニット以外のスクエアのカードに起きる時は、効果の帯は拡大したまま見せ、結果の帯の
+ * 前に拡大をやめて、見せ終えたら拡大に戻る（仕様書の「バトル」）。結果の帯の場面は、それぞれが言うできごとから、
+ * 引いたカードを動かす。
+ */
+function effectSceneList({ steps, falls, last, outsideBattle }: ReturnType<typeof effectScenesOf>, start: WirePerspective): readonly FrameScene[] {
+  if (steps.length === 0 && falls.length === 0) return [{ board: last, durationMs: 0, headings: [], cutIns: [], arrivingFrom: { before: start, segment: [] } }]
+
+  const zoomedOut = outsideBattle && isInBattle(steps[0]?.before ?? start)
+  const scenes: FrameScene[] = []
+  steps.forEach(({ act, before, board, segment }, at) => {
+    if (zoomedOut && act.kind === '結果の帯' && (at === 0 || steps[at - 1]!.act.kind === '効果の帯')) {
+      scenes.push({ ...actScene({ kind: '拡大をやめる' }, before, before), inEffect: true })
+    }
+    const aside = zoomedOut && act.kind === '結果の帯'
+    scenes.push({ ...actScene(act, before, board), arrivingFrom: { before, segment }, ...(aside ? { aside } : {}) })
+  })
+  const aside = zoomedOut ? { aside: true } : {}
+  for (const fall of falls) {
+    const act = { kind: '捨札へ動く', falls: fall.falls, zeroed: fall.zeroed } as const
+    scenes.push({ ...actScene(act, fall.before, fall.board), arrivingFrom: { before: fall.before, segment: fall.segment }, ...aside })
+  }
+  if (falls.length === 0) {
+    // 最後の帯が消えるのを待つ。
+    scenes.push({ board: last, durationMs: BAND_MS.fade, headings: [], cutIns: [], ...aside })
+  }
+  if (zoomedOut) scenes.push({ ...actScene({ kind: '拡大に戻る' }, last, last), inEffect: true })
+  return scenes
 }
 
 /** スマッシュ・判定・バトルの動き 1 つ分の場面。 */
@@ -408,7 +488,10 @@ function shownAtOnce(timeline: AnimationTimeline, board: WirePerspective, now: n
 /** 終わった場面を捨てる。今表示している盤面の場面（終わった場面のうち最後のもの）は残す。 */
 function withoutFinished(scenes: readonly TimedScene[], now: number): readonly TimedScene[] {
   const current = currentIndex(scenes, now)
-  return current <= 0 ? scenes : scenes.slice(current)
+  // 前の帯が上へ動きながら消えている間は、その帯の場面も残す（`bandsAt`）。
+  let keep = current
+  for (let previous = scenes[keep - 1]; previous?.act !== undefined && isBandAct(previous.act) && previous.startsAt + previous.durationMs + BAND_MS.push > now; previous = scenes[keep - 1]) keep -= 1
+  return keep <= 0 ? scenes : scenes.slice(keep)
 }
 
 /** 今の時刻に表示する場面の位置。始まった場面のうち最後のもの。まだどれも始まっていなければ 0。 */
@@ -543,6 +626,24 @@ export interface ShownHeading {
   readonly lifetime: number
 }
 
+/**
+ * 表示している効果の帯・結果の帯 1 本（仕様書の「効果の帯と結果の帯」）。時刻は、どれも時計の時刻である。位置と動きは、
+ * 描くたびに `band-motion.ts` が計算する。
+ */
+export interface ShownBand {
+  /** 場面ごとに別の値。 */
+  readonly key: string
+  readonly band: EffectBand
+  /** 表示し始めた時刻。 */
+  readonly from: number
+  /** 消え始める時刻。 */
+  readonly leavesAt: number
+  /** 前の帯を押し上げて、下から入るか。最初の帯は、その場でフェードで入る。 */
+  readonly pushesIn: boolean
+  /** 次の帯に押し上げられて消えるか。最後の帯は、動かずにフェードで消える。 */
+  readonly pushedOut: boolean
+}
+
 /** 表示しているカットイン 1 つ。 */
 export interface ShownCutIn {
   readonly key: string
@@ -564,6 +665,8 @@ export interface AnimationFrame {
   readonly draws: readonly ShownDraw[]
   readonly headings: readonly ShownHeading[]
   readonly cutIns: readonly ShownCutIn[]
+  /** 効果の帯と結果の帯。前の帯が消えている間は、2 本になる。 */
+  readonly bands: readonly ShownBand[]
   /** 今の場面の中の動き。無ければ `undefined`。 */
   readonly act: ShownAct | undefined
   /**
@@ -610,6 +713,7 @@ export function animationAt(timeline: AnimationTimeline, now: number, options: T
       draws: [],
       headings: [],
       cutIns: [],
+      bands: [],
       act: undefined,
       battleZoom: 0,
       battleStaged: false,
@@ -660,11 +764,18 @@ export function animationAt(timeline: AnimationTimeline, now: number, options: T
       ? withBattleStep(before, act.step)
       : before
   // 捨札へ動いている間は、着いたユニットから捨札に置く。
-  const arrived = act?.kind === '捨札へ動く' ? fallenBoardAt(act, elapsed, reducedMotion, scene.before ?? scene.board, scene.board) : switched
-  const damaged = state?.damage === undefined ? arrived : withDamage(arrived, state.damage.player, state.damage.value)
+  const falling = act?.kind === '捨札へ動く' ? act : act?.kind === '結果の帯' && act.result.kind === '捨札へ' ? act.result : undefined
+  const arrived = falling !== undefined ? fallenBoardAt(falling, elapsed, reducedMotion, scene.before ?? scene.board, scene.board) : switched
+  const burn = act?.kind === '結果の帯' ? burnStateAt(act, elapsed, reducedMotion) : undefined
+  const damage = state?.damage ?? (burn?.hidden === true ? { player: burn.player, value: burn.from } : undefined)
+  const counted = state?.counting === undefined ? arrived : withStatsBefore(arrived, state.counting)
+  const damaged = damage === undefined ? counted : withDamage(counted, damage.player, damage.value)
   const actedCards = new Map<TrackingId, ActedCard>(placedCardsOf(arrived).map((id) => [id, '置いた']))
   if (state?.moving !== undefined) actedCards.set(state.moving, '動いている')
   for (const [id, falling] of state?.falling ?? []) actedCards.set(id, falling)
+  for (const [id, parts] of countingParts(state?.counting ?? [])) actedCards.set(id, parts)
+  const bands = bandsAt(scenes, index, now, reducedMotion)
+  const playerEffect = state?.player ?? (burn === undefined ? undefined : { player: burn.player, effect: { glow: burn.glow ? 'ダメージ' as const : undefined, number: burn.hidden ? '隠す' as const : undefined } })
 
   // 次に変化する時刻: この場面の中で見出しが出入りする時刻、この場面の終わり、次の場面の始まり、カードの向きが
   // 変化する時刻、引いたカードが動き始める・着く・光り終わる時刻、場面の中の動きで要素が出入りする時刻のうち、最も早いもの。
@@ -675,6 +786,7 @@ export function animationAt(timeline: AnimationTimeline, now: number, options: T
     ...turning.changesAt,
     ...drawing.changesAt,
     ...(scene.act === undefined ? [] : actChangesAt(scene.act, reducedMotion).map((at) => scene.startsAt + at)),
+    ...bands.map(({ leavesAt, pushedOut }) => leavesAt + bandLeavingMs(pushedOut, reducedMotion)),
   ].filter((at) => at > now)
   const isLast = index === scenes.length - 1
   const battleZoom = battleZoomOf(scene, act, elapsed, reducedMotion)
@@ -686,6 +798,7 @@ export function animationAt(timeline: AnimationTimeline, now: number, options: T
     draws: drawing.draws,
     headings,
     cutIns,
+    bands,
     act:
       act === undefined
         ? undefined
@@ -694,12 +807,46 @@ export function animationAt(timeline: AnimationTimeline, now: number, options: T
     battleStaged: battleZoom > 0 || act?.kind === '拡大に戻る' || (act?.kind === 'バトルの開始' && scene.aside !== true),
     battleUnstaged: scene.unstaged === true,
     actedCards,
-    playerEffects: new Map(state?.player === undefined ? [] : [[state.player.player, state.player.effect]]),
+    playerEffects: new Map(playerEffect === undefined ? [] : [[playerEffect.player, playerEffect.effect]]),
     // 回っているカードと引いたカードは条件に含めない。見出しのある場面の分は場面の中で終わり、それ以外は操作を
     // 待たせない。
     caughtUp: isLast && !playing && elapsed >= 0,
     nextChangeAt: ahead.length === 0 ? undefined : Math.min(...ahead),
   }
+}
+
+/** 効果の帯・結果の帯の場面か。 */
+const isBandAct = (act: SceneAct): boolean => act.kind === '効果の帯' || act.kind === '結果の帯'
+
+
+/**
+ * 表示している効果の帯・結果の帯（仕様書の「効果の帯と結果の帯」）。帯は、その場面の始めから、次の帯に押し上げられて
+ * 消えるか、動かずに消えるまで表示する。次の帯が、前の帯の場面が終わるのと同時に始まる時だけ、押し上げる。選択を
+ * 待った後の帯は、続けて見せないので、その場でフェードで入る。
+ */
+function bandsAt(scenes: readonly TimedScene[], index: number, now: number, reducedMotion: boolean): readonly ShownBand[] {
+  const contiguous = (first: TimedScene | undefined, second: TimedScene | undefined): boolean =>
+    first?.act !== undefined && second?.act !== undefined && isBandAct(first.act) && isBandAct(second.act) && first.startsAt + first.durationMs === second.startsAt
+  const bands: ShownBand[] = []
+  for (let at = Math.max(0, index - 2); at <= index; at += 1) {
+    const scene = scenes[at]!
+    if (scene.act === undefined || (scene.act.kind !== '効果の帯' && scene.act.kind !== '結果の帯')) continue
+    const leavesAt = scene.startsAt + scene.durationMs
+    const pushedOut = contiguous(scene, scenes[at + 1])
+    if (now < scene.startsAt || now >= leavesAt + bandLeavingMs(pushedOut, reducedMotion)) continue
+    bands.push({ key: `${scene.serial}`, band: scene.act.band, from: scene.startsAt, leavesAt, pushesIn: contiguous(scenes[at - 1], scene), pushedOut })
+  }
+  return bands
+}
+
+/** 数え上げている BP・SP を、カードごとの状態にする。 */
+function countingParts(changes: readonly StatChange[]): ReadonlyMap<TrackingId, ActedCard> {
+  const parts = new Map<TrackingId, Set<'bp' | 'sp'>>()
+  for (const { trackingId, part } of changes) {
+    if (trackingId === undefined) continue
+    parts.set(trackingId, new Set([...(parts.get(trackingId) ?? []), part]))
+  }
+  return new Map([...parts].map(([id, each]) => [id, each.size === 2 ? 'BPとSPを数えている' : each.has('bp') ? 'BPを数えている' : 'SPを数えている']))
 }
 
 /**
@@ -709,7 +856,7 @@ export function animationAt(timeline: AnimationTimeline, now: number, options: T
  */
 function battleZoomOf(scene: Scene, act: SceneAct | undefined, elapsed: number, reducedMotion: boolean): number {
   if (scene.unstaged === true) return 0
-  const moving = act === undefined || act.kind === 'スマッシュ' || act.kind === '判定の開始' || act.kind === 'めくる' || act.kind === '裏返す' || act.kind === '判定の終了' ? undefined : zoomOf(act, elapsed, reducedMotion)
+  const moving = act === undefined || !isBattleAct(act) ? undefined : zoomOf(act, elapsed, reducedMotion)
   if (moving !== undefined && (scene.aside !== true || act?.kind === '拡大に戻る')) return moving
   if (scene.aside === true || act?.kind === '判定の終了') return 0
   // 盤面を切り替える前（判定の開始の回復の前など）も、場面の盤面で決定する。判定の開始と一緒に拡大へ戻らないためである。

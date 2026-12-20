@@ -15,7 +15,7 @@ import {
 } from './act-test-support.js'
 import { NO_TIMELINE, animationAt, receiveBoards, skipAnimations } from './animation-clock.js'
 import type { AnimationTimeline, BoardArrival } from './animation-clock.js'
-import { battleStepLabel, fallDelays } from './battle-acts.js'
+import { battleStepLabel, fallDelays, isBattleAct } from './battle-acts.js'
 import { movingSpansOf } from './phase-acts.js'
 import { emptyBoard, instance, unitFace } from './test-support.js'
 
@@ -332,15 +332,15 @@ describe('バトル終了ステップでルールで捨札に置かれるユニ�
     expect(actsOf(timeline)).toContain('捨札へ動く')
   })
 
-  it('効果の後のルールの捨札は、今までどおり動かさず、カットインの間に最新の盤面に追いつく', () => {
+  it('効果の後のルールの捨札は、効果の帯を見せてから、暗くして捨札へ動かす（総合ルール 第4部 第14章 2）', () => {
     const before = battleStepped(battleStarted(duel(), OWN, ENEMY), '第２バトルステップ')
     const resolved = withEvents(before, { kind: '能力を解決した', controller: '先攻', source: undefined, via: '発動' } as never)
     const discarded = ruleDiscarded(resolved, [ENEMY.id])
     const timeline = playing(before, inMessages(before, [[resolved, discarded]]))
 
-    expect(actsOf(timeline)).not.toContain('捨札へ動く')
-    // 場面の始めから、捨札に置いた後の盤面を表示し、場面が終わったら追いついている。
-    expect(animationAt(timeline, 0).board!.squares.flat().map(({ id }) => id)).not.toContain(ENEMY.id)
+    expect(actsOf(timeline).filter((kind) => kind !== undefined)).toEqual(['効果の帯', '捨札へ動く'])
+    // 効果の帯の間は、まだスクエアにいる。
+    expect(animationAt(timeline, 999).board!.squares.flat().map(({ id }) => id)).toContain(ENEMY.id)
     const ends = Math.max(...timeline.scenes.map(({ startsAt, durationMs }) => startsAt + durationMs))
     expect(animationAt(timeline, ends)).toMatchObject({ caughtUp: true, board: discarded })
   })
@@ -497,5 +497,14 @@ describe('手順の帯のステップの名前', () => {
   it('全角の数字を半角にする', () => {
     expect(battleStepLabel('第１ダメージステップ')).toBe('第1ダメージステップ')
     expect(battleStepLabel('バトル終了ステップ')).toBe('バトル終了ステップ')
+  })
+})
+
+describe('バトルの動きの判定', () => {
+  it('拡大の進み具合を計算する側と動きを塗る側が使う判定は、バトルの動きの 8 種類だけを、バトルの動きとする', () => {
+    const battle = ['バトルの開始', 'バトルのステップ', 'バトルダメージ', 'バトルダメージなし', '捨札へ動く', 'バトルの終了', '拡大をやめる', '拡大に戻る']
+    const others = ['スマッシュ', '判定の開始', 'めくる', '裏返す', '判定の終了', '効果の帯', '結果の帯']
+    expect(battle.filter((kind) => isBattleAct({ kind }))).toEqual(battle)
+    expect(others.filter((kind) => isBattleAct({ kind }))).toEqual([])
   })
 })

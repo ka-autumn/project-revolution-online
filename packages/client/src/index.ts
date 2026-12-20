@@ -109,6 +109,7 @@ import {
   DECKS_PER_PAGE,
   boardView,
   lobbyView,
+  openGroupsWithin,
   opponentName,
   pagedOf,
   priorityReason,
@@ -118,7 +119,7 @@ import {
   zoneOf,
 } from './view-model.js'
 import type { HandRefusal, RoomTab } from './view-model.js'
-import { NO_TIMELINE, animationAt, isInBattle, latestBoardOf, receiveBoards, skipAnimations, withoutPendingReturn } from './animation-clock.js'
+import { NO_TIMELINE, animationAt, awaitChoice, isInBattle, latestBoardOf, receiveBoards, skipAnimations, withoutPendingReturn } from './animation-clock.js'
 import type { AnimationFrame, AnimationTimeline } from './animation-clock.js'
 import { closedByCancel, escapeTopLayer, focusBefore, identityOf, settleFocus, settleFocusAfterSkip } from './dialog-focus.js'
 import { PHONE_WIDTH_QUERY, initialPhone, isPhoneWidth, reducePhone, returnedToPhone, settlePhone, takePending, takeScroll } from './phone.js'
@@ -127,6 +128,7 @@ import { createNoticesFeed } from './notices-view.js'
 import type { NoticesAction, NoticesPending, NoticesState } from './notices-view.js'
 import { settlePhoneScroll } from './phone-scroll.js'
 import { createActMotion } from './act-motion.js'
+import { createBandMotion } from './band-motion.js'
 import { createBattleMotion } from './battle-motion.js'
 import { picksOnBoard } from './battle-stage.js'
 import { createDrawMotion } from './draw-motion.js'
@@ -300,6 +302,12 @@ interface Picking {
  * 何であっても（クリック・ボタンのどちらの操作のしかたでも）出るので、その状態を混ぜない。
  */
 interface DuelInteraction {
+  /**
+   * 操作ログで開いている、まとめの行のまとまり（対戦画面の仕様書の「操作ログの効果の行」）。まとめの行のログでの位置で
+   * 覚えるので、描き直しや新しい行の追加・入り直しをまたいで残る。ロビーに戻ると忘れる。
+   */
+  readonly logOpen: ReadonlySet<number>
+  readonly onToggleLogGroup: (key: number) => void
   /**
    * 開いている一覧（捨札・リムーブの中身を見る。スマートフォンでは、エネルギー・スマッシュの中身も）。
    * 無ければ何も開いていない。
@@ -1520,11 +1528,12 @@ function duelOf(
   // 演出・決着の層。決着は時計で消える演出とは別で、消えずに出続ける（`DuelOverlay`）。層の要素は、
   // 描き直しをまたいで残す（ADR-0080）。見出しとカットインは場面ごとの `key` で見分ける。
   const overlayNode: ComponentChild =
-    animation.headings.length > 0 || animation.cutIns.length > 0 || boardData.result !== undefined
+    animation.headings.length > 0 || animation.cutIns.length > 0 || animation.bands.length > 0 || boardData.result !== undefined
       ? h(DuelOverlay, {
           key: 'overlay',
           headings: animation.headings,
           cutIns: animation.cutIns,
+          bands: animation.bands,
           result: boardData.result,
           onLeave: leavesAfterResult ? lobby.onLeave : undefined,
         })
@@ -1553,6 +1562,7 @@ function duelOf(
         act: animation.act,
         actedCards: animation.actedCards,
         playerEffects: animation.playerEffects,
+        logFold: { open: duel.logOpen, onToggle: duel.onToggleLogGroup },
         battleStage: animation.battleStaged
           ? { live: !battleAway, look: choosingInBattle ? { away: lookingAway, onLook: duel.onLookAtBoard } : undefined }
           : undefined,
@@ -1746,11 +1756,14 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   const clock = (): number => performance.now()
   const drawMotion = createDrawMotion({ root, clock, isPhone: isPhoneWidth })
   const actMotion = createActMotion({ root, clock, isPhone: isPhoneWidth })
+  const bandMotion = createBandMotion({ root, clock, isPhone: isPhoneWidth, reducedMotion: prefersReducedMotion })
   const battleMotion = createBattleMotion({ root, clock, isPhone: isPhoneWidth, reducedMotion: prefersReducedMotion })
   /** 「盤面を見る」で拡大をやめているか（`DuelInteraction` の `battleAway`）。 */
   let battleLookAway = false
   /** バトル中に盤面を選ぶ選択に答えて、次に届く盤面を拡大をやめたまま見せるか。 */
   let answeredAside = false
+  /** 操作ログで開いている、まとめの行のまとまり（`DuelInteraction` の `logOpen`）。 */
+  let logOpen: ReadonlySet<number> = new Set()
   /** 最後に描いた画面で、画面の側の操作で拡大をやめていたか。 */
   let battleAwayDrawn = false
   /**
@@ -1847,6 +1860,13 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   }
 
   const duelInteraction = (): DuelInteraction => ({
+    logOpen,
+    onToggleLogGroup: (key) => {
+      const next = new Set(logOpen)
+      if (!next.delete(key)) next.add(key)
+      logOpen = next
+      redraw()
+    },
     viewingPile,
     onOpenPile: (player, zone) => {
       viewingPile = { player, zone }
@@ -2698,11 +2718,13 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       }
       // 引いたカードの位置と光を、今の時刻の状態にする。盤面の大きさを合わせた後に測る。
       drawMotion.show(animation.draws, animation.board?.viewer)
-      actMotion.show(animation.act, animation.board?.viewer)
-      // 拡大した枠は、場面が決定する進み具合を、塗るたびに時計から計算し直す。
+      // 拡大した枠は、場面が決定する進み具合を、塗るたびに時計から計算し直す。帯の位置は拡大した枠の位置から測るので、
+      // 枠を先に塗る。数値は、帯に重ならない所までずらすので、帯の後に塗る。
       const zoomOptions = { reducedMotion: prefersReducedMotion(), zonesAsCounts: isPhoneWidth() }
       const shownTimeline = timeline
       battleMotion.show((at) => animationAt(shownTimeline, at, zoomOptions).battleZoom, battleAwayDrawn)
+      bandMotion.show(animation.bands)
+      actMotion.show(animation.act, animation.board?.viewer)
       // 払う一覧を開いた直後は、押した方のゾーンの見出しが見える位置から出す。開き直したときは、前の位置へ戻す。
       if (payScroll !== undefined) {
         const top = payScroll
@@ -2860,6 +2882,11 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       // 開いている束が空になった時に閉じるのは、表示している盤面で決定する（`settleDuelView`）。
       // 席についた時（入り直しを含む）は、前の盤面の並びを持ち越さない。続いて届く盤面の演出の起点
       // （`animateFrom`）で、デュエルの始まりから見せるか、すぐに最新の盤面を表示するかが決まる（ADR-0080）。
+      // 開いたまとまりは、入り直しでは忘れず、ロビーに戻った時に忘れる。別のデュエルのログの位置を持ち越さないためである。
+      if (message.kind === 'ロビー') logOpen = new Set()
+      // 巻き戻した盤面が届いたら、巻き戻された位置のまとまりを閉じる。続く別の手で同じ位置にできたまとまりを、
+      // 勝手に開かないためである。
+      if (message.kind === '盤面') logOpen = openGroupsWithin(logOpen, message.perspective.log.length)
       if (message.kind === '席についた' || message.kind === 'ロビー') {
         timeline = NO_TIMELINE
         answeredAside = false
@@ -2867,6 +2894,11 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       }
       // 行える手が入れ替わったら、「盤面を見る」をやめて拡大に戻す。
       if (message.kind === '盤面' || message.kind === '選んでほしい') battleLookAway = false
+      // 効果の選択が届いたら、直前の盤面の演出から、まだ確定していない選択の帯を除く。答えは「ひとつ戻る」で取り消せる
+      // ので、選んだ行は、操作ログと同じく、確定するまで見せない（ADR-0064）。
+      if (message.kind === '選んでほしい' && session.stage.kind === '打っている' && isEffectChoice(message.choice)) {
+        timeline = awaitChoice(timeline)
+      }
       // バトル中に盤面を選ぶ選択が続いて届いたら、答えた後の「拡大に戻る」を取りやめ、盤面全体を見せたままにする。
       if (message.kind === '選んでほしい' && session.stage.kind === '打っている' && session.stage.board !== undefined) {
         const latest = session.stage.board
@@ -2974,10 +3006,15 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   const onResize = (): void => {
     if (isPhoneWidth()) settlePhoneBoard(root)
     drawMotion.repaint()
-    actMotion.repaint()
+    // 描き直しと同じく、拡大した枠 → 帯 → 数値の順に塗る。帯の位置は枠の位置から、数値の位置は帯の位置から測る。
     battleMotion.repaint()
+    bandMotion.repaint()
+    actMotion.repaint()
   }
   window.addEventListener('resize', onResize)
+  // 盤面を縦に送った時は、帯の場所（中央エリアと味方エリアの境目）を測り直す。送る要素は画面の幅で違うので、捕捉で受ける。
+  const onScroll = (): void => bandMotion.repaint()
+  document.addEventListener('scroll', onScroll, { capture: true, passive: true })
   // アドレスバーが出入りしても window の resize は届かないことがある。いま見えている高さ（visualViewport）の
   // 変わり方を見て、測り直す。
   window.visualViewport?.addEventListener('resize', onResize)
@@ -3002,10 +3039,12 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
     dropPayList()
     phoneQuery.removeEventListener('change', onPhoneWidthChange)
     window.removeEventListener('resize', onResize)
+    document.removeEventListener('scroll', onScroll, { capture: true })
     window.visualViewport?.removeEventListener('resize', onResize)
     stopWatchingControls()
     drawMotion.stop()
     actMotion.stop()
+    bandMotion.stop()
     battleMotion.stop()
     unwireFinger()
     window.removeEventListener('keydown', onKeyDown)

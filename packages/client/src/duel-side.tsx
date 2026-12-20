@@ -96,31 +96,68 @@ export function Phases({ phases, procedure }: { readonly phases: readonly PhaseV
  * （`lines` の並びは `view-model.ts` の `logLines` がすでに新しい順にしている）。行を見分ける値は、
  * 起きた順の番号（先頭が最後の番号）にする。新しい行が先頭に増えても、古い行は同じ要素のまま残る。
  */
-export function LogPanel({ lines, sheet }: {
+export function LogPanel({ lines, sheet, fold }: {
   readonly lines: BoardView['log']
   /** スマートフォンで、シートとして開いている時の閉じる動き。 */
   readonly sheet?: { readonly onClose: () => void } | undefined
+  /**
+   * まとめの行の開閉（仕様書の「操作ログの効果の行」）。開いているまとまりは画面の側が覚え（`index.ts`）、描き直しや
+   * 新しい行の追加をまたいで残す。渡さなければ、どのまとまりも閉じたまま開閉できない。
+   */
+  readonly fold?: { readonly open: ReadonlySet<number>; readonly onToggle: (key: number) => void } | undefined
 }) {
+  // まとめの行ごとの、開閉する 1 体ずつの行の ID。まとめの行ごとに全部の行をたどらないよう、1 度だけ集計する。
+  const memberIds = new Map<number, string[]>()
+  lines.forEach((line, i) => {
+    if (line.fold?.role !== '1体') return
+    const ids = memberIds.get(line.fold.key) ?? []
+    ids.push(`log-fold-${line.fold.key}-${lines.length - i}`)
+    memberIds.set(line.fold.key, ids)
+  })
   return (
     <section class={sheet === undefined ? 'log' : 'log phone-sheet--open'} {...(sheet === undefined ? {} : phoneSheetAttributes('ログ'))}>
       <h2 class="log__title">{`操作ログ（${lines.length}）`}</h2>
       <ol class="log__list" reversed>
-        {lines.map((line, i) => (
-          <li
-            key={lines.length - i}
-            // 区切りの行は、進行の切れ目として中央寄せの見た目にする（ADR-0027）。誰のものかは
-            // whose のクラスと重ねて付く——区切りの中にも「自分の第2ターン終了」のように持ち主はいる。
-            class={`log__item${line.whose === undefined ? '' : ` log__item--${line.whose}`}${line.kind === '区切り' ? ' log__item--区切り' : ''}`}
-            // 入れ子になった手順の中を字下げする（#133）。深さに上限が無いので、深さごとの
-            // クラスを並べるかわりに数として渡す（`style.css` の `.log__item`）。
-            style={{ '--log-depth': String(line.depth) }}
-          >
-            {/* 誰のできごとかを色だけで区別させない。文字でも表示する。区切りの行は文の中で言っている
-                （`view-model.ts` の `separator`）ので、重ねて添えない。 */}
-            {line.whose !== undefined && line.kind === 'できごと' && <span class="log__whose">{line.whose}</span>}
-            <span class="log__text">{line.text}</span>
-          </li>
-        ))}
+        {lines.map((line, i) => {
+          const whose = line.whose !== undefined && line.kind === 'できごと' && <span class="log__whose">{line.whose}</span>
+          const open = line.fold !== undefined && fold?.open.has(line.fold.key) === true
+          return (
+            <li
+              key={lines.length - i}
+              id={line.fold?.role === '1体' ? `log-fold-${line.fold.key}-${lines.length - i}` : undefined}
+              // 区切りの行は、進行の切れ目として中央寄せの見た目にする（ADR-0027）。誰のものかは
+              // whose のクラスと重ねて付く——区切りの中にも「自分の第2ターン終了」のように持ち主はいる。
+              class={`log__item${line.whose === undefined ? '' : ` log__item--${line.whose}`}${line.kind === '区切り' ? ' log__item--区切り' : ''}${line.fold === undefined ? '' : ` log__item--${line.fold.role}`}`}
+              // 入れ子になった手順の中を字下げする（#133）。深さに上限が無いので、深さごとの
+              // クラスを並べるかわりに数として渡す（`style.css` の `.log__item`）。
+              style={{ '--log-depth': String(line.depth) }}
+              // まとまりの 1 体ずつの行は、まとめの行を開いている間だけ表示する。
+              hidden={line.fold?.role === '1体' && !open}
+            >
+              {line.fold?.role === 'まとめ' ? (
+                // 行全体を押せるボタンにする。開いているかは、マークと `aria-expanded` で伝える。
+                <button
+                  type="button"
+                  class="log__fold"
+                  aria-expanded={open ? 'true' : 'false'}
+                  aria-controls={(memberIds.get(line.fold.key) ?? []).join(' ')}
+                  onClick={() => fold?.onToggle(line.fold!.key)}
+                >
+                  <span class="log__mark" aria-hidden="true" />
+                  {whose}
+                  <span class="log__text">{line.text}</span>
+                </button>
+              ) : (
+                <>
+                  {/* 誰のできごとかを色だけで区別させない。文字でも表示する。区切りの行は文の中で言っている
+                      （`view-model.ts` の `separator`）ので、重ねて添えない。 */}
+                  {whose}
+                  <span class="log__text">{line.text}</span>
+                </>
+              )}
+            </li>
+          )
+        })}
       </ol>
       {sheet !== undefined && <PhoneClose label="閉じる" onClose={sheet.onClose} />}
     </section>

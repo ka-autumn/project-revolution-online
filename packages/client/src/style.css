@@ -3941,6 +3941,58 @@ body {
   padding-inline-start: calc(0.9rem + var(--log-depth, 0) * 1em);
 }
 
+/*
+ * まとめの行（対戦画面の仕様書の「操作ログの効果の行」）。行全体を押せるボタンにして、その下の 1 体ずつの行を開閉する。
+ * 開いているかは、行頭のマークと `aria-expanded` で伝える。1 体ずつの行は、まとめの行より 1 文字分字下げする。
+ */
+.duel .log__item[hidden] {
+  display: none;
+}
+
+.duel .log__item--まとめ {
+  padding-block: 0;
+}
+
+.duel .log__fold {
+  display: flex;
+  flex: 1;
+  gap: 0.5rem;
+  align-items: baseline;
+  min-width: 0;
+  min-height: 0;
+  padding: 0.4rem 0;
+  border: 0;
+  border-radius: 0;
+  color: inherit;
+  background: none;
+  box-shadow: none;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.duel .log__fold:hover .log__text {
+  text-decoration: underline;
+}
+
+.duel .log__mark {
+  flex: none;
+  width: 1em;
+  color: var(--heading);
+}
+
+.duel .log__mark::before {
+  content: '▸';
+}
+
+.duel .log__fold[aria-expanded='true'] .log__mark::before {
+  content: '▾';
+}
+
+.duel .log__item--1体 {
+  padding-inline-start: calc(0.9rem + var(--log-depth, 0) * 1em + 1em);
+}
+
 .duel .log__item::before {
   content: '';
   flex: none;
@@ -4588,6 +4640,42 @@ body {
   box-shadow: 0 0 0 3px #d81428, 0 0 16px 5px #d81428;
 }
 
+/* 効果の結果が起きたカードの縁の光。色は結果ごとに設定する（`act-motion.ts`）。 */
+.duel .card--光る .card__face {
+  box-shadow: 0 0 0 3px var(--ring), 0 0 16px 5px var(--ring);
+}
+
+/* 数え上げている BP・SP は、拡大した数値（`number-tally.ts`）を別に描くので、カードの数値は場所だけを残して隠す。 */
+.duel .card--BPを数えている .card__bp,
+.duel .card--SPを数えている .card__sp {
+  visibility: hidden;
+}
+
+/* 効果のダメージと「BP 0」の数字。盤面のスクエアのユニットの上に表示するので、拡大した枠の数字より小さくする。 */
+.duel .draw-flights .blow:is([data-act="BP0"]),
+.duel .draw-flights--効果 .blow {
+  font-size: 1.5rem;
+  -webkit-text-stroke-width: 6px;
+}
+
+/* 拡大した枠の中のユニットに与えた効果のダメージは、バトルダメージと同じ大きさにする。 */
+.duel .draw-flights--効果 .blow.blow--拡大 {
+  font-size: 3.2rem;
+  -webkit-text-stroke-width: 8px;
+}
+
+/* 効果のダメージの値。結果の帯から、プレイヤーの数値へ飛ぶ。位置と大きさは、時刻ごとに設定する（`act-motion.ts`）。 */
+.duel .shot {
+  position: absolute;
+  z-index: 14;
+  translate: -50% -50%;
+  color: #fff;
+  font: 900 2.9rem/1 var(--heading-font);
+  paint-order: stroke fill;
+  -webkit-text-stroke: 8px #c4141f;
+  filter: drop-shadow(0 0 10px rgb(255 120 40 / 0.9));
+}
+
 /* 捨札へ動く前に、暗くする。 */
 .duel .card--倒れる .card__face {
   filter: grayscale(1) brightness(0.7);
@@ -4597,6 +4685,22 @@ body {
 @media (max-width: 768px) {
   .duel .blow {
     font-size: 2.5rem;
+  }
+
+  .duel .draw-flights .blow:is([data-act="BP0"]),
+  .duel .draw-flights--効果 .blow {
+    font-size: 1rem;
+    -webkit-text-stroke-width: 5px;
+  }
+
+  .duel .shot {
+    font-size: 2rem;
+    -webkit-text-stroke-width: 6px;
+  }
+
+  .duel .draw-flights--効果 .blow.blow--拡大 {
+    font-size: 2.5rem;
+    -webkit-text-stroke-width: 8px;
   }
 
   .duel .no-damage {
@@ -4627,6 +4731,22 @@ body {
   background: #c4141f;
 }
 
+/* BP・SP は、地をカードの表示と同じまま残し、文字に赤（上がった）・青（下がった）を付けて、白い縁で囲む。 */
+.duel .tally--カード.tally--増えた,
+.duel .tally--カード.tally--減った {
+  background: rgb(30 20 10 / 0.92);
+  paint-order: stroke fill;
+  -webkit-text-stroke: 0.16em #fff;
+}
+
+.duel .tally--カード.tally--増えた {
+  color: #d4101c !important;
+}
+
+.duel .tally--カード.tally--減った {
+  color: #1553c8 !important;
+}
+
 .duel .gain {
   position: absolute;
   z-index: 13;
@@ -4638,6 +4758,11 @@ body {
   white-space: nowrap;
   paint-order: stroke fill;
   -webkit-text-stroke: 5px #c4141f;
+}
+
+/* 共通の指定（`-webkit-text-stroke` が色も指定する）より後に置く。前に置くと、同じ詳細度の共通の指定に赤で上書きされる。 */
+.duel .gain--減る {
+  -webkit-text-stroke-color: #1553c8;
 }
 
 /* ---------- 演出の層 ---------- */
@@ -4779,6 +4904,54 @@ body {
 
 .duel .cut-in__line {
   margin: 0;
+}
+
+/*
+ * 効果の帯と結果の帯（対戦画面の仕様書の「効果の帯と結果の帯」）。中央エリアと味方エリアの境目を横切らせる。位置・濃さ・
+ * 動きは、時刻ごとに設定する（`band-motion.ts`）。塗るまでは見えない。
+ */
+.duel .effect-band {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 0.4rem 0;
+  border-block: 2px solid #fff;
+  color: #fff;
+  background: linear-gradient(90deg, transparent, rgb(var(--band) / 0.95) 18%, rgb(var(--band) / 0.95) 82%, transparent);
+  font-family: var(--heading-font);
+  font-size: 1.4rem;
+  font-weight: 700;
+  text-align: center;
+  text-shadow: 0 2px 6px rgb(0 0 0 / 0.35);
+  white-space: nowrap;
+  visibility: hidden;
+}
+
+.duel .effect-band--自分 {
+  --band: 42 111 214;
+}
+
+.duel .effect-band--相手 {
+  --band: 211 54 74;
+}
+
+.duel .effect-band--見出し {
+  padding: 0.6rem 0;
+  font-size: 1.7rem;
+}
+
+.duel .effect-band__whose {
+  margin-right: 0.7rem;
+  padding: 0 0.5rem;
+  border-radius: 4px;
+  color: var(--ink);
+  background: #fff;
+  font-size: 0.8rem;
+  text-shadow: none;
+  vertical-align: middle;
 }
 
 /*
@@ -8460,6 +8633,19 @@ body {
   }
 
   .duel .cut-in__heading {
+    font-size: 1.3rem;
+  }
+
+  /* 長い文は 2 行に折り返し、行の長さをそろえる。 */
+  .duel .effect-band {
+    padding-inline: 0.5rem;
+    font-size: 1.05rem;
+    line-height: 1.3;
+    white-space: normal;
+    text-wrap: balance;
+  }
+
+  .duel .effect-band--見出し {
     font-size: 1.3rem;
   }
 

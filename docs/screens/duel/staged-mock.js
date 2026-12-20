@@ -1,6 +1,5 @@
 /*
- * 見本：フェイズの中の演出（仕様書の「数値の変化」「プレイヤーへのダメージ」「スマッシュ判定」「バトル」「捨札に置かれる
- * ユニット」）。
+ * 見本：フェイズの中の演出（仕様書の「効果の帯と結果の帯」から「捨札に置かれるユニット」まで）。
  *
  * index.html の本体のスクリプトの後に読み込む。見本は「表示切り替え」の一覧で選ぶ。選ぶとページを開き直すので、
  * 盤面はいつも同じ状態から始まる。URL で直接開く時は `?staged=<見本の名前>` を付ける。
@@ -13,20 +12,22 @@
 (() => {
 const MS = {
   banner: { start: 1500, count: 500, end: 1000, slide: 300 },
-  tally: { grow: 200, count: 600, shrink: 180 },
+  band: { heading: 1000, result: 900, enter: 250, push: 700, fade: 250 },
+  tally: { grow: 200, gain: 720, count: 600, total: 1750, shrink: 180 },
   smash: { back: 180, dash: 270, touch: 70, home: 330, gain: 480, settle: 450 },
   reveal: { move: 300, show: 800, toZone: 250, rest: 150, flip: 300 },
   battle: { zoom: 250, step: 600, quiet: 300, clash: 300, number: 800, none: 1000 },
   fall: { move: 500, step: 120, spread: 500, dim: 300 },
-  cutIn: 2000,
 }
-const PLAYER_SIZE = () => (phone.matches ? 30 : 46)
+const SIZE = { card: () => (phone.matches ? 19 : 30), player: () => (phone.matches ? 30 : 46) }
 const TRAP_SCALE = () => (phone.matches ? 2 : 1.8)
 const DAMAGE = '#d81428'
 const BATTLE_STEPS = ['第1バトルステップ', '第1ダメージステップ', '第2バトルステップ', '第2ダメージステップ', 'バトル終了ステップ']
 const other = (whose) => (whose === '自分' ? '相手' : '自分')
 
 Object.assign(cards, {
+  見本・暁の導き手: { lv: 2, color: '白', kind: 'ユニット', bp: 2000, sp: 1000, stars: 1, keywords: ['希望'], traits: '羽人・♀', move: ['上'], text: ['希望（キーワード能力）敵を 1 枚選び、3500 ダメージを与える。'] },
+  見本・身代わり人形: { lv: 3, color: '青', kind: 'ユニット', bp: 5000, sp: 500, traits: 'ロボット', move: ['上'], text: ['【自】このユニットがバトルダメージを受けた時、このユニットを捨札に置く。'] },
   見本・返り討ちの罠: { lv: 2, color: '緑', kind: 'トラップ', trigger: { kind: '攻撃' }, text: ['《攻撃された時》攻撃した敵を捨札に置く。'] },
   見本・凍える罠: { lv: 2, color: '青', kind: 'トラップ', trigger: { kind: '攻撃' }, text: ['《攻撃された時》敵を 1 枚選び、フリーズする。'] },
   見本・勇敢な見習い: { lv: 2, color: '黒', kind: 'ユニット', bp: 2500, sp: 1000, keywords: ['勇気'], traits: '騎士・♀', move: ['上'], text: ['勇気－5000（キーワード能力）'] },
@@ -111,12 +112,12 @@ const bands = make('div', 'bands')
 const strip = $('.procedure')
 const phases = $('.phases')
 const phasesBefore = phases.innerHTML
+const square = (area, line) => document.querySelectorAll(`.board .square--${area}`)['左中右'.indexOf(line)]
+const units = (whose) => [...document.querySelectorAll('.board .square > .card')].filter((node) => whose === undefined || node.dataset.whose === whose)
 const player = (whose) => $(`.player--${whose}`)
 const damageOf = (whose) => player(whose).querySelector('.player__damage strong')
 const smashZone = (whose) => $(`.group--${whose} .zone--スマッシュ`)
 const deckOf = (whose) => [...document.querySelectorAll('.board .zone--山札')].find((node) => (node === ownDeck) === (whose === '自分'))
-const square = (area, line) => document.querySelectorAll(`.board .square--${area}`)['左中右'.indexOf(line)]
-const units = (whose) => [...document.querySelectorAll('.board .square > .card')].filter((node) => whose === undefined || node.dataset.whose === whose)
 const trapZone = (whose) => document.querySelectorAll('.board .zone--トラップ')[whose === '自分' ? 1 : 0]
 const discardButton = (whose) => $(`.drawer--${whose} button[aria-label*="捨札（"]`)
 
@@ -166,26 +167,75 @@ function banner(text, duration, { small = false, delay = 0 } = {}) {
   at(now + delay + duration, () => node.remove())
 }
 
-// ---- 効果のカットイン（今の形。見出しと本文を 2 秒） ----
-function cutIn(whose, heading, lines) {
-  return (time) => {
-    const node = make('div', `cut-in cut-in--${whose}`, `<span class="cut-in__whose">${whose}</span><p class="cut-in__heading">${heading}</p><div class="cut-in__lines">${lines.map((line) => `<p class="cut-in__line">${line}</p>`).join('')}</div>`)
-    bands.append(node)
-    at(time + MS.cutIn, () => node.remove())
-    return time + MS.cutIn
+// ---- 効果の帯と結果の帯 ----
+let currentBand
+// 中央エリアと味方エリアの境目。拡大したバトルがある間は、その枠のすぐ下（収まらなければ、すぐ上）
+function bandTop(node) {
+  const height = node.offsetHeight
+  const board = $('.board').getBoundingClientRect()
+  if (stage?.open) {
+    const frame = stage.frame()
+    const below = frame.bottom + 10
+    if (below + height <= board.bottom + 60) return below
+    return frame.top - height - 10 - (phone.matches ? 0 : strip.offsetHeight + 8)
   }
+  const line = (square('中央エリア', '中').getBoundingClientRect().bottom + square('味方エリア', '中').getBoundingClientRect().top) / 2
+  const visible = Number.isFinite(line) && line > height / 2 && line < innerHeight - height / 2
+  return (visible ? line : innerHeight / 2) - height / 2
+}
+function dismissBand(up) {
+  if (currentBand === undefined) return
+  const node = currentBand
+  currentBand = undefined
+  const duration = up ? MS.band.push : MS.band.fade
+  if (up && !still) fade(node, [{ opacity: 1, transform: 'none' }, { opacity: 0.75, transform: `translateY(${-up}px)`, offset: 0.35 }, { opacity: 0, transform: `translateY(${-up - node.offsetHeight * 0.4}px)` }], duration)
+  else fade(node, [{ opacity: 1 }, { opacity: 0 }], MS.band.fade)
+  at(now + duration, () => node.remove())
+}
+function band(whose, text, heading = false) {
+  const node = make('p', `effect-band effect-band--${whose}${heading ? ' effect-band--見出し' : ''}`)
+  if (heading) node.append(Object.assign(make('span', 'effect-band__whose'), { textContent: whose }))
+  node.append(text)
+  bands.append(node)
+  node.style.top = `${bandTop(node)}px`
+  const before = currentBand
+  dismissBand(before === undefined ? 0 : (before.offsetHeight + node.offsetHeight) / 2 + 4)
+  fade(node, [{ opacity: 0, ...(still || before === undefined ? {} : { transform: `translateY(${node.offsetHeight}px)` }) }, { opacity: 1, ...(still || before === undefined ? {} : { transform: 'none' }) }], MS.band.enter)
+  currentBand = node
+}
+addEventListener('resize', () => {
+  if (currentBand !== undefined) currentBand.style.top = `${bandTop(currentBand)}px`
+})
+// 効果 1 つの解決。結果は、帯の文と、その時に起こす動き。倒れるユニットは、全部の結果の後にまとめて動かす
+function effect(whose, heading, results, { fallen = () => [], lead = [] } = {}) {
+  return [
+    (time) => { band(whose, heading, true); return time + MS.band.heading },
+    ...lead,
+    ...results.map(({ text, act, duration = MS.band.result }, index) => (time) => {
+      band(whose, typeof text === 'function' ? text() : text)
+      act?.()
+      if (index === results.length - 1) at(time + duration, () => dismissBand(0))
+      return time + duration
+    }),
+    (time) => {
+      if (results.length === 0) dismissBand(0)
+      const nodes = fallen()
+      return nodes.length === 0 ? time + MS.band.fade : fall(nodes, time + MS.fall.dim) + 200
+    },
+  ]
 }
 
-// ---- バトルダメージ ----
-function blow(node, text, { total, lasts = MS.battle.number } = {}) {
-  ring(node, DAMAGE, 450)
+// ---- ダメージの数字 ----
+// `zoomed` は、拡大したバトルの枠の中のユニットの数字（大きく表示する）
+function blow(node, text, { total, lasts = MS.battle.number, zoomed = false, color } = {}) {
+  ring(node, color ?? DAMAGE, 450)
   if (total !== undefined) {
     setDamage(node, total)
     const pair = stage?.pairs.find((each) => each.zoomed === node)
     if (pair) setDamage(pair.original, total)
   }
   const { x, y } = middle(node)
-  const label = Object.assign(make('div', 'blow'), { textContent: text })
+  const label = Object.assign(make('div', `blow${zoomed ? ' blow--拡大' : ''}`), { textContent: text })
   label.style.left = `${x}px`
   label.style.top = `${y}px`
   flights.append(label)
@@ -246,20 +296,41 @@ function fall(nodes, time) {
 }
 
 // ---- 数値の変化 ----
-// 数値を拡大し、増減の値が重なってから数える。`gain`・`count`・`total` は、それぞれの時刻
-function tally(target, delta, { size, gain: gainAt, count, total }) {
+// 数値を拡大し、増減の値が重なってから数える。`side` は、BP と SP を左右に分ける時の向き（-1 か 1）。
+// `timing` は、ぶつかる演出から呼ぶ時の時刻。`gain` が無ければ、増減の値は表示しない
+function tally(target, delta, { size, side, timing = {}, kind = 'カード', settle } = {}) {
+  const { gain: gainAt = 0, count = MS.tally.gain, total = MS.tally.total } = timing
   const from = Number.parseInt(target.textContent, 10)
   const to = from + delta
+  const finish = () => { target.textContent = `${to}`; settle?.() }
   const box = target.getBoundingClientRect()
   const home = { x: box.left + box.width / 2, y: box.top + box.height / 2 }
-  const node = Object.assign(make('div', 'tally'), { textContent: `${from}` })
+  if (still) { finish(); return home }
+
+  const node = Object.assign(make('div', `tally tally--${kind}`), { textContent: `${from}` })
   node.style.fontSize = `${size}px`
   node.style.minWidth = `${Math.max(`${from}`.length, `${to}`.length) * 0.6}em`
+  if (target.matches('.card__sp')) {
+    const look = getComputedStyle(target)
+    node.style.background = `${look.getPropertyValue('--card-art-band-gradient')}, #fff`
+    node.style.color = look.getPropertyValue('--card-art-band-ink')
+  }
   flights.append(node)
   const { offsetWidth: width, offsetHeight: height } = node
-  // 増減の値は上に表示する。画面の端に重ならない所まで、数値ごとずらす
-  const x = Math.max(width / 2 + 6, Math.min(innerWidth - width / 2 - 6, home.x))
-  const y = Math.max(height / 2 + height, home.y)
+  const center = side === undefined ? home.x : middle(target.closest('.card')).x + side * (width / 2 + 2)
+  const x = Math.max(width / 2 + 6, Math.min(innerWidth - width / 2 - 6, center))
+  // 増減の値は上に表示する。画面の端と帯に重ならない所まで、数値ごとずらす
+  const above = height / 2 + height
+  const below = innerHeight - height / 2 - 6
+  let y = Math.max(above, home.y)
+  if (currentBand !== undefined) {
+    const top = currentBand.offsetTop
+    const bottom = top + currentBand.offsetHeight
+    y = home.y < (top + bottom) / 2 ? Math.max(above, Math.min(y, top - height / 2 - 4)) : Math.max(y, bottom + above)
+    // 帯の下に収まらなければ、帯の上へ移す
+    if (y > below) y = Math.max(above, top - height / 2 - 4)
+  }
+  y = Math.min(y, below)
   node.style.left = `${x}px`
   node.style.top = `${y}px`
   const small = { transform: `translate(${home.x - x}px, ${home.y - y}px) scale(${Math.min(box.width, box.height) / height})` }
@@ -267,8 +338,8 @@ function tally(target, delta, { size, gain: gainAt, count, total }) {
   target.style.visibility = 'hidden'
   fade(node, [small, { transform: 'none' }], MS.tally.grow)
 
-  at(start + gainAt, () => {
-    const gain = Object.assign(make('div', 'gain'), { textContent: `+${delta}` })
+  if (gainAt !== null) at(start + gainAt, () => {
+    const gain = Object.assign(make('div', `gain${delta > 0 ? '' : ' gain--減る'}`), { textContent: `${delta > 0 ? '+' : '−'}${Math.abs(delta)}` })
     gain.style.cssText = `left:${x}px;top:${y}px;font-size:${size * 0.95}px`
     flights.append(gain)
     const spot = (rise, scale) => ({ transform: `translateY(${-height * rise}px) scale(${scale})` })
@@ -277,14 +348,20 @@ function tally(target, delta, { size, gain: gainAt, count, total }) {
   })
   at(start + count, () => fade(node, [{ transform: 'none' }, { transform: 'scale(1.16)', offset: 0.4 }, { transform: 'none' }], 190))
   countUp((value) => { node.textContent = value }, from, to, start + count)
-  at(start + count + MS.tally.count, () => node.classList.add('tally--増えた'))
+  at(start + count + MS.tally.count, () => node.classList.add(delta > 0 ? 'tally--増えた' : 'tally--減った'))
   at(start + total - MS.tally.shrink, () => fade(node, [{ transform: 'none' }, small], MS.tally.shrink))
-  at(start + total, () => { target.textContent = `${to}`; target.style.visibility = ''; node.remove() })
+  at(start + total, () => { finish(); target.style.visibility = ''; node.remove() })
+  return { x, y }
 }
 // 10 ずつの刻みで、新しい値まで変化させる
 function countUp(show, from, to, start) {
   const ticks = 24
   for (let tick = 1; tick <= ticks; tick++) at(start + (MS.tally.count * tick) / ticks, () => show(`${tick === ticks ? to : from + Math.round(((to - from) * tick) / ticks / 10) * 10}`))
+}
+function changeStat(node, part, delta, side) {
+  const value = node.querySelector(`.card__${part}`)
+  ring(node, delta > 0 ? '#e08a00' : '#2f6fd0', still ? MS.band.result : MS.tally.total)
+  tally(value, delta, { size: SIZE.card(), side, settle: () => setStat(node, part, Number(value.textContent)) })
 }
 function setStat(node, part, value) {
   const base = cards[node.dataset.name][part]
@@ -327,8 +404,8 @@ function smash(unit, amount) {
     // カードの縁が枠の縁に当たる所で止める。奥まで入ると、拡大した数値の後ろに隠れるため
     const reach = Math.min(box.width / 2 / Math.abs(dx || 1), box.height / 2 / Math.abs(dy || 1))
     const contact = { x: aim.x - dx * reach, y: aim.y - dy * reach }
-    if (still) { damageOf(target).textContent = Number(damageOf(target).textContent) + amount; hitPlayer(target, contact, time + total); setFrozen(unit, true, false); return time + total }
-    tally(damageOf(target), amount, { size: PLAYER_SIZE(), gain: struck - time, count, total })
+    if (still) { tally(damageOf(target), amount); hitPlayer(target, contact, time + total); setFrozen(unit, true, false); return time + total }
+    tally(damageOf(target), amount, { size: SIZE.player(), kind: 'プレイヤー', timing: { gain: struck - time, count, total } })
     const width = from.w * (phone.matches ? 1.7 : 1.12)
     const half = Math.min(width / 2 / Math.abs(dx / far || 0.001), (width * 0.75) / Math.abs(dy / far || 0.001)) * 0.8
     const flight = fly(card(unit.dataset.name, unit.dataset.whose), from.w, 15)
@@ -340,6 +417,28 @@ function smash(unit, amount) {
     at(struck + MS.smash.touch, () => fade(flight, [pose(flight, near), pose(flight, from)], MS.smash.home))
     at(struck + MS.smash.touch + MS.smash.home, () => { flight.remove(); unit.style.visibility = ''; setFrozen(unit, true, stopAt === undefined) })
     return time + total
+  }
+}
+
+// 効果のダメージ。結果の帯から、値が飛んでぶつかる
+function burnPlayer(target, amount) {
+  const struck = MS.smash.back + MS.smash.dash
+  const total = struck + MS.tally.count + MS.smash.settle
+  return {
+    text: `${target}に${amount}ダメージ`,
+    duration: total,
+    act: () => {
+      const spot = tally(damageOf(target), amount, { size: SIZE.player(), kind: 'プレイヤー', timing: { gain: null, count: struck, total } })
+      const end = now + total
+      if (still) { hitPlayer(target, spot, end); return }
+      const from = { x: innerWidth / 2, y: currentBand.offsetTop + currentBand.offsetHeight / 2 }
+      const shot = Object.assign(make('div', 'shot'), { textContent: amount })
+      shot.style.left = `${from.x}px`
+      shot.style.top = `${from.y}px`
+      flights.append(shot)
+      fade(shot, [{ opacity: 0, transform: 'scale(.5)', easing: 'ease-out' }, { opacity: 1, transform: 'scale(1.25)', offset: MS.smash.back / struck, easing: 'cubic-bezier(.6,0,1,.6)' }, { opacity: 1, transform: `translate(${spot.x - from.x}px, ${spot.y - from.y}px) scale(.95)` }], struck, { easing: 'linear' })
+      at(now + struck, () => { shot.remove(); hitPlayer(target, spot, end) })
+    },
   }
 }
 
@@ -402,8 +501,8 @@ function judgmentStart(judgment) {
     return time + MS.banner.start
   }
 }
-// 1 枚分
-function reveal(judgment, round, name) {
+// 1 枚分。`between` は、表向きの間に見せる段階（「希望」の効果や、割り込んだ判定）
+function reveal(judgment, round, name, between = []) {
   const { whose, rounds } = judgment
   const zoneNode = smashZone(whose)
   const summary = zoneNode.querySelector('.zone__summary')
@@ -438,6 +537,7 @@ function reveal(judgment, round, name) {
       at(time + MS.reveal.show, () => glide(flight, [pose(flight, beside), pose(flight, spot)], MS.reveal.toZone))
       return time + MS.reveal.show + MS.reveal.toZone
     },
+    ...between,
     (time) => time + MS.reveal.rest,
     (time) => {
       showJudgment(judgment, 2, round)
@@ -461,21 +561,22 @@ function reveal(judgment, round, name) {
     },
   ]
 }
-function judgmentEnd(judgment) {
+function judgmentEnd(judgment, outer = hideSteps) {
   return (time) => {
     showJudgment(judgment, 3)
     banner('スマッシュ判定 終了', MS.banner.end)
-    at(time + MS.banner.end, hideSteps)
+    // ほかの手順に割り込んだ判定が終わったら、`outer` で元の手順の続きを表示する
+    at(time + MS.banner.end, outer)
     return time + MS.banner.end
   }
 }
 const REVEALED = ['見本・紅葉', '見本・メカナイト', '見本・苦労人の騎士', '見本・大狸', '見本・森の守護者']
-function judge(whose, rounds, names = REVEALED) {
+function judge(whose, rounds, { names = REVEALED, between = {}, outer, finish } = {}) {
   const judgment = { whose, rounds }
   return [
     judgmentStart(judgment),
-    ...Array.from({ length: rounds }, (_, index) => reveal(judgment, index + 1, names[index])).flat(),
-    judgmentEnd(judgment),
+    ...Array.from({ length: rounds }, (_, index) => reveal(judgment, index + 1, names[index], between[index + 1])).flat(),
+    finish ?? judgmentEnd(judgment, outer),
   ]
 }
 
@@ -584,7 +685,7 @@ function strike(step, hits) {
       const dx = middle(target).x - middle(attacker).x
       attacker.style.zIndex = 5
       shake(attacker, [{ translate: '0 0' }, { translate: `${-dx * 0.18}px 0`, offset: 0.4 }, { translate: `${dx * reach}px 0`, offset: 0.72 }, { translate: '0 0' }], clash + 120, { easing: 'ease-in' })
-      at(time + clash, () => blow(target, amount, { total, lasts: gone - time - clash }))
+      at(time + clash, () => blow(target, amount, { total, lasts: gone - time - clash, zoomed: true }))
     }
     at(gone, () => { for (const each of stage.pairs) each.zoomed.style.zIndex = '' })
     const dead = hits.filter((hit) => hit.dies).map((hit) => stage.zoomed(other(hit.by)))
@@ -602,9 +703,9 @@ const noDamage = (time) => {
   at(time + MS.battle.none, () => node.remove())
   return time + MS.battle.none
 }
-// 拡大をやめて盤面全体で見せ、終わったら拡大に戻す。盤面のカードを選ぶ選択と、割り込んだ判定に使う
+// 拡大をやめて盤面全体で見せ、終わったら拡大に戻す。バトルのほかのカードに起きることと、割り込んだ判定に使う
 const aside = (steps) => [
-  (time) => { stage.shrink(); return time + MS.battle.zoom },
+  (time) => { dismissBand(0); stage.shrink(); return time + MS.battle.zoom },
   ...steps,
   (time) => { stage.grow(); return time + MS.battle.zoom },
 ]
@@ -718,6 +819,7 @@ function askToUse(node, isTrap, yes, no) {
 // 効果で、盤面のカードを 1 枚選ぶ。`chosen` に、選んだカードを渡す
 function chooseOnBoard({ guide, nodes, chosen }) {
   return (time, next) => {
+    dismissBand(0)
     const candidates = nodes()
     const closeControls = openControls({ guide, reason: '', pass: false })
     $('.phone-priority').textContent = guide
@@ -764,40 +866,52 @@ function refan(whose) {
   const label = hand.querySelector('.hand__label')
   label.textContent = label.textContent.replace(/\d+/, nodes.length)
 }
-const both = [{ by: '自分', amount: 4500, total: 5500, dies: true }, { by: '相手', amount: 5000, total: 5000, dies: true }]
-const fight = (...middleSteps) => [battleStart, ...middleSteps, ...battleEnd]
-// 効果で捨札に置いたユニットは、一瞬で切り替える（動かすのは、効果の帯と一緒に実装する）
-const discardAtOnce = (node) => {
-  const pair = stage.pairs.find((each) => each.zoomed === node)
-  pair.gone = true
-  pair.original.remove()
-  node.style.visibility = 'hidden'
-  arrive(node.dataset.name, node.dataset.whose)
+const free = (whose) => units(whose).find((node) => !node.classList.contains('card--フリーズ') && !node.closest('.mock-battle'))
+// 拡大した枠の中のユニットには、バトルダメージと同じ大きさの数字を表示する
+const damaged = (node, amount) => ({ text: `${node.dataset.name}に${amount}ダメージ`, act: () => blow(node, amount, { total: amount, zoomed: node.closest('.stage') !== null }) })
+const allDamaged = (text, nodes, amount) => ({ text, act: () => { for (const node of nodes) blow(node, amount, { total: amount }) } })
+function frozen(node) {
+  return { text: () => `${node().dataset.name}をフリーズ`, act: () => { ring(node(), '#2f7fd6', MS.band.result); setFrozen(node(), true, !still && stopAt === undefined) } }
 }
+const statChanged = (text, changes) => ({ text, duration: MS.tally.total, act: () => { for (const change of changes) changeStat(...change) } })
+// 効果で破壊した・捨札に置いたユニットは、その結果の帯の中で、0.5 秒光らせてから 0.55 秒に動かす。帯は、着くまで表示する
+const leaving = (node, text, color) => ({ text, duration: 550 + MS.fall.move, act: () => { ring(node, color, 500); fall([node], now + 550) } })
+const destroyed = (node) => leaving(node, `${node.dataset.name}を破壊した`, DAMAGE)
+const ownDraw = {
+  text: 'カードを2枚引く',
+  duration: MS.band.result,
+  act: () => {
+    startDraw('show-draw-effect')
+    if (stopAt === undefined) return
+    drawing.startedAt = performance.now() - (stopAt - now)
+    paintDraw()
+    cancelAnimationFrame(drawing.frame)
+  },
+}
+const both = [{ by: '自分', amount: 4500, total: 5500, dies: true }, { by: '相手', amount: 5000, total: 5000, dies: true }]
+// バトルのほかのカードに結果が起きる効果。見出しの帯の後から、拡大をやめて見せる
+const outside = (whose, heading, results, options) => {
+  const [first, ...rest] = effect(whose, heading, results, options)
+  return [first, ...aside(rest)]
+}
+const fight = (...middleSteps) => [battleStart, ...middleSteps, ...battleEnd]
 const waitInBattle = (usable = ['トラップ']) => fight(
   chooseInBattle({
     usable,
-    onUse: (node) => node.closest('.hand')
-      ? [
-          // 「勇気」のコスト。手札から捨てるカードには動きを付けない
-          (time) => {
-            node.remove()
-            arrive(node.dataset.name, '自分')
-            refan('自分')
-            // 効果で倒れたユニットは、カットインと同時に一瞬で捨札へ切り替える
-            const fallen = square('中央エリア', '左').querySelector('.card')
-            fallen.remove()
-            arrive(fallen.dataset.name, '相手')
-            return time
-          },
-          cutIn('自分', `${node.dataset.name}の効果、起動！`, ['見本・突撃兵にダメージ5000']),
-          quiet(1), quiet(2), strike(3, both),
-        ]
-      : [
-          (time) => { discardAtOnce(stage.zoomed('相手')); return time },
-          cutIn('自分', `${node.dataset.name}を発動！`, ['見本・メカナイトを相手の捨札に置いた']),
-          quiet(1), quiet(2), noDamage,
-        ],
+    onUse: (node) => [
+      // 「勇気」のコスト。手札から捨てるカードには動きを付けない
+      (time) => {
+        if (!node.closest('.hand')) return time
+        node.remove()
+        arrive(node.dataset.name, '自分')
+        refan('自分')
+        return time
+      },
+      ...(node.closest('.hand')
+        ? outside('自分', '見本・勇敢な見習いの効果、起動！', [damaged(square('中央エリア', '左').querySelector('.card'), 5000)], { fallen: () => [square('中央エリア', '左').querySelector('.card')] })
+        : effect('自分', `${node.dataset.name}を発動！`, [leaving(stage.zoomed('相手'), '見本・メカナイトを相手の捨札に置いた', '#ffd23a')])),
+      quiet(1), quiet(2), node.closest('.hand') ? strike(3, both) : noDamage,
+    ],
     onPass: [quiet(1), quiet(2), strike(3, both)],
   }),
 )
@@ -820,7 +934,28 @@ const SCENES = {
     'judge-3': ['自分の判定（3 枚めくる）', () => setPlayerDamage('自分', 3500), () => judge('自分', 3)],
     'judge-5': ['自分の判定（5 枚めくる。左の列の一覧が収まらない）', () => { setPlayerDamage('自分', 5500); setSmashes(1) }, () => judge('自分', 5)],
     'judge-opponent': ['相手の判定（2 枚めくる）', () => setPlayerDamage('相手', 2500), () => judge('相手', 2)],
-    'judge-hope-none': ['「希望」の条件を満たさない（2 枚のうちの 1 枚目）', () => setPlayerDamage('自分', 2500), () => judge('自分', 2, ['見本・ガルド・ベルンシュタイン', '見本・紅葉'])],
+    'judge-hope': ['「希望」が解決される（2 枚のうちの 1 枚目。選択は要らない）', () => setPlayerDamage('自分', 2500), () => judge('自分', 2, {
+      names: ['見本・ガルド・ベルンシュタイン', '見本・紅葉'],
+      between: { 1: effect('自分', '見本・ガルド・ベルンシュタインの希望！', [{ text: '相手のトラップゾーンのカード1枚を相手の手札に戻した', act: () => { const node = trapZone('相手'); node.querySelector('.card').replaceWith(empty()); addCount(node, -1) } }]) },
+    })],
+    'judge-hope-none': ['「希望」の条件を満たさない（2 枚のうちの 1 枚目）', () => setPlayerDamage('自分', 2500), () => judge('自分', 2, { names: ['見本・ガルド・ベルンシュタイン', '見本・紅葉'] })],
+    'judge-hope-choose': ['「希望」で敵を選ぶ（光っている敵を押すと続く）', () => { clearBattle('相手', '自分'); setPlayerDamage('自分', 2500) }, () => {
+      let target
+      return judge('自分', 2, {
+        names: ['見本・暁の導き手', '見本・紅葉'],
+        between: { 1: effect('自分', '見本・暁の導き手の希望！', [{ text: () => `${target.dataset.name}に3500ダメージ`, act: () => blow(target, 3500, { total: 3500 }) }], {
+          lead: [chooseOnBoard({ guide: 'ダメージを与える敵を選択してください', nodes: () => units('相手'), chosen: (node) => { target = node } })],
+          fallen: () => (cards[target.dataset.name].bp <= 3500 ? [target] : []),
+        }) },
+      })
+    }],
+    'judge-nested': ['自分の判定の途中で、相手の判定が始まる', () => { setPlayerDamage('自分', 2500); setPlayerDamage('相手', 500) }, () => {
+      const outer = () => showJudgment({ whose: '自分', rounds: 2 }, 1, 1)
+      return judge('自分', 2, {
+        names: ['見本・ガルド・ベルンシュタイン', '見本・紅葉'],
+        between: { 1: [...effect('自分', '見本・ガルド・ベルンシュタインの希望！', [burnPlayer('相手', 1000)]), ...judge('相手', 1, { names: ['見本・森の守護者'], outer })] },
+      })
+    }],
     'judge-lose': ['7 枚目のスマッシュで決着（2 枚めくるうちの 1 枚目）', () => {
       setPlayerDamage('自分', 2500)
       setSmashes(6)
@@ -845,22 +980,93 @@ const SCENES = {
       document.querySelectorAll('.hand--自分 .card')[2].replaceWith(card('見本・勇敢な見習い', '自分'))
       refan('自分')
     }, () => waitInBattle(['トラップ', '見本・勇敢な見習い'])],
-    'battle-pick': ['バトル中に、効果で盤面の敵を選ぶ（今のカットインの後に拡大をやめて選び、選んだ結果を見せたら戻る）', () => setTrap('見本・凍える罠'), () => {
+    'battle-ability': ['受けた時の能力で、自分のユニットが捨札に置かれる（効果の帯は枠のすぐ下）', () => setBattle('見本・霧島透', '見本・身代わり人形'), () => fight(
+      quiet(1), quiet(2),
+      strike(3, [{ by: '自分', amount: 5000, total: 5000, dies: true }, { by: '相手', amount: 4500, total: 4500 }]),
+      ...effect('自分', '見本・身代わり人形の効果、誘発！', [leaving(stage.zoomed('自分'), '見本・身代わり人形を捨札に置いた', '#ffd23a')]),
+    )],
+    'battle-corner': ['盤面の端で起きる（味方エリア・左）', () => { setBattle('見本・霧島透', '見本・身代わり人形'); moveBattle('味方エリア', '左') }, () => SCENES.バトル['battle-ability'][2]()],
+    'battle-choose': ['バトル中に、効果で盤面の敵を選ぶ（拡大をやめて、結果まで見せたら戻る）', () => setTrap('見本・凍える罠'), () => {
       let target
       return fight(
-        cutIn('自分', '見本・凍える罠を発動！', []),
-        ...aside([
-          chooseOnBoard({ guide: 'フリーズする敵を選択してください', nodes: () => units('相手').filter((node) => !node.closest('.mock-battle')), chosen: (node) => { target = node } }),
-          // 選んだ後の盤面に、カットインは無い。フリーズの向きに回るのは、拡大に戻る間も続く
-          (time) => { setFrozen(target, true, !still && stopAt === undefined); return time },
-        ]),
+        ...outside('自分', '見本・凍える罠を発動！', [frozen(() => target)], {
+          lead: [chooseOnBoard({ guide: 'フリーズする敵を選択してください', nodes: () => units('相手').filter((node) => !node.closest('.mock-battle')), chosen: (node) => { target = node } })],
+        }),
         quiet(1), quiet(2), strike(3, both),
       )
     }],
+    'battle-judge': ['バトルの途中で、自分の判定が始まる（拡大をやめて、終わったら戻る）', () => setPlayerDamage('自分', 0), () => fight(
+      ...effect('相手', '見本・落とし穴を発動！', [burnPlayer('自分', 1000)]),
+      ...aside(judge('自分', 1, { outer: () => showBattle(0) })),
+      quiet(1), quiet(2), strike(3, both),
+    )],
   },
   プレイヤーへのダメージ: {
     'smash-own': ['自分のユニットがスマッシュ（500。判定は始まらない）', () => { clearBattle('相手'); setStat($('.mock-battle .card'), 'sp', 500); setPlayerDamage('相手', 0) }, () => [smash($('.mock-battle .card'), 500)]],
     'smash-opponent': ['相手のユニットがスマッシュ（1000。判定へ続く）', () => { clearBattle('自分'); setPlayerDamage('自分', 500) }, () => [smash($('.mock-battle .card'), 1000), ...judge('自分', 1)]],
+    'burn-opponent': ['効果で、相手に500ダメージ', () => { clearBattle('相手', '自分'); setPlayerDamage('相手', 0) }, () => effect('自分', '見本・竜の飛翔をプレイ！', [burnPlayer('相手', 500)])],
+    'burn-own': ['相手の効果で、自分に1500ダメージ（判定へ続く）', () => { clearBattle('相手', '自分'); setPlayerDamage('自分', 0) }, () => [...effect('相手', '見本・竜の飛翔をプレイ！', [burnPlayer('自分', 1500)]), ...judge('自分', 1)]],
+  },
+  効果の帯と結果の帯: {
+    'effect-each': ['敵を 2 体選んでダメージ（1 体ずつ順番）', () => clearBattle('自分'), () => {
+      const nodes = [$('.mock-battle .card'), square('敵エリア', '左').querySelector('.card')]
+      return effect('自分', '見本・竜の飛翔をプレイ！', nodes.map((node) => damaged(node, 5000)), { fallen: () => nodes })
+    }],
+    'effect-area': ['敵エリアにダメージ（まとめて）', () => clearBattle('相手', '自分'), () => {
+      const nodes = units('相手')
+      return effect('自分', '見本・竜の飛翔をプレイ！', [allDamaged('敵エリアに5000ダメージ', nodes, 5000)], { fallen: () => nodes })
+    }],
+    'effect-all': ['相手の効果で、味方全員にダメージ（中央エリアにもいる）', () => clearBattle('相手'), () => {
+      const nodes = units('自分')
+      return effect('相手', '見本・竜の飛翔をプレイ！', [allDamaged(`味方${nodes.length}体に3000ダメージ`, nodes, 3000)], { fallen: () => nodes.filter((node) => Number(node.dataset.bp ?? cards[node.dataset.name].bp) <= 3000) })
+    }],
+    'effect-long': ['長い文（スマートフォンでは 2 行に折り返す）', () => clearBattle('相手', '自分'), () => {
+      const node = square('味方エリア', '中').querySelector('.card')
+      return effect('自分', '見本・ガルド・ベルンシュタインの効果、誘発！', [{ text: `${node.dataset.name}はターンの終わりまで「このカードがバトルに勝った時、カードを1枚引く。」を得た`, act: () => ring(node, '#e08a00', MS.band.result) }])
+    }],
+    'effect-destroy-draw': ['破壊して、カードを引く（結果が 2 つ続く）', () => clearBattle('相手', '自分'), () => effect('自分', '見本・竜の飛翔をプレイ！', [destroyed(free('相手')), ownDraw])],
+    'effect-freeze': ['フリーズする', () => clearBattle('相手', '自分'), () => effect('自分', '見本・まるまる砲をプレイ！', [frozen(() => square('敵エリア', '左').querySelector('.card'))])],
+    'effect-quiet': ['盤面に動くものが無い結果（山札をシャッフルした）', () => clearBattle('相手', '自分'), () => effect('自分', '見本・紅葉の効果、誘発！', [{ text: '山札をシャッフルした' }])],
+  },
+  'BP・SP の変化': {
+    'stat-bp': ['BP が上がる', () => clearBattle('相手', '自分'), () => effect('自分', '見本・アクアシールドをプレイ！', [statChanged('見本・突撃兵はターンの終わりまでBP+2000', [[square('味方エリア', '中').querySelector('.card'), 'bp', 2000]])])],
+    'stat-sp': ['相手の SP が下がる', () => clearBattle('相手', '自分'), () => effect('自分', '見本・アクアシールドをプレイ！', [statChanged('見本・メカナイトはターンの終わりまでSP-500', [[free('相手'), 'sp', -500]])])],
+    'stat-both': ['BP と SP が同時に上がる', () => clearBattle('相手', '自分'), () => {
+      const node = square('味方エリア', '中').querySelector('.card')
+      return effect('自分', '見本・アクアシールドをプレイ！', [statChanged('見本・突撃兵はターンの終わりまでBP+2000、SP+500', [[node, 'bp', 2000, -1], [node, 'sp', 500, 1]])])
+    }],
+    'stat-all': ['味方全員の BP が上がる', () => clearBattle('相手', '自分'), () => effect('自分', '見本・アクアシールドをプレイ！', [statChanged(`味方${units('自分').length}体はターンの終わりまでBP+1000`, units('自分').map((node) => [node, 'bp', 1000]))])],
+    'stat-end': ['ターンの終わりに元へ戻る（拡大せず、一瞬で切り替える）', () => {
+      clearBattle('相手', '自分')
+      const node = square('味方エリア', '中').querySelector('.card')
+      setStat(node, 'bp', 5000)
+      setStat(node, 'sp', 1500)
+      setStat(square('敵エリア', '左').querySelector('.card'), 'sp', 500)
+    }, () => [(time) => {
+      banner('リカバリーフェイズ', 1000)
+      for (const node of units()) for (const part of ['bp', 'sp']) setStat(node, part, cards[node.dataset.name][part])
+      return time + 1000
+    }]],
+  },
+  捨札に置かれるユニット: {
+    'fall-4': ['効果のダメージで 4 枚が倒れる', () => clearBattle('相手', '自分'), () => {
+      const nodes = units().slice(0, 4)
+      return effect('自分', '見本・竜の飛翔をプレイ！', [allDamaged('敵2体と味方2体に5000ダメージ', nodes, 5000)], { fallen: () => nodes })
+    }],
+    'fall-square': ['同じスクエアの 2 枚が倒れる', () => {}, () => {
+      const nodes = [...$('.mock-battle').querySelectorAll('.card')]
+      return effect('相手', '見本・竜の飛翔をプレイ！', [allDamaged('中央エリアに5000ダメージ', nodes, 5000)], { fallen: () => nodes })
+    }],
+    'fall-bp0': ['BP が 0 になる', () => {
+      clearBattle('相手', '自分')
+      for (const node of units('相手')) setStat(node, 'bp', 1000)
+    }, () => {
+      const nodes = units('相手')
+      return [...effect('自分', '見本・竜の飛翔をプレイ！', [statChanged(`敵${nodes.length}体はターンの終わりまでBP-1000`, nodes.map((node) => [node, 'bp', -1000]))]), (time) => {
+        for (const node of nodes) blow(node, 'BP 0')
+        return fall(nodes, time + MS.battle.number)
+      }]
+    }],
   },
 }
 

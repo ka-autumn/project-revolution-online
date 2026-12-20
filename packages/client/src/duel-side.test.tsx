@@ -36,6 +36,47 @@ describe('操作ログ', () => {
   })
 })
 
+describe('操作ログのまとめの行（対戦画面の仕様書の「操作ログの効果の行」）', () => {
+  const grouped = (key: number): readonly LogLine[] => [
+    { ...line('敵エリアに5000ダメージ'), fold: { key, role: 'まとめ', count: 2 } },
+    { ...line('テスト・Bに5000ダメージ'), fold: { key, role: '1体', count: 2 } },
+    { ...line('テスト・Aに5000ダメージ'), fold: { key, role: '1体', count: 2 } },
+    line('テスト・Sをプレイした'),
+  ]
+  /** 画面の側と同じく、開いているまとまりを覚えて描き直す。 */
+  function mounted(lines: readonly LogLine[]) {
+    let open: ReadonlySet<number> = new Set()
+    const view = (next: readonly LogLine[]) => <LogPanel lines={next} fold={{ open, onToggle: (key) => { const set = new Set(open); if (!set.delete(key)) set.add(key); open = set; result.rerender(view(next)) } }} />
+    const result = render(view(lines))
+    return { ...result, redraw: (next: readonly LogLine[]) => result.rerender(view(next)) }
+  }
+  const members = (container: Element) => [...container.querySelectorAll<HTMLElement>('.log__item--1体')]
+
+  it('最初は閉じていて、まとめの行を押すと 1 体ずつの行を開閉し、開いているかを aria-expanded で伝える', () => {
+    const { container, getByRole } = mounted(grouped(3))
+    const fold = getByRole('button', { name: /敵エリアに5000ダメージ/ })
+
+    expect(fold.getAttribute('aria-expanded')).toBe('false')
+    expect(members(container).every((node) => node.hidden)).toBe(true)
+    expect(fold.getAttribute('aria-controls')?.split(' ')).toEqual(members(container).map((node) => node.id))
+    fireEvent.click(fold)
+    expect(fold.getAttribute('aria-expanded')).toBe('true')
+    expect(members(container).some((node) => node.hidden)).toBe(false)
+    fireEvent.click(fold)
+    expect(members(container).every((node) => node.hidden)).toBe(true)
+  })
+
+  it('新しい行が届いて描き直しても、開いたまとまりは開いたまま、別のまとまりは閉じたままである', () => {
+    const { container, getAllByRole, redraw } = mounted(grouped(3))
+    fireEvent.click(getAllByRole('button', { name: /敵エリア/ })[0]!)
+
+    redraw([...grouped(9), ...grouped(3)])
+
+    const folds = container.querySelectorAll('.log__fold')
+    expect([...folds].map((node) => node.getAttribute('aria-expanded'))).toEqual(['false', 'true'])
+  })
+})
+
 describe('フェイズの一覧', () => {
   it('今のフェイズだけに aria-current と「いま」を付ける', () => {
     const phases: PhaseView[] = [

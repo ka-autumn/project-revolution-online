@@ -198,29 +198,38 @@ describe('「希望」の解決（総合ルール 第3部 第19章 1）', () => 
   const before = judgmentStarted(duel({ 先攻: 1000 }), '先攻')
   const revealed = cardRevealed(before, { ...instance('めくった', '先攻'), card: strategyFace('テスト・めくった') }, 101)
 
-  it('解決される時は、表向きのまま置いた後に 2 秒のカットインを表示し、その後に裏返す', () => {
+  it('解決される時は、表向きのまま置いた後に、効果の帯と結果の帯を見せてから裏返す', () => {
     const first = withEvents(revealed, ...resolved('希望', { kind: 'プレイヤーにダメージを与える', player: '後攻', amount: 100 }))
     const hoped = withEvents(first, { kind: '命令を実行した', controller: '先攻', instruction: { kind: 'プレイヤーにダメージを与える', player: '後攻', amount: 200 } })
-    // 命令ごとの途中の盤面が届いても、カットインは 1 つのまま。
     const timeline = playing(before, [arrivalOf(before, revealed, first, hoped), arrivalOf(hoped, cardFlipped(hoped))])
+    const bands = (now: number) => animationAt(timeline, now).bands.map(({ band }) => band.text)
 
-    expect(animationAt(timeline, 1049).cutIns).toEqual([])
-    expect(animationAt(timeline, 1050).cutIns.map(({ view }) => view.lines)).toEqual([['相手にダメージ100', '相手にダメージ200']])
+    expect(bands(1049)).toEqual([])
+    expect(bands(1050)).toEqual(['希望！'])
     expect(animationAt(timeline, 1050).actedCards).toEqual(new Map([[101, '置いた']]))
-    expect(animationAt(timeline, 3049).cutIns).toHaveLength(1)
-    expect(actAt(timeline, 3050)).toBe('裏返す')
+    // 効果のダメージは 1.5 秒ずつ。最後の帯が 0.25 秒で消えてから裏返す。
+    expect(bands(2050)).toEqual(['希望！', '相手に100ダメージ'])
+    expect(bands(3550)).toEqual(['相手に100ダメージ', '相手に200ダメージ'])
+    expect(animationAt(timeline, 5299).actedCards).toEqual(new Map([[101, '置いた']]))
+    expect(actAt(timeline, 5299)).toBeUndefined()
+    expect(actAt(timeline, 5300)).toBe('裏返す')
+    expect(animationAt(timeline, 5300).cutIns).toEqual([])
   })
 
-  it('選択が要る時は、カットインの後に追いつき、選んだ後の盤面が届いてから裏返す', () => {
+  it('選択が要る時は、効果の帯の後に追いつき、選んだ後の盤面が届いてから、残りの結果の帯を見せて裏返す', () => {
     const choosing = withEvents(revealed, ...resolved('希望'))
     const waiting = playing(before, [arrivalOf(before, revealed, choosing)])
-    expect(animationAt(waiting, 1050).cutIns).toHaveLength(1)
-    expect(animationAt(waiting, 3050)).toMatchObject({ caughtUp: true, cutIns: [] })
+    expect(animationAt(waiting, 1050).bands.map(({ band }) => band.text)).toEqual(['希望！'])
+    expect(animationAt(waiting, 2300)).toMatchObject({ caughtUp: true, bands: [] })
 
     const chosen = withEvents(choosing, { kind: '命令を実行した', controller: '先攻', instruction: { kind: '破壊する', card: undefined } })
     const answered = receiveBoards(waiting, arrivalOf(choosing, chosen), 9000)
     expect(animationAt(answered, 9000).actedCards).toEqual(new Map([[101, '置いた']]))
-    expect(actAt(receiveBoards(answered, arrivalOf(chosen, cardFlipped(chosen)), 9500), 9500)).toBe('裏返す')
+    // 続きの帯は、選択を待った後なので、押し上げずにその場で入る。
+    expect(animationAt(answered, 9000).bands).toMatchObject([{ band: { text: '破壊した', heading: false }, pushesIn: false }])
+    const flipping = receiveBoards(answered, arrivalOf(chosen, cardFlipped(chosen)), 9500)
+    expect(actAt(flipping, 10149)).toBeUndefined()
+    expect(actAt(flipping, 10150)).toBe('裏返す')
   })
 
   it('判定の途中で相手の判定が始まったら、相手の判定を終了まで見せてから、元の判定の続きへ戻る（総合ルール 第3部 第17章 2-2）', () => {
@@ -233,22 +242,23 @@ describe('「希望」の解決（総合ルール 第3部 第19章 1）', () => 
       ...oneByOne(resumed, [cardFlipped(resumed), judgmentEnded(cardFlipped(resumed))]),
     ])
 
-    // カットインの間は判定の前の盤面で、相手の判定の開始の 0.5 秒から減る。
-    expect(animationAt(timeline, 1050)).toMatchObject({ board: { damage: { 後攻: 1000 } } })
-    expect(headings(timeline, 3050)).toEqual(['スマッシュ判定 開始'])
-    expect(animationAt(timeline, 3050).board?.smashJudgments).toHaveLength(1)
-    expect(animationAt(timeline, 3550)).toMatchObject({ board: { damage: { 後攻: 0 } } })
+    // 効果の帯の間は効果の前の値で、効果のダメージを数え終えてから増え、相手の判定の開始の 0.5 秒から減る。
+    expect(animationAt(timeline, 1050)).toMatchObject({ board: { damage: { 後攻: 0 } } })
+    expect(animationAt(timeline, 3550)).toMatchObject({ board: { damage: { 後攻: 1000 } } })
+    expect(headings(timeline, 3800)).toEqual(['スマッシュ判定 開始'])
+    expect(animationAt(timeline, 3800).board?.smashJudgments).toHaveLength(1)
+    expect(animationAt(timeline, 4300)).toMatchObject({ board: { damage: { 後攻: 0 } } })
     // 相手のカードが動いている間も、元の判定でめくったカードは置いたまま。裏返す所も同じ。
     const both = new Map([[101, '置いた'], [201, '動いている']])
-    expect(actAt(timeline, 4550)).toBe('めくる')
-    expect(animationAt(timeline, 4550).actedCards).toEqual(both)
-    expect(actAt(timeline, 5750)).toBe('裏返す')
-    expect(animationAt(timeline, 5750).actedCards).toEqual(both)
-    expect(animationAt(timeline, 6050).act?.act).toEqual({ kind: '判定の終了', player: '後攻', repeats: 1 })
-    expect(animationAt(timeline, 6050).actedCards).toEqual(new Map([[101, '置いた']]))
-    expect(animationAt(timeline, 7050).act?.act).toMatchObject({ kind: '裏返す', player: '先攻' })
-    expect(animationAt(timeline, 7500).act?.act).toEqual({ kind: '判定の終了', player: '先攻', repeats: 1 })
-    expect([3050, 4550, 6050, 7050, 7500, 8500].filter((now) => headings(timeline, now).includes('スマッシュ判定 開始'))).toEqual([3050])
+    expect(actAt(timeline, 5300)).toBe('めくる')
+    expect(animationAt(timeline, 5300).actedCards).toEqual(both)
+    expect(actAt(timeline, 6500)).toBe('裏返す')
+    expect(animationAt(timeline, 6500).actedCards).toEqual(both)
+    expect(animationAt(timeline, 6800).act?.act).toEqual({ kind: '判定の終了', player: '後攻', repeats: 1 })
+    expect(animationAt(timeline, 6800).actedCards).toEqual(new Map([[101, '置いた']]))
+    expect(animationAt(timeline, 7800).act?.act).toMatchObject({ kind: '裏返す', player: '先攻' })
+    expect(animationAt(timeline, 8250).act?.act).toEqual({ kind: '判定の終了', player: '先攻', repeats: 1 })
+    expect([3800, 5300, 6800, 7800, 8250, 9250].filter((now) => headings(timeline, now).includes('スマッシュ判定 開始'))).toEqual([3800])
   })
 })
 
@@ -262,24 +272,25 @@ describe('決着（総合ルール 第3部 第3章 1）', () => {
     expect(animationAt(timeline, 450)).toMatchObject({ caughtUp: true, headings: [], board: { result: { kind: '勝利', winner: '後攻' } } })
   })
 
-  it('「希望」の効果で決着する時は、置いてからカットインを見せ終えて、決着した盤面に切り替える', () => {
+  it('「希望」の効果で決着する時は、置いてから効果の帯と結果の帯を見せ終えて、決着した盤面に切り替える', () => {
     const before = judgmentStarted(duel({ 先攻: 1000 }), '先攻')
     const revealed = cardRevealed(before, instance('めくった', '先攻'), 101)
     const hoped = withEvents(revealed, ...resolved('希望', { kind: 'プレイヤーにダメージを与える', player: '後攻', amount: 100 }))
     const timeline = playing(before, [arrivalOf(before, revealed, hoped, decided(hoped, '先攻'))])
 
-    expect([0, 1050, 3049].map((now) => animationAt(timeline, now).board?.result)).toEqual([undefined, undefined, undefined])
-    expect(animationAt(timeline, 1050).cutIns).toHaveLength(1)
-    expect(animationAt(timeline, 3050)).toMatchObject({ caughtUp: true, board: { result: { winner: '後攻' } } })
+    expect([0, 1050, 3799].map((now) => animationAt(timeline, now).board?.result)).toEqual([undefined, undefined, undefined])
+    expect(animationAt(timeline, 1050).bands).toHaveLength(1)
+    expect(animationAt(timeline, 3800)).toMatchObject({ caughtUp: true, board: { result: { winner: '後攻' } } })
   })
 
-  it('判定のほかの決着は、これまでどおり、カットインの始めに表示する', () => {
+  it('効果の後の決着は、効果の帯と結果の帯を見せ終えてから表示する', () => {
     const before = duel()
     const played = withEvents(before, ...resolved('プレイ', { kind: 'プレイヤーにダメージを与える', player: '後攻', amount: 100 }))
     const timeline = playing(before, [arrivalOf(before, played, decided(played, '後攻'))])
 
-    expect(animationAt(timeline, 0).cutIns).toHaveLength(1)
-    expect(animationAt(timeline, 0).board?.result).toBeDefined()
+    expect(animationAt(timeline, 0).bands).toHaveLength(1)
+    expect(animationAt(timeline, 2749).board?.result).toBeUndefined()
+    expect(animationAt(timeline, 2750).board?.result).toBeDefined()
   })
 })
 
@@ -287,27 +298,27 @@ describe('動きを付けない途中の盤面', () => {
   const before = duel({ 先攻: 500 })
   const lines = Array.from({ length: 4 }, (_, at) => ({ kind: 'プレイヤーにダメージを与える', player: '先攻', amount: 100 + at }) as const)
 
-  it('効果の命令ごとの途中の盤面が並んでも、カットインは 1 つで、長さも盤面の切り替わりも変化しない', () => {
+  it('途中の盤面が省略された盤面（古いサーバ）の効果は、これまでどおり、見出しと本文のカットインを 2 秒表示する', () => {
     const boards = lines.map((_, at) => ({ ...withEvents(before, ...resolved('プレイ', ...lines.slice(0, at + 1))), damage: { 先攻: 600 + at, 後攻: 0 } }))
-    const arrival = arrivalOf(before, ...boards)
-    const after = playing(before, [arrival])
-    const without = playing(before, [{ ...arrival, eventBreaks: undefined }])
+    const timeline = playing(before, [{ ...arrivalOf(before, ...boards), eventBreaks: undefined }])
 
-    // 違うのは、省略した盤面に、古いサーバの盤面として拡大しないフラグ（`battleUnstaged`）が立つことだけである。
-    const frameAt = (timeline: AnimationTimeline, now: number) => ({ ...animationAt(timeline, now), battleUnstaged: false })
-    for (const now of [0, 1000, 1999, 2000]) expect(frameAt(after, now)).toEqual(frameAt(without, now))
-    expect(animationAt(after, 0).board).toBe(boards.at(-1))
-    expect(animationAt(after, 2000).caughtUp).toBe(true)
+    expect(animationAt(timeline, 0).cutIns.map(({ view }) => view.lines)).toEqual([lines.map(({ amount }) => `自分に${amount}ダメージ`)])
+    expect(animationAt(timeline, 0)).toMatchObject({ board: boards.at(-1), bands: [] })
+    expect(animationAt(timeline, 1999).cutIns).toHaveLength(1)
+    expect(animationAt(timeline, 2000)).toMatchObject({ caughtUp: true, cutIns: [] })
   })
 
-  it('効果のダメージで判定が始まる時は、カットインの間は判定の前の数値を表示し、終わってから判定を始める', () => {
+  it('効果のダメージで判定が始まる時は、数え終わってから判定の開始の帯を表示する（総合ルール 第4部 第14章 4-12）', () => {
     const played = { ...withEvents(before, ...resolved('プレイ', { ...lines[0]!, amount: 1000 })), damage: { 先攻: 1500, 後攻: 0 } }
     const timeline = playing(before, [arrivalOf(before, played, judgmentStarted(played, '先攻'))])
 
-    expect(animationAt(timeline, 0)).toMatchObject({ board: { damage: { 先攻: 1500 } }, act: undefined })
-    expect(headings(timeline, 1999)).toEqual([])
-    expect(headings(timeline, 2000)).toEqual(['スマッシュ判定 開始'])
-    expect(animationAt(timeline, 2500).board?.damage.先攻).toBe(500)
+    // 効果の帯の間は効果の前の値。結果の帯の間も、拡大した数値を数え終えて元の大きさに戻るまで、前の値のまま隠す。
+    expect(animationAt(timeline, 0)).toMatchObject({ board: { damage: { 先攻: 500 } }, act: { act: { kind: '効果の帯' } } })
+    expect(animationAt(timeline, 2499)).toMatchObject({ board: { damage: { 先攻: 500 } }, playerEffects: new Map([['先攻', { glow: 'ダメージ', number: '隠す' }]]) })
+    expect(animationAt(timeline, 2500).board?.damage.先攻).toBe(1500)
+    expect(headings(timeline, 2749)).toEqual([])
+    expect(headings(timeline, 2750)).toEqual(['スマッシュ判定 開始'])
+    expect(animationAt(timeline, 3250).board?.damage.先攻).toBe(500)
   })
 
   it('途中の盤面が省略された盤面（古いサーバ）は、判定も場面に分けず、届いた時に最後の盤面を表示する', () => {

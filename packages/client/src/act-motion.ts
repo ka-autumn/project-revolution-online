@@ -1,8 +1,10 @@
 import type { Player } from '@revolution/engine'
 
 import { ACT_ATTRIBUTE } from './act-flights.js'
-import { BATTLE_MS, CLASH_RETURN_MS, FALL_MS, clashOf } from './battle-acts.js'
-import type { BattleAct } from './battle-acts.js'
+import { BATTLE_MS, CLASH_RETURN_MS, FALL_MS, clashOf, isBattleAct } from './battle-acts.js'
+import type { BattleAct, FallingCard } from './battle-acts.js'
+import { BURN_MS, BURN_TALLY, DISCARD_RING_MS, STAT_TALLY } from './effect-acts.js'
+import type { EffectAct } from './effect-acts.js'
 import type { ActPart } from './act-flights.js'
 import { COUNTING_NUMBER, MOVING_CARD } from './duel-board.js'
 import { bezier, clamp, easeIn, easeOut, settling, valuesAt } from './motion-curve.js'
@@ -41,6 +43,8 @@ interface Pose {
 
 /** 拡大した数値の文字の大きさ（px）。 */
 const tallySize = (phone: boolean): number => (phone ? 30 : 46)
+/** 拡大した BP・SP の文字の大きさ（px）。 */
+const statSize = (phone: boolean): number => (phone ? 19 : 30)
 /** めくったカードを見せる時の幅（px）。 */
 const revealWidth = (phone: boolean): number => (phone ? 125 : 150)
 /** 飛んでいるユニットの、スクエアにいる時に対する大きさ。 */
@@ -84,16 +88,23 @@ export function createActMotion({ root, clock, isPhone }: {
     for (const card of touched) {
       card.style.removeProperty('translate')
       card.style.removeProperty('z-index')
-      card.classList.remove(STRUCK_CARD)
+      card.style.removeProperty('--ring')
+      card.classList.remove(STRUCK_CARD, RINGED_CARD)
     }
     touched = []
     if (shown === undefined) return
     const elapsed = clock() - shown.startedAt
     const spans = movingSpansOf(shown.act, shown.reducedMotion)
-    if (spans.length === 0) return
     const whoseOf = (player: Player): Whose => (player === viewer ? '自分' : '相手')
-    // 動き始める前にも 1 度塗る。塗るまでの要素は画面の左上にあるので、始めから隠しておくためである。
-    if (isBattleAct(shown.act)) touched = paintBattle(root, shown.act, elapsed, whoseOf, isPhone(), shown.reducedMotion)
+    // 動き始める前にも 1 度塗る。塗るまでの要素は画面の左上にあるので、始めから隠しておくためである。効果の結果は、
+    // 動く要素が無い間も、カードを光らせる。
+    if (isEffectAct(shown.act)) {
+      const painted = paintEffect(root, shown.act, elapsed, whoseOf, isPhone(), shown.reducedMotion)
+      touched = painted.touched
+      shaken = painted.shaken
+    } else if (spans.length === 0) {
+      return
+    } else if (isBattleAct(shown.act)) touched = paintBattle(root, shown.act, elapsed, whoseOf, isPhone(), shown.reducedMotion)
     else shaken = paintAct(root, shown, elapsed, whoseOf, isPhone())
     if (spans.some(({ from, until }) => elapsed >= from && elapsed < until)) frame = requestAnimationFrame(run)
   }
@@ -213,12 +224,38 @@ function paintSmash(root: HTMLElement, { from, amount }: Extract<SceneAct, { rea
       burst.style.transform = `scale(${scale})`
     }
   }
+  return shakePanel(panel, struck, target)
+}
+
+/** ぶつかってから `struck` ミリ秒の、プレイヤーの枠の揺れ。揺らしている間は枠を返す。 */
+function shakePanel(panel: HTMLElement, struck: number, target: Whose): HTMLElement | undefined {
   if (struck < 0 || struck >= SHAKE_MS) return undefined
   const away = target === '相手' ? -1 : 1
   const points = [[0, 0], [-6, away * 9], [7, away * -4], [-4, 0], [0, 0]] as const
   const { x, y } = valuesAt(points.map(([dx, dy], at) => ({ at: at / (points.length - 1), values: { x: dx, y: dy } })), settling(struck / SHAKE_MS))
   panel.style.transform = `translate(${x}px, ${y}px)`
   return panel
+}
+
+/** ぶつかった所の光。 */
+function paintBurst(root: HTMLElement, contact: { readonly x: number; readonly y: number } | undefined, struck: number): void {
+  const burst = partOf(root, '火花')
+  if (burst === null) return
+  const bursting = contact !== undefined && struck >= 0 && struck < BURST_MS
+  showing(burst, bursting)
+  if (!bursting) return
+  const { opacity, scale } = valuesAt(
+    [
+      { at: 0, values: { opacity: 1, scale: 0.3 } },
+      { at: 0.5, values: { opacity: 0.9, scale: 1 } },
+      { at: 1, values: { opacity: 0, scale: 1.35 } },
+    ],
+    settling(struck / BURST_MS),
+  )
+  burst.style.left = `${contact.x}px`
+  burst.style.top = `${contact.y}px`
+  burst.style.opacity = String(opacity)
+  burst.style.transform = `scale(${scale})`
 }
 
 function smashingPose({ home, back, near }: ReturnType<typeof smashPath>, elapsed: number): Pose {
@@ -290,8 +327,184 @@ const STRUCK_CARD = 'card--打たれた'
 const STRUCK_GLOW_MS = 450
 const SHIVER_MS = 350
 
-const BATTLE_KINDS: ReadonlySet<SceneAct['kind']> = new Set(['バトルの開始', 'バトルのステップ', 'バトルダメージ', 'バトルダメージなし', '捨札へ動く', 'バトルの終了', '拡大をやめる', '拡大に戻る'])
-const isBattleAct = (act: SceneAct): act is BattleAct => BATTLE_KINDS.has(act.kind)
+/** 拡大した枠の中のユニットの、ダメージの数字のクラス。 */
+const ZOOMED_BLOW = 'blow--拡大'
+/** 光らせているカードのクラス。色は `--ring` に設定する。 */
+const RINGED_CARD = 'card--光る'
+/** 結果ごとの、カードの縁の光の色。 */
+const RING = { 上がる: '#e08a00', 下がる: '#2f6fd0', フリーズ: '#2f7fd6', 効果: '#e08a00', 破壊: '#d81428', 捨札: '#ffd23a' } as const
+
+const isEffectAct = (act: SceneAct): act is EffectAct => act.kind === '効果の帯' || act.kind === '結果の帯'
+
+/**
+ * 盤面のカード。拡大した枠の中にいればそこの、いなければ盤面のスクエアのカード。効果の動きと、捨札へ動き始めるユニットの
+ * 両方で使う。バトル終了ステップには、今のバトルのスクエアの外にいる、中央エリアを指定してプレイしたユニットも捨札に置く
+ * （総合ルール 第3部 第16章 2-2）ので、枠の中のどちら側かでは探さない。
+ */
+function cardElementOf(root: HTMLElement, id: string): HTMLElement | null {
+  return (
+    root.querySelector<HTMLElement>(`.duel > .stage:not([aria-hidden]) [data-card-id="${id}"]`) ??
+    root.querySelector<HTMLElement>(`.duel .board .square [data-card-id="${id}"]`)
+  )
+}
+
+/** カードの縁を光らせる。 */
+function ring(card: HTMLElement | null, color: string, touched: HTMLElement[]): void {
+  if (card === null) return
+  card.classList.add(RINGED_CARD)
+  card.style.setProperty('--ring', color)
+  touched.push(card)
+}
+
+/** 今表示している帯（入ってくる途中のものを含む、いちばん新しいもの）の位置と大きさ。 */
+function currentBandBox(root: HTMLElement): DOMRect | undefined {
+  const bands = root.querySelectorAll<HTMLElement>('.duel .overlay-layer .effect-band')
+  return bands[bands.length - 1]?.getBoundingClientRect()
+}
+
+/**
+ * 結果の帯と同時に起こす盤面の動き（仕様書の「効果の帯と結果の帯」「数値の変化」「プレイヤーへのダメージ」「捨札に
+ * 置かれるユニット」）。動かした・光らせたカードと、揺らしたプレイヤーの枠を返す（次に塗る前に戻す）。
+ */
+function paintEffect(
+  root: HTMLElement,
+  act: EffectAct,
+  elapsed: number,
+  whoseOf: (player: Player) => Whose,
+  phone: boolean,
+  reducedMotion: boolean,
+): { readonly touched: readonly HTMLElement[]; readonly shaken: HTMLElement | undefined } {
+  const touched: HTMLElement[] = []
+  if (act.kind === '効果の帯') return { touched, shaken: undefined }
+  const { result } = act
+  switch (result.kind) {
+    case 'ダメージ': {
+      const numbers = partsOf(root, 'ダメージ')
+      const shifts = new Map<HTMLElement, number>()
+      result.hits.forEach(({ card }, at) => {
+        const target = cardElementOf(root, card)
+        const number = numbers[at]
+        if (target === null) {
+          if (number !== undefined) showing(number, false)
+          return
+        }
+        if (elapsed < STRUCK_GLOW_MS) {
+          target.classList.add(STRUCK_CARD)
+          touched.push(target)
+          const points = [0, -5, 5, -3, 0]
+          if (!reducedMotion && elapsed < SHIVER_MS) {
+            shifts.set(target, valuesAt(points.map((each, index) => ({ at: index / (points.length - 1), values: { x: each } })), elapsed / SHIVER_MS).x)
+          }
+        }
+        if (number === undefined) return
+        // 拡大した枠の中のユニットには、バトルダメージと同じ大きさの数字を表示する。
+        number.classList.toggle(ZOOMED_BLOW, target.closest('.stage') !== null)
+        paintBlow(number, centerOf(target.getBoundingClientRect()), elapsed, BATTLE_MS.number, reducedMotion)
+      })
+      for (const [card, x] of shifts) card.style.translate = `${x}px 0`
+      return { touched, shaken: undefined }
+    }
+    case '数値': {
+      const [numbers, gains] = [partsOf(root, '数値'), partsOf(root, '増減')]
+      const avoid = currentBandBox(root)
+      result.changes.forEach(({ card, part, from, to, side }, at) => {
+        const unit = cardElementOf(root, card)
+        ring(unit, to > from ? RING.上がる : RING.下がる, touched)
+        const [number, gain, value] = [numbers[at], gains[at], unit?.querySelector<HTMLElement>(`.card__${part}`)]
+        if (number === undefined || gain === undefined) return
+        if (unit === null || value === null || value === undefined) {
+          showing(number, false)
+          showing(gain, false)
+          return
+        }
+        showing(number, true)
+        // SP の地は、カードの色の帯と同じにする。BP は黒のまま（仕様書の「数値の変化」）。
+        // ユニットの SP の地は、要素自身ではなく `::before` に塗ってあり、要素の背景色は透明である。カードの色の帯と
+        // 同じカスタムプロパティから取得し、半透明の所が透けないよう、下に白を敷く。
+        if (part === 'sp') {
+          const look = getComputedStyle(value)
+          const band = look.getPropertyValue('--card-art-band-gradient').trim()
+          const ink = look.getPropertyValue('--card-art-band-ink').trim()
+          number.style.background = band === '' ? look.backgroundColor : `${band}, #fff`
+          number.style.color = ink === '' ? look.color : ink
+        }
+        paintTally(
+          {
+            number,
+            gain,
+            home: value.getBoundingClientRect(),
+            size: statSize(phone),
+            from,
+            to,
+            timing: STAT_TALLY,
+            beside: side === 0 ? undefined : { card: unit.getBoundingClientRect(), side },
+            avoid,
+          },
+          elapsed,
+        )
+      })
+      return { touched, shaken: undefined }
+    }
+    case 'プレイヤーへのダメージ': {
+      const target = whoseOf(result.player)
+      const panel = root.querySelector<HTMLElement>(`.duel .player--${target}`)
+      const damage = panel?.querySelector<HTMLElement>('.player__damage strong')
+      const [number, gain, shot] = [partOf(root, '数値'), partOf(root, '増減'), partOf(root, '飛ぶ値')]
+      if (panel === null || panel === undefined || damage === null || damage === undefined || number === null || gain === null) return { touched, shaken: undefined }
+      const spot = paintTally({ number, gain, home: damage.getBoundingClientRect(), size: tallySize(phone), from: result.from, to: result.from + result.amount, timing: BURN_TALLY }, elapsed)
+      if (shot !== null) paintShot(shot, currentBandBox(root), spot, elapsed)
+      const struck = elapsed - BURN_MS.struck
+      paintBurst(root, spot, struck)
+      return { touched, shaken: shakePanel(panel, struck, target) }
+    }
+    case '捨札へ': {
+      if (elapsed < DISCARD_RING_MS) for (const { card } of result.falls) ring(cardElementOf(root, card.id), result.destroyed ? RING.破壊 : RING.捨札, touched)
+      if (!reducedMotion) paintFalls(root, result, elapsed, whoseOf, phone)
+      return { touched, shaken: undefined }
+    }
+    case '光る':
+      for (const card of result.cards) ring(cardElementOf(root, card), result.tone === 'フリーズ' ? RING.フリーズ : RING.効果, touched)
+      return { touched, shaken: undefined }
+    case '帯だけ':
+      return { touched, shaken: undefined }
+  }
+}
+
+/** ダメージの数字と「BP 0」。`shownFor` の間、ユニットの上に表示する。 */
+function paintBlow(number: HTMLElement, center: { readonly x: number; readonly y: number }, elapsed: number, shownFor: number, reducedMotion: boolean): void {
+  const visible = elapsed >= 0 && elapsed < shownFor
+  showing(number, visible)
+  if (!visible) return
+  const { opacity, scale } = valuesAt(
+    [
+      { at: 0, values: { opacity: 0, scale: reducedMotion ? 1 : 1.8 } },
+      { at: 0.2, values: { opacity: 1, scale: 1 } },
+      { at: 0.85, values: { opacity: 1, scale: 1 } },
+      { at: 1, values: { opacity: 0, scale: reducedMotion ? 1 : 0.95 } },
+    ],
+    settling(elapsed / shownFor),
+  )
+  number.style.left = `${center.x}px`
+  number.style.top = `${center.y}px`
+  number.style.opacity = String(opacity)
+  number.style.transform = `scale(${scale})`
+}
+
+/** 効果のダメージの値。結果の帯の上で大きくなり、プレイヤーの数値までまっすぐ飛んで、ぶつかったら消える。 */
+function paintShot(shot: HTMLElement, band: DOMRect | undefined, spot: { readonly x: number; readonly y: number }, elapsed: number): void {
+  const flying = elapsed < BURN_MS.struck
+  showing(shot, flying)
+  if (!flying) return
+  const from = band === undefined ? { x: window.innerWidth / 2, y: window.innerHeight / 2 } : { x: band.left + band.width / 2, y: band.top + band.height / 2 }
+  const rising = elapsed < BURN_MS.rise
+  const progress = rising ? 0 : dashing((elapsed - BURN_MS.rise) / (BURN_MS.struck - BURN_MS.rise))
+  const scale = rising ? 0.5 + 0.75 * easeOut(elapsed / BURN_MS.rise) : 1.25 - 0.3 * progress
+  shot.style.left = `${from.x + (spot.x - from.x) * progress}px`
+  shot.style.top = `${from.y + (spot.y - from.y) * progress}px`
+  shot.style.opacity = String(rising ? easeOut(elapsed / BURN_MS.rise) : 1)
+  shot.style.transform = `scale(${scale})`
+}
+
 const partsOf = (root: HTMLElement, part: ActPart): readonly HTMLElement[] => [...root.querySelectorAll<HTMLElement>(`[data-${ACT_ATTRIBUTE}="${part}"]`)]
 
 /**
@@ -329,9 +542,18 @@ function paintBattle(root: HTMLElement, act: BattleAct, elapsed: number, whoseOf
       label.style.opacity = String(opacity)
       return []
     }
-    case '捨札へ動く':
-      paintFalls(root, act, elapsed, whoseOf, phone)
+    case '捨札へ動く': {
+      // BP が 0 になって倒れたユニットの「BP 0」。
+      const labels = partsOf(root, 'BP0')
+      ;(act.zeroed ?? []).forEach((card, at) => {
+        const [label, unit] = [labels[at], cardElementOf(root, card)]
+        if (label === undefined) return
+        if (unit === null) showing(label, false)
+        else paintBlow(label, centerOf(unit.getBoundingClientRect()), elapsed, BATTLE_MS.number, reducedMotion)
+      })
+      if (!reducedMotion) paintFalls(root, act, elapsed, whoseOf, phone)
       return []
+    }
     default:
       return []
   }
@@ -427,26 +649,15 @@ function pileOf(root: HTMLElement, whose: Whose, phone: boolean): Pose | undefin
   return { ...centerOf(box), w: box.width }
 }
 
-/**
- * 捨札へ動き始めるユニット。拡大した枠の中にいればそこの、いなければ盤面のスクエアのカードである。バトル終了ステップには、
- * 今のバトルのスクエアの外にいる、中央エリアを指定してプレイしたユニットも捨札に置く（総合ルール 第3部 第16章 2-2）ので、
- * 枠の中のどちら側かでは探さない。
- */
-function fallingCardOf(root: HTMLElement, id: string): HTMLElement | null {
-  return (
-    root.querySelector<HTMLElement>(`.duel > .stage:not([aria-hidden]) [data-card-id="${id}"]`) ??
-    root.querySelector<HTMLElement>(`.duel .board .square [data-card-id="${id}"]`)
-  )
-}
 
 /** バトルダメージで倒れたユニットを、持ち主の捨札へ動かす。横向きのカードは、動きながら縦に戻す。 */
-function paintFalls(root: HTMLElement, act: Extract<BattleAct, { readonly kind: '捨札へ動く' }>, elapsed: number, whoseOf: (player: Player) => Whose, phone: boolean): void {
+function paintFalls(root: HTMLElement, act: { readonly falls: readonly FallingCard[] }, elapsed: number, whoseOf: (player: Player) => Whose, phone: boolean): void {
   const flights = partsOf(root, '捨札へ')
   act.falls.forEach(({ card, delay }, at) => {
     const flight = flights[at]
     if (flight === undefined) return
     const progress = (elapsed - delay) / FALL_MS.move
-    const source = progress >= 0 && progress < 1 ? fallingCardOf(root, card.id) : null
+    const source = progress >= 0 && progress < 1 ? cardElementOf(root, card.id) : null
     const pile = progress >= 0 && progress < 1 ? pileOf(root, whoseOf(card.owner), phone) : undefined
     showing(flight, source !== null && pile !== undefined)
     if (source === null || pile === undefined) return

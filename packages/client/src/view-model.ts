@@ -391,6 +391,12 @@ export interface LogLine {
    * しない——深さは届いた並び（`log.ts` の `LoggedEvent.during`）から決まる。
    */
   readonly depth: number
+  /**
+   * まとめて対象になる効果の、まとめの行と 1 体ずつの行のまとまり（対戦画面の仕様書の「操作ログの効果の行」）。まとめの行を
+   * 見出しにして、1 体ずつの行をその下に並べ、開閉する。`key` は、まとめの行を置いたできごとのログでの位置で、描き直しや
+   * 新しい行の追加をまたいで、開いたまとまりを見分けるのに使う。`count` は、まとまりの中の 1 体ずつの行の数。
+   */
+  readonly fold?: { readonly key: number; readonly role: 'まとめ' | '1体'; readonly count: number } | undefined
 }
 
 /**
@@ -1376,6 +1382,16 @@ function didLine(
 }
 
 /**
+ * 届いたログの長さに合わせた、開いているまとまり（`LogLine` の `fold` の `key`）。巻き戻した（「ひとつ戻る」・
+ * 「取り消す」）盤面が届いたら、巻き戻されたログの位置のまとまりを閉じたことにする。残すと、続く別の手で同じ位置に
+ * できたまとまりが、勝手に開いて表示される。確定して残っている位置のまとまりは、開いたままにする。
+ */
+export function openGroupsWithin(open: ReadonlySet<number>, logLength: number): ReadonlySet<number> {
+  const kept = [...open].filter((key) => key < logLength)
+  return kept.length === open.size ? open : new Set(kept)
+}
+
+/**
  * 起きたできごとを、読める行にする（#95）。
  *
  * 名指しされていないカードは、そのまま出さない。「不明なカード」とも書かない。
@@ -1395,22 +1411,29 @@ export function logLines(board: WirePerspective, choosing = false): readonly Log
   const named = (card: CardId | undefined): string | undefined =>
     card === undefined ? undefined : nameOf(names, card)
 
-  const folded = foldedInstructions(
-    board.log.map(({ event }) => event),
-    named,
-    board.viewer,
-    choosing,
-  )
-  const grouped = continuousLineGroups(board.log.map(({ event }) => event))
-  const headed = resolutionsHeadedByActions(board.log.map(({ event }) => event))
+  // 落とす行とまとめる行は、まとめの行（`summaryLinesOf`）でも使うので、1 度だけ組み立てて渡す。
+  const events = board.log.map(({ event }) => event)
+  const grouped = continuousLineGroups(events)
+  const into = new Map<WireDuelEvent, WireDuelEvent>()
+  const folded = foldedInstructions(events, named, board.viewer, choosing, into, grouped)
+  const headed = resolutionsHeadedByActions(events)
+  const { summaries, members } = summaryLinesOf(board, choosing, { folded, into, grouped })
 
-  return withCostsJoined(board.log)
+  const lines = withCostsJoined(board.log)
     .flatMap((entry) => {
       const { event, during } = entry.kind === '手' ? entry.action : entry.entry
-      const lines = entry.kind === '手' ? [paidActionLine(entry.costs, entry.action.event)] : linesOf(event)
-      return lines.map((line): LogLine => ({ ...line, kind: line.kind ?? 'できごと', depth: depthOf(event, during) }))
+      const summary = summaries.get(event)
+      const member = members.get(event)
+      const summaryLine: readonly LinePart[] =
+        summary === undefined || event.kind !== '命令を実行した' ? [] : [{ whose: whose(event.controller), text: summary.text, fold: { key: summary.key, role: 'まとめ', count: summary.count } }]
+      const own = (summary?.replaces === true ? [] : linesOf(event)).map((line) =>
+        member === undefined ? line : { ...line, fold: { key: member.key, role: '1体' as const, count: member.count } },
+      )
+      const parts = entry.kind === '手' ? [paidActionLine(entry.costs, entry.action.event)] : [...summaryLine, ...own]
+      return parts.map((line): LogLine => ({ ...line, kind: line.kind ?? 'できごと', depth: depthOf(event, during) }))
     })
     .reverse()
+  return withSummariesOnTop(lines)
 
   /**
    * コストを支払って行った手を、1 行の文にする（ADR-0051）。
@@ -1494,7 +1517,7 @@ export function logLines(board: WirePerspective, choosing = false): readonly Log
           : { whose: whose(event.controller), text }
       }
       case 'ダメージを受けた':
-        return { whose: whose(event.player), text: `ダメージ${event.amount}を受けた` }
+        return { whose: whose(event.player), text: `${event.amount}ダメージを受けた` }
       // フェイズやステップの始めに自動で行われる処理（#157）。行われた時しか届かない
       // ので、「行われなかった」を言い分ける必要はここに無い（`log.ts` の `リリースした`）。
       // リリースだけはゾーンごとに分けて何行かになるので、`linesOf` の側にある。
@@ -1518,14 +1541,14 @@ export function logLines(board: WirePerspective, choosing = false): readonly Log
         }
       }
       case 'ダメージを回復した':
-        return { whose: whose(event.player), text: `ダメージ${event.amount}を回復した` }
+        return { whose: whose(event.player), text: `${event.amount}ダメージを回復した` }
       case 'バトルが始まった': {
         const where = squareLabel(board.viewer, event.square)
         const units = [named(event.attacker), named(event.attacked)].filter((name) => name !== undefined)
         return separator('===', undefined, `バトル開始（${where}）${units.length === 0 ? '' : `：${units.join(' と ')}`}`)
       }
       case 'バトルダメージを与えた':
-        return { whose: undefined, text: about(named(event.to), 'に', `バトルダメージ${event.amount}`) }
+        return { whose: undefined, text: about(named(event.to), 'に', `${event.amount}バトルダメージ`) }
       case 'バトルが終わった':
         // 勝敗はここでは言わない。決まったのはバトル終了ステップの始めである（#160）。
         return separator('===', undefined, 'バトル終了')
@@ -1921,6 +1944,10 @@ function foldedInstructions(
   named: (card: CardId | undefined) => string | undefined,
   viewer: Player,
   choosing: boolean,
+  /** 落とした行を、その行の内容を言う行へ結び付けて書き込む先。結果の帯の盤面を決定するのに使う（`effectResolutionsOf`）。 */
+  into?: Map<WireDuelEvent, WireDuelEvent>,
+  /** 同じ `events` の `continuousLineGroups`。呼ぶ側が持っていれば、組み立て直さない。 */
+  groups: ReturnType<typeof continuousLineGroups> = continuousLineGroups(events),
 ): ReadonlySet<WireDuelEvent> {
   const folded = new Set<WireDuelEvent>()
 
@@ -1987,6 +2014,7 @@ function foldedInstructions(
           (chosenSquare !== undefined && names.squares.includes(chosenSquare))
         ) {
           folded.add(event)
+          into?.set(event, later)
           break
         }
       }
@@ -2004,11 +2032,13 @@ function foldedInstructions(
 
         remaining.delete(later.instruction.card ?? '')
         folded.add(later)
+        into?.set(later, event)
       }
     }
   })
 
-  for (const later of continuousLineGroups(events).later) folded.add(later)
+  for (const later of groups.later) folded.add(later)
+  for (const [later, head] of groups.headOf) into?.set(later, head)
 
   return folded
 }
@@ -2023,9 +2053,12 @@ function foldedInstructions(
 function continuousLineGroups(events: readonly WireDuelEvent[]): {
   readonly first: ReadonlyMap<WireDuelEvent, readonly LoggedContinuousChange[]>
   readonly later: ReadonlySet<WireDuelEvent>
+  /** 落とした行と、それをまとめて言う先頭の行。 */
+  readonly headOf: ReadonlyMap<WireDuelEvent, WireDuelEvent>
 } {
   const first = new Map<WireDuelEvent, LoggedContinuousChange[]>()
   const later = new Set<WireDuelEvent>()
+  const headOf = new Map<WireDuelEvent, WireDuelEvent>()
   let open = new Map<string, WireDuelEvent>()
 
   for (const event of events) {
@@ -2050,9 +2083,10 @@ function continuousLineGroups(events: readonly WireDuelEvent[]): {
 
     first.get(head)?.push(instruction.change)
     later.add(event)
+    headOf.set(event, head)
   }
 
-  return { first, later }
+  return { first, later, headOf }
 }
 
 /** 1 行にまとめる継続効果の変更の種類（`continuousLineGroups`）。 */
@@ -2127,9 +2161,9 @@ function instructionLine(
       return line === undefined ? OMITTED : withSubject(line, controller, whose)
     }
     case 'プレイヤーにダメージを与える':
-      return `${whose(instruction.player)}にダメージ${instruction.amount}`
+      return `${whose(instruction.player)}に${instruction.amount}ダメージ`
     case 'ユニットにダメージを与える':
-      return about(named(instruction.card), 'に', `ダメージ${instruction.amount}`)
+      return about(named(instruction.card), 'に', `${instruction.amount}ダメージ`)
     case '向きを変える':
       return about(named(instruction.card), 'を', instruction.orientation)
     // カードのテキストと同じ、支配者の行動として言う（ADR-0076）。置いた先のゾーンのプレイヤーを、いつも言う。
@@ -2288,58 +2322,375 @@ function headingOf(via: ResolutionVia, name: string | undefined): string {
   }
 }
 
+/** 効果の行 1 つと、その行が言うできごとの、`fresh` の中の位置。落とした行は、その内容を言う行に含める。 */
+interface ResolutionLine {
+  readonly text: string
+  readonly events: readonly number[]
+  /** 行そのもののできごとの位置。`events` には、この行にまとめた、前の選んだ行も含まれる。 */
+  readonly at: number
+}
+
+/** 落とす行（`foldedInstructions`）と、落とした行をまとめて言う行、1 行にまとめる継続効果（`continuousLineGroups`）。 */
+interface FoldedLines {
+  readonly folded: ReadonlySet<WireDuelEvent>
+  readonly into: ReadonlyMap<WireDuelEvent, WireDuelEvent>
+  readonly grouped: ReturnType<typeof continuousLineGroups>
+}
+
+function foldedLinesOf(events: readonly WireDuelEvent[], named: (card: CardId | undefined) => string | undefined, viewer: Player, choosing: boolean): FoldedLines {
+  const grouped = continuousLineGroups(events)
+  const into = new Map<WireDuelEvent, WireDuelEvent>()
+  return { folded: foldedInstructions(events, named, viewer, choosing, into, grouped), into, grouped }
+}
+
+/** 効果の解決 1 つ分の行。`heading` は、解決を始めた行が `fresh` に無い（解決の続きだけが届いた）時は `undefined`。 */
+interface ResolutionLines {
+  readonly whose: '自分' | '相手'
+  readonly heading: string | undefined
+  /** 解決を始めた行（続きなら最初の命令の行）の、`fresh` の中の位置。 */
+  readonly begins: number
+  readonly lines: readonly ResolutionLine[]
+}
+
 /**
- * 新しく届いた分から、表示するカットインを作成する（#104）。
+ * 新しく届いた分を、効果の解決ごとの行に割る（#104）。
  *
- * 切り出し方は「`能力を解決した` から、次の別種のできごとまでの `命令を実行した`」。1 つの
- * 解決の中に含まれる `選んでほしい` の往復（複数の答えに分かれて届く盤面）はここでは扱わない
- * ——`fresh` は 1 つの盤面で新しく見せるログ（`animation-clock.ts` が、届いた盤面の並びの 1 つ分ずつ渡す）
- * でしかなく、答えを待っている間は次の盤面が届かないので、そこで途切れることはない。
+ * 切り出し方は「`能力を解決した` から、次の別種のできごとまでの `命令を実行した`」。解決を始めた行が無い命令の並び
+ * （選択に答えた後に届いた、解決の続き）は、見出しの無い解決にする。
  *
  * 本文は既存の `instructionLine` をそのまま使い回す。新しい言い換えを二度書かない。
  */
-export function cutInViews(board: WirePerspective, fresh: readonly WireLoggedEvent[], choosing = false): readonly CutInView[] {
+function resolutionLinesOf(
+  board: WirePerspective,
+  fresh: readonly WireLoggedEvent[],
+  choosing: boolean,
+  /** `fresh` が解決の続きから始まる時の、その解決の支配者。続きの命令の持ち主は、選んだ人のこともあるためである。 */
+  continuing?: Player,
+  /** 同じ `fresh` の、落とす行とまとめる行。呼ぶ側が持っていれば、組み立て直さない。 */
+  analyzed?: FoldedLines,
+): readonly ResolutionLines[] {
   const names = namesIn(board)
   const whose = (player: Player): '自分' | '相手' => whoseOf(board, player)
   const named = (card: CardId | undefined): string | undefined =>
     card === undefined ? undefined : nameOf(names, card)
 
-  const views: { whose: '自分' | '相手'; heading: string; lines: string[]; omitted: boolean; unreadable: boolean }[] = []
+  const events = fresh.map(({ event }) => event)
+  const { folded, into, grouped } = analyzed ?? foldedLinesOf(events, named, board.viewer, choosing)
+  const positions = new Map(events.map((event, at) => [event, at]))
+  const views: { whose: '自分' | '相手'; heading: string | undefined; begins: number; lines: { text: string; event: WireDuelEvent }[]; omitted: boolean; unreadable: boolean }[] = []
   let open: (typeof views)[number] | undefined
 
-  const folded = foldedInstructions(
-    fresh.map(({ event }) => event),
-    named,
-    board.viewer,
-    choosing,
-  )
-  const grouped = continuousLineGroups(fresh.map(({ event }) => event))
-
-  for (const { event } of fresh) {
+  events.forEach((event, at) => {
     if (event.kind === '能力を解決した') {
-      open = { whose: whose(event.controller), heading: headingOf(event.via, named(event.source)), lines: [], omitted: false, unreadable: false }
+      open = { whose: whose(event.controller), heading: headingOf(event.via, named(event.source)), begins: at, lines: [], omitted: false, unreadable: false }
       views.push(open)
-      continue
+      return
     }
-    if (event.kind === '命令を実行した' && open !== undefined) {
-      if (folded.has(event)) continue
-      // 知らない種類の命令（#285）は並べない。カットインは読める分を見せる演出で、読めなかった
-      // ことはログの欄が言う（`UNREADABLE_LOG`）。全部が読めなければ、見出しだけになる。
-      const line = instructionLine(event.instruction, board, named, whose, event.controller, grouped.first.get(event))
-      if (line === OMITTED) open.omitted = true
-      else if (line === undefined) open.unreadable = true
-      else open.lines.push(line)
-      continue
+    if (event.kind !== '命令を実行した') {
+      open = undefined
+      return
     }
-    open = undefined
-  }
+    if (open === undefined) {
+      const controller = at === 0 && continuing !== undefined ? continuing : event.controller
+      open = { whose: whose(controller), heading: undefined, begins: at, lines: [], omitted: false, unreadable: false }
+      views.push(open)
+    }
+    if (folded.has(event)) return
+    // 知らない種類の命令（#285）は並べない。カットインは読める分を見せる演出で、読めなかった
+    // ことはログの欄が言う（`UNREADABLE_LOG`）。全部が読めなければ、見出しだけになる。
+    const line = instructionLine(event.instruction, board, named, whose, event.controller, grouped.first.get(event))
+    if (line === OMITTED) open.omitted = true
+    else if (line === undefined) open.unreadable = true
+    else open.lines.push({ text: line, event })
+  })
+
+  // 行ごとの、その行が言うできごとの位置。落とした行のうち、その行が内容を言うものも含める。ログ全体を 1 度だけたどって
+  // 集計する。行ごとにログ全体をたどると、長い対戦で、描き直すたびの手間がログの件数の 2 乗で増えるためである。
+  const covering = new Map<WireDuelEvent, number[]>()
+  events.forEach((event, at) => {
+    let target: WireDuelEvent | undefined = event
+    // 選んだ行は、手札へ加えた行のように、さらに別の行へまとめられることがある。たどった先の行は、どれもこの位置を言う。
+    for (let hops = 0; target !== undefined && hops <= events.length; hops += 1) {
+      const covered = covering.get(target)
+      if (covered === undefined) covering.set(target, [at])
+      else if (covered.at(-1) !== at) covered.push(at)
+      target = into.get(target)
+    }
+  })
+  /** 行が言うできごとの位置。 */
+  const coveredBy = (head: WireDuelEvent): readonly number[] => covering.get(head) ?? [positions.get(head)!]
 
   // 並べる行が、出さない行（`OMITTED`）だけで空になった解決は、見出しだけのカットインを出さない。
   // 読めなかった行（#285）が 1 つでもあれば、出さない行が混ざって本文が空になっても、見出しを残す。
   // 読めないものを黙って飛ばさず、読めないと言うことを優先する（ADR-0038）。
   return views
     .filter((view) => view.lines.length > 0 || view.unreadable || !view.omitted)
-    .map(({ whose: owner, heading, lines }) => ({ whose: owner, heading, lines }))
+    .map(({ whose: owner, heading, begins, lines }) => ({ whose: owner, heading, begins, lines: lines.map(({ text, event }) => ({ text, events: coveredBy(event), at: positions.get(event)! })) }))
+}
+
+/**
+ * 新しく届いた分から、表示するカットインを作成する（#104）。途中の盤面を送らない古いサーバの盤面だけで使う。
+ * 途中の盤面が届く時は、効果の帯と結果の帯（`effectResolutionsOf`）で見せる。
+ *
+ * 1 つの解決の中に含まれる `選んでほしい` の往復（複数の答えに分かれて届く盤面）はここでは扱わない
+ * ——`fresh` は 1 つの盤面で新しく見せるログ（`animation-clock.ts` が、届いた盤面の並びの 1 つ分ずつ渡す）
+ * でしかなく、答えを待っている間は次の盤面が届かないので、そこで途切れることはない。解決の続きだけが届いた
+ * 命令の並び（見出しが無い）は、これまでどおり表示しない。
+ */
+export function cutInViews(board: WirePerspective, fresh: readonly WireLoggedEvent[], choosing = false): readonly CutInView[] {
+  return resolutionLinesOf(board, fresh, choosing).flatMap(({ whose, heading, lines }) =>
+    heading === undefined ? [] : [{ whose, heading, lines: lines.map(({ text }) => text) }],
+  )
+}
+
+/** 結果の帯 1 本。`events` は、その帯が言うできごとの、`fresh` の中の位置。 */
+export interface EffectBandView {
+  readonly text: string
+  readonly events: readonly number[]
+}
+
+/** 効果の解決 1 つ分の、効果の帯と結果の帯（対戦画面の仕様書の「効果の帯と結果の帯」）。 */
+export interface EffectResolutionView {
+  readonly whose: '自分' | '相手'
+  /** 効果の帯の見出し。解決の続きだけが届いた時は `undefined` で、効果の帯は表示しない。 */
+  readonly heading: string | undefined
+  readonly begins: number
+  readonly results: readonly EffectBandView[]
+}
+
+/**
+ * 新しく届いた分を、効果の解決ごとの、効果の帯と結果の帯にする。結果の帯の文は、操作ログの効果の行と同じである。
+ *
+ * まとめて対象になる効果（エリア・敵の全部・条件に合う一部に及ぶもの）は、行が対象の数だけ並ぶ。結果の帯は、これを 1 本に
+ * まとめる（`groupedBands`）。1 体ずつ選んだ効果は、1 体につき 1 本のままにする。
+ *
+ * `board` は、行の名前を取得する盤面で、`fresh` を全部済ませた後の盤面である（引いたカードの名前は、引いた後の盤面に
+ * ある）。
+ */
+export function effectResolutionsOf(
+  board: WirePerspective,
+  fresh: readonly WireLoggedEvent[],
+  { choosing = false, continuing }: { readonly choosing?: boolean; readonly continuing?: Player | undefined } = {},
+): readonly EffectResolutionView[] {
+  return resolutionLinesOf(board, fresh, choosing, continuing).map(({ whose, heading, begins, lines }) => ({
+    whose,
+    heading,
+    begins,
+    results: groupedBands(board, fresh, begins, lines),
+  }))
+}
+
+/**
+ * 操作ログの、まとめの行（仕様書の「操作ログの効果の行」）。まとめて対象になる効果と、同じユニットの BP と SP の変化は、
+ * 結果の帯と同じ文の行を、1 体ずつの行の前に出力する。キーは、まとめの行を置く位置のできごとで、`replaces` が真なら、
+ * そのできごとの行（エリアを選んだ行）の代わりに置く。
+ *
+ */
+function summaryLinesOf(
+  board: WirePerspective,
+  choosing: boolean,
+  analyzed: FoldedLines,
+): {
+  readonly summaries: ReadonlyMap<WireDuelEvent, { readonly text: string; readonly replaces: boolean; readonly key: number; readonly count: number }>
+  readonly members: ReadonlyMap<WireDuelEvent, { readonly key: number; readonly count: number }>
+} {
+  const summaries = new Map<WireDuelEvent, { readonly text: string; readonly replaces: boolean; readonly key: number; readonly count: number }>()
+  const members = new Map<WireDuelEvent, { readonly key: number; readonly count: number }>()
+  const { log } = board
+  for (const { begins, lines } of resolutionLinesOf(board, log, choosing, undefined, analyzed)) {
+    for (const band of groupedBands(board, log, begins, lines)) {
+      const covered = lines.filter(({ events }) => events.some((at) => band.events.includes(at)))
+      if (covered.length < 2) continue
+      // 位置は、行そのもののできごとで取る。行にまとめた、前の選んだ行の位置ではない。選んだ行は表示しないので、そこに
+      // 置くと、まとめの行と 1 体ずつの行が結び付かない。
+      const key = covered[0]!.at
+      const event = log[key]!.event
+      const replaces = event.kind === '命令を実行した' && event.instruction.kind === '選ぶ' && event.instruction.areaRow !== undefined
+      const memberLines = replaces ? covered.slice(1) : covered
+      summaries.set(event, { text: band.text, replaces, key, count: memberLines.length })
+      for (const line of memberLines) members.set(log[line.at]!.event, { key, count: memberLines.length })
+    }
+  }
+  return { summaries, members }
+}
+
+/**
+ * まとめの行を、そのまとまりの 1 体ずつの行の上に置く。ログは新しい行が上に並ぶが、まとまりの中だけは、まとめの行を
+ * 見出しとして先に読ませる（仕様書の「操作ログの効果の行」）。1 体ずつの行どうしは、新しい行が上のままにする。
+ */
+function withSummariesOnTop(lines: readonly LogLine[]): readonly LogLine[] {
+  const summaries = new Map(lines.flatMap((line) => (line.fold?.role === 'まとめ' ? [[line.fold.key, line] as const] : [])))
+  const placed: LogLine[] = []
+  const emitted = new Set<number>()
+  // まとまりの最初の 1 体ずつの行の直前に、まとめの行を置く。1 体ずつの行が無ければ、元の位置のままにする。
+  for (const line of lines) {
+    const { fold } = line
+    if (fold === undefined) {
+      placed.push(line)
+    } else if (fold.role === 'まとめ') {
+      // 1 体ずつの行の前に置いた後なら、元の位置には置かない。
+      if (!emitted.has(fold.key)) placed.push(line)
+      emitted.add(fold.key)
+    } else {
+      const summary = summaries.get(fold.key)
+      if (!emitted.has(fold.key) && summary !== undefined) placed.push(summary)
+      emitted.add(fold.key)
+      placed.push(line)
+    }
+  }
+  return placed
+}
+
+/** まとめる命令の種類と値。同じ値の命令が続いた時に、1 本の帯にまとめる。まとめない命令は `undefined`。 */
+function groupKeyOf(instruction: LoggedInstruction): string | undefined {
+  switch (instruction.kind) {
+    case 'ユニットにダメージを与える':
+      return `ダメージ／${instruction.amount}`
+    case '破壊する':
+      return '破壊'
+    case '向きを変える':
+      return `向き／${instruction.orientation}`
+    case '継続効果を作成する':
+      return instruction.change.kind === 'ＢＰの変更' || instruction.change.kind === 'ＳＰの変更'
+        ? `継続／${instruction.duration}／${instruction.change.kind}／${instruction.change.amount}`
+        : undefined
+    default:
+      return undefined
+  }
+}
+
+/**
+ * 結果の帯。同じ解決の中で、同じ種類・同じ値の命令が、1 体ずつ選ばれていないユニットに続けて起きた時は、1 本にまとめる
+ * （仕様書の「効果の帯と結果の帯」）。
+ *
+ * - 1 体ずつか、まとめてかは、命令の前の選んだ行で決定する。対象のユニットを選んだ行（`選ぶ` の `card`）があれば、
+ *   1 体ずつ選んだ効果なので、まとめない。
+ * - エリアを選んだ行（`選ぶ` の `areaRow`）があれば「〈エリア〉に…」、無ければ、見る人から見た敵・味方ごとに、数で
+ *   「敵3体」と言う。両方に及んだ時は「敵2体と味方2体」のように並べる。敵の全部に及んでも「全員」とは言わない。操作ログは
+ *   今の盤面だけから行を組み立てるので、解決した時点に場にいた敵の数を取得できないためである。
+ * - 同じユニットの BP と SP が続けて変化した時は、1 本にまとめる（「〈名前〉はターンの終わりまでBP+2000、SP+500」）。
+ */
+function groupedBands(
+  board: WirePerspective,
+  fresh: readonly WireLoggedEvent[],
+  begins: number,
+  lines: readonly ResolutionLine[],
+): readonly EffectBandView[] {
+  const instructionAt = (at: number): { readonly instruction: LoggedInstruction; readonly controller: Player } | undefined => {
+    const event = fresh[at]?.event
+    return event?.kind === '命令を実行した' ? event : undefined
+  }
+  /** 行そのものの命令（まとめた行の、落とした分を除く）。 */
+  const ownOf = (line: ResolutionLine): ReturnType<typeof instructionAt> =>
+    line.events.map(instructionAt).find((each) => each !== undefined && each.instruction.kind !== '選ぶ')
+  /**
+   * `card` を、`at` より前に、この解決の中で選んだか。後の選択で、先のまとめ方が変化しないように、行ごとにその行より前だけを
+   * 参照する。
+   */
+  const firstChosen = new Map<CardId, number>()
+  // カードを最初に選んだ位置を、解決ごとに 1 度だけ記録する。行ごとに解決の先頭からたどると、1 回の解決の命令が多い時に、
+  // 手間が命令の数の 2 乗で増えるためである。
+  for (let each = begins; each < fresh.length; each += 1) {
+    const event = fresh[each]?.event
+    if (each > begins && event?.kind !== '命令を実行した') break
+    if (event?.kind === '命令を実行した' && event.instruction.kind === '選ぶ' && event.instruction.card !== undefined && !firstChosen.has(event.instruction.card)) {
+      firstChosen.set(event.instruction.card, each)
+    }
+  }
+  const chosenBefore = (card: CardId, at: number): boolean => (firstChosen.get(card) ?? Number.POSITIVE_INFINITY) < at
+  const targetOf = (line: ResolutionLine): CardId | undefined => {
+    const own = ownOf(line)?.instruction
+    return own !== undefined && 'card' in own && typeof own.card === 'string' ? own.card : undefined
+  }
+  const keyOf = (line: ResolutionLine): string | undefined => {
+    const own = ownOf(line)
+    const card = targetOf(line)
+    const key = own === undefined ? undefined : groupKeyOf(own.instruction)
+    return key === undefined || card === undefined || chosenBefore(card, line.at) || line.events.length !== 1 ? undefined : `${key}／${own!.controller}`
+  }
+  /** 行が言う、選ぶ命令を除いた命令の数。選んだ行をまとめた行も、命令が 1 つなら 1 である。 */
+  const ownCountOf = (line: ResolutionLine): number => line.events.filter((at) => instructionAt(at)?.instruction.kind !== '選ぶ').length
+
+  /** エリアを選んだ行の、選んだエリア。まとめた帯が「〈エリア〉に…」と言うので、その帯に含める。 */
+  const chosenAreaOf = (line: ResolutionLine): SquareIndex | undefined => {
+    if (line.events.length !== 1) return undefined
+    const own = instructionAt(line.events[0]!)?.instruction
+    return own?.kind === '選ぶ' ? own.areaRow : undefined
+  }
+
+  const bands: EffectBandView[] = []
+  for (let at = 0; at < lines.length; ) {
+    const line = lines[at]!
+    const area = chosenAreaOf(line)
+    const head = area !== undefined ? 1 : 0
+    const first = lines[at + head]
+    const key = first === undefined ? undefined : keyOf(first)
+    const targets = new Set(first === undefined ? [] : [targetOf(first)])
+    let until = at + head + 1
+    // 同じユニットが再び対象になった所で分ける。同じユニットに続けて起きたことは、別々の結果である。
+    while (key !== undefined && until < lines.length && keyOf(lines[until]!) === key && !targets.has(targetOf(lines[until]!))) {
+      targets.add(targetOf(lines[until]!))
+      until += 1
+    }
+    const members = lines.slice(at + head, until)
+    if (members.length >= 2 || (head === 1 && members.length === 1 && key !== undefined)) {
+      bands.push({ text: groupedText(board, ownOf(first!)!.instruction, members.map(targetOf) as CardId[], area), events: lines.slice(at, until).flatMap(({ events }) => events) })
+      at = until
+      continue
+    }
+    const next = lines[at + 1]
+    const statPair = next === undefined ? undefined : pairedStatText(board, ownOf(line)?.instruction, ownOf(next)?.instruction, ownCountOf(line) === 1 && ownCountOf(next) === 1)
+    if (statPair !== undefined && next !== undefined) {
+      bands.push({ text: statPair, events: [...line.events, ...next.events] })
+      at += 2
+      continue
+    }
+    bands.push({ text: line.text, events: line.events })
+    at += 1
+  }
+  return bands
+}
+
+/**
+ * まとめた帯の、対象の言い方（「敵エリア」「敵3体」「敵2体と味方2体」）。敵か味方かは、カードの支配者で決定する。
+ * 倒れて場を離れたユニットは、ログが名指ししているカード（`namedInLog`）から取得する。
+ */
+function groupSubject(board: WirePerspective, cards: readonly CardId[], area: SquareIndex | undefined): string {
+  if (area !== undefined) return areaLabel(board.viewer, area)
+  const known = namableInstances(board)
+  const sides = (['敵', '味方'] as const).flatMap((side) => {
+    const own = (controller: Player): boolean => (controller === board.viewer) === (side === '味方')
+    const hit = cards.filter((card) => known.some((unit) => unit.id === card && own(unit.controller))).length
+    return hit === 0 ? [] : [`${side}${hit}体`]
+  })
+  return sides.length === 0 ? `${cards.length}体` : sides.join('と')
+}
+
+function groupedText(board: WirePerspective, instruction: LoggedInstruction, cards: readonly CardId[], area: SquareIndex | undefined): string {
+  const subject = groupSubject(board, cards, area)
+  switch (instruction.kind) {
+    case 'ユニットにダメージを与える':
+      return `${subject}に${instruction.amount}ダメージ`
+    case '破壊する':
+      return `${subject}を破壊した`
+    case '向きを変える':
+      return `${subject}を${instruction.orientation}`
+    case '継続効果を作成する':
+      return `${subject}は${instruction.duration}${continuousChangeLabel(instruction.change) ?? ''}`
+    default:
+      return subject
+  }
+}
+
+/** 同じユニットの BP と SP が、同じ期限で続けて変化した時の 1 本の帯。当たらなければ `undefined`。 */
+function pairedStatText(board: WirePerspective, first: LoggedInstruction | undefined, second: LoggedInstruction | undefined, single: boolean): string | undefined {
+  if (!single || first?.kind !== '継続効果を作成する' || second?.kind !== '継続効果を作成する') return undefined
+  if (first.card === undefined || first.card !== second.card || first.duration !== second.duration) return undefined
+  const kinds = [first.change.kind, second.change.kind]
+  if (!kinds.includes('ＢＰの変更') || !kinds.includes('ＳＰの変更')) return undefined
+  const name = namesIn(board).get(first.card)
+  const [a, b] = [continuousChangeLabel(first.change), continuousChangeLabel(second.change)]
+  return name === undefined || a === undefined || b === undefined ? undefined : `${name}は${first.duration}${a}、${b}`
 }
 
 /**
