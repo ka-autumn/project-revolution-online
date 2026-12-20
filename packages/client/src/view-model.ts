@@ -2566,8 +2566,8 @@ function groupKeyOf(instruction: LoggedInstruction): string | undefined {
  * - 1 体ずつか、まとめてかは、命令の前の選んだ行で決定する。対象のユニットを選んだ行（`選ぶ` の `card`）があれば、
  *   1 体ずつ選んだ効果なので、まとめない。
  * - エリアを選んだ行（`選ぶ` の `areaRow`）があれば「〈エリア〉に…」、無ければ、見る人から見た敵・味方ごとに、数で
- *   「敵3体」と言う。両方に及んだ時は「敵2体と味方2体」のように並べる。敵の全部に及んでも「全員」とは言わない。操作ログは
- *   今の盤面だけから行を組み立てるので、解決した時点に場にいた敵の数を取得できないためである。
+ *   「敵3体」と言う。両方に及んだ時は「敵2体と味方2体」のように並べる。その解決の時点で、その側のスクエアにいたユニットの
+ *   全部に及んだ時は「敵全員」「味方全員」、両方の全部なら「全員」と言う（`groupSubject`）。
  * - 同じユニットの BP と SP が続けて変化した時は、1 本にまとめる（「〈名前〉はターンの終わりまでBP+2000、SP+500」）。
  */
 function groupedBands(
@@ -2576,7 +2576,9 @@ function groupedBands(
   begins: number,
   lines: readonly ResolutionLine[],
 ): readonly EffectBandView[] {
-  const instructionAt = (at: number): { readonly instruction: LoggedInstruction; readonly controller: Player } | undefined => {
+  const instructionAt = (
+    at: number,
+  ): { readonly instruction: LoggedInstruction; readonly controller: Player; readonly unitsOnSquares?: Readonly<Record<Player, number>> } | undefined => {
     const event = fresh[at]?.event
     return event?.kind === '命令を実行した' ? event : undefined
   }
@@ -2634,7 +2636,8 @@ function groupedBands(
     }
     const members = lines.slice(at + head, until)
     if (members.length >= 2 || (head === 1 && members.length === 1 && key !== undefined)) {
-      bands.push({ text: groupedText(board, ownOf(first!)!.instruction, members.map(targetOf) as CardId[], area), events: lines.slice(at, until).flatMap(({ events }) => events) })
+      const own = ownOf(first!)!
+      bands.push({ text: groupedText(board, own.instruction, members.map(targetOf) as CardId[], area, own.unitsOnSquares), events: lines.slice(at, until).flatMap(({ events }) => events) })
       at = until
       continue
     }
@@ -2652,22 +2655,40 @@ function groupedBands(
 }
 
 /**
- * まとめた帯の、対象の言い方（「敵エリア」「敵3体」「敵2体と味方2体」）。敵か味方かは、カードの支配者で決定する。
- * 倒れて場を離れたユニットは、ログが名指ししているカード（`namedInLog`）から取得する。
+ * まとめた帯の、対象の言い方（「敵エリア」「敵3体」「敵2体と味方2体」「敵全員」「敵全員と味方2体」「全員」）。敵か味方かは、
+ * カードの支配者で決定する。倒れて場を離れたユニットは、ログが名指ししているカード（`namedInLog`）から取得する。
+ *
+ * `unitsOnSquares` は、まとめた最初の命令を実行する前に、スクエアにいたユニットの数（`log.ts`）。その側の数と同じだけに
+ * 及んだなら「全員」と言う（総合ルール 第2部 第21章 8-2 の「敵」「味方」）。数が届かない時（古いサーバ）は、全部に
+ * 及んでも数で言う。
  */
-function groupSubject(board: WirePerspective, cards: readonly CardId[], area: SquareIndex | undefined): string {
+function groupSubject(
+  board: WirePerspective,
+  cards: readonly CardId[],
+  area: SquareIndex | undefined,
+  unitsOnSquares: Readonly<Record<Player, number>> | undefined,
+): string {
   if (area !== undefined) return areaLabel(board.viewer, area)
   const known = namableInstances(board)
   const sides = (['敵', '味方'] as const).flatMap((side) => {
     const own = (controller: Player): boolean => (controller === board.viewer) === (side === '味方')
     const hit = cards.filter((card) => known.some((unit) => unit.id === card && own(unit.controller))).length
-    return hit === 0 ? [] : [`${side}${hit}体`]
+    const present = unitsOnSquares?.[side === '味方' ? board.viewer : PLAYERS.find((player) => player !== board.viewer)!]
+    return hit === 0 ? [] : [{ side, hit, all: hit === present }]
   })
-  return sides.length === 0 ? `${cards.length}体` : sides.join('と')
+  if (sides.length === 0) return `${cards.length}体`
+  if (sides.length === 2 && sides.every(({ all }) => all)) return '全員'
+  return sides.map(({ side, hit, all }) => (all ? `${side}全員` : `${side}${hit}体`)).join('と')
 }
 
-function groupedText(board: WirePerspective, instruction: LoggedInstruction, cards: readonly CardId[], area: SquareIndex | undefined): string {
-  const subject = groupSubject(board, cards, area)
+function groupedText(
+  board: WirePerspective,
+  instruction: LoggedInstruction,
+  cards: readonly CardId[],
+  area: SquareIndex | undefined,
+  unitsOnSquares: Readonly<Record<Player, number>> | undefined,
+): string {
+  const subject = groupSubject(board, cards, area, unitsOnSquares)
   switch (instruction.kind) {
     case 'ユニットにダメージを与える':
       return `${subject}に${instruction.amount}ダメージ`
