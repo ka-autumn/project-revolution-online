@@ -5,9 +5,10 @@ import { isDeepStrictEqual } from 'node:util'
 import { isMainThread } from 'node:worker_threads'
 import { CPU_PLAYERS } from '@revolution/cpu'
 import { readSupply } from '../deck.js'
+import type { CardSupply } from '../deck.js'
 import type { RecordOfMatch } from './duel.js'
 import { isDeck, readOptions } from './input.js'
-import type { Version } from './input.js'
+import type { Match, Version } from './input.js'
 import { summarize, tableOf } from './summary.js'
 import type { Finished } from './summary.js'
 import { listen, MatchWorker } from './worker.js'
@@ -70,11 +71,24 @@ export async function run(module: unknown, version: Version, root: string) {
   mkdirSync(base, { recursive: true })
   const dir = mkdtempSync(join(base, options.kind === '評価' ? 'run-' : 'replay-'))
   const output = join(dir, 'analysis')
-  // 試合ごとに開き直すと、Windows で進捗を確認する読み取りと競合し、以降の試合を保存できなくなる。
-  const recording = options.kind === '評価' ? openSync(join(dir, 'replays.jsonl'), 'ax') : undefined
   console.log(`保存先: ${dir}`)
-  const worker = new MatchWorker(__filename)
   const started = performance.now()
+  const { summary, scenes } = summarize(await collectMatches(supply, requests, options.kind === '評価' ? dir : undefined))
+  mkdirSync(output)
+  writeFileSync(join(output, 'summary.json'), JSON.stringify(summary, null, 2) + '\n')
+  writeFileSync(join(output, 'scenes.jsonl'), scenes.map((scene) => JSON.stringify(scene) + '\n').join(''))
+  console.log(tableOf(summary))
+  console.log(`${options.kind} ${summary.games} 戦、${scenes.length} 場面、${((performance.now() - started) / 1000).toFixed(2)} 秒`)
+}
+
+export async function collectMatches(
+  supply: CardSupply,
+  requests: Iterable<Match> | AsyncIterable<{ match: Match; saved: RecordOfMatch }>,
+  dir?: string,
+) {
+  // 試合ごとに開き直すと、Windows で進捗を確認する読み取りと競合し、以降の試合を保存できなくなる。
+  const recording = dir === undefined ? undefined : openSync(join(dir, 'replays.jsonl'), 'ax')
+  const worker = new MatchWorker(__filename)
   const games: Finished[] = []
   try {
     for await (const item of requests) {
@@ -92,10 +106,5 @@ export async function run(module: unknown, version: Version, root: string) {
     if (recording !== undefined) closeSync(recording)
     await worker.close()
   }
-  const { summary, scenes } = summarize(games)
-  mkdirSync(output)
-  writeFileSync(join(output, 'summary.json'), JSON.stringify(summary, null, 2) + '\n')
-  writeFileSync(join(output, 'scenes.jsonl'), scenes.map((scene) => JSON.stringify(scene) + '\n').join(''))
-  console.log(tableOf(summary))
-  console.log(`${options.kind} ${games.length} 戦、${scenes.length} 場面、${((performance.now() - started) / 1000).toFixed(2)} 秒`)
+  return games
 }

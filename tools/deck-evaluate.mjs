@@ -1,4 +1,4 @@
-// デッキの評価と再生。供給モジュールは対戦サーバと同様、実行する時にだけ読み込む。
+// デッキの評価・再生と分析。供給モジュールは対戦サーバと同様、実行する時にだけ読み込む。
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -9,9 +9,13 @@ import { readFlag, supplyLoaders } from './bundle-server.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const argv = process.argv.slice(2)
+const analyzing = argv[0] === 'analyze'
+if (analyzing) argv.shift()
 const decks = readFlag(argv, 'decks')
 if (argv.includes('--help') || !decks) {
-  console.log(`pnpm deck-evaluate --decks <供給モジュール> --deck <評価デッキ> [--after <差し替え後>] --opponent <相手> [--seeds 1..100]
+  console.log(analyzing ? `pnpm deck-analyze bundle --decks <供給モジュール> (--evaluation <評価フォルダ> | --replay <replays.jsonl>) [--candidates <キー一覧.json>]
+pnpm deck-analyze verify --decks <供給モジュール> --bundle <束のフォルダ> --proposals <提案.json> [--seeds 1..100]`
+    : `pnpm deck-evaluate --decks <供給モジュール> --deck <評価デッキ> [--after <差し替え後>] --opponent <相手> [--seeds 1..100]
 pnpm deck-evaluate --decks <供給モジュール> --replay <replays.jsonl>
 
 デッキは既製の ID または .json のパス。--opponent は複数回指定できます。
@@ -35,7 +39,7 @@ const dir = await mkdtemp(join(tmpdir(), 'revolution-deck-evaluation-'))
 const outfile = join(dir, 'evaluate.cjs')
 try {
   const contents = `
-    import { run } from './packages/server/src/deck-evaluation/command.ts'
+    import { run } from './packages/server/src/${analyzing ? 'deck-analysis' : 'deck-evaluation'}/command.ts'
     import * as supplied from ${JSON.stringify(resolve(decks).replaceAll('\\', '/'))}
     run(supplied, ${JSON.stringify(version)}, ${JSON.stringify(root)}).catch((error) => {
       console.error(error.message)

@@ -60,7 +60,7 @@ function positive(name: string, value: string): number {
   return n
 }
 
-function seeds(range: string): [number, number] {
+export function parseSeeds(range: string): [number, number] {
   const match = /^(\d+)(?:\.\.(\d+))?$/u.exec(range)
   const start = Number(match?.[1])
   const end = Number(match?.[2] ?? start)
@@ -103,13 +103,36 @@ export function readOptions(argv: string[], supply: CardSupply, version: Version
   for (const name of [cpu, opponentCpu]) {
     if (!Object.hasOwn(CPU_PLAYERS, name)) throw new Error(`未知の CPU: ${name}`)
   }
-  const [start, end] = seeds(values.seeds ?? '1..100')
+  const range = parseSeeds(values.seeds ?? '1..100')
   const maxActions = positive('max-actions', values['max-actions'] ?? '5000')
   const maxAnswers = positive('max-answers', values['max-answers'] ?? '256')
   const timeoutMs = positive('timeout-ms', values['timeout-ms'] ?? '30000')
   if (timeoutMs > 0x7fffffff) throw new Error('--timeout-ms がタイマーの上限を超えています')
 
   // 末尾の相手だけが規定違反でも、最初の試合を始める前に断る。
+  const matches = scheduleMatches(supply, {
+    version, restriction, cpu, opponentCpu, maxActions, maxAnswers, timeoutMs, range, original, after, opponents,
+  })
+  return { kind: '評価', matches } as const
+}
+
+interface Evaluation {
+  readonly version: Version
+  readonly restriction: string | null
+  readonly cpu: string
+  readonly opponentCpu: string
+  readonly maxActions: number
+  readonly maxAnswers: number
+  readonly timeoutMs: number
+  readonly range: [number, number]
+  readonly original: PresetDeck
+  readonly after?: PresetDeck
+  readonly opponents: readonly PresetDeck[]
+}
+
+export function scheduleMatches(supply: CardSupply, evaluation: Evaluation): Generator<Match> {
+  const { version, restriction, cpu, opponentCpu, maxActions, maxAnswers, timeoutMs,
+    range: [start, end], original, after, opponents } = evaluation
   const targets = after ? [original, after] : [original]
   for (const deck of [...targets, ...opponents]) resolveDeck(supply, deck, restriction)
   const unique = new Map<string, PresetDeck>()
@@ -138,5 +161,5 @@ export function readOptions(argv: string[], supply: CardSupply, version: Version
       }
     }
   }
-  return { kind: '評価', matches: matches() } as const
+  return matches()
 }
