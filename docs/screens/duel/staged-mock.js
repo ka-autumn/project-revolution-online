@@ -859,7 +859,8 @@ function opponentThinks(duration, { turn = '自分', priority = '自分' } = {})
     const badge = make('span', 'player__thinking', `考え中${DOTS}`)
     if (duration > MS.think) at(time + MS.think, () => {
       if (phone.matches) {
-        if (inProcedure) strip.append(make('span', 'procedure__count', `相手 考えています${DOTS}`))
+        // 手順の帯の文に続ける時は、PC の枠と同じ「考え中…」。帯が画面の幅に収まるようにする（スマッシュ判定の文が長い）
+        if (inProcedure) strip.append(make('span', 'procedure__count', `考え中${DOTS}`))
         else showProcedure('相手', `考えています${DOTS}`)
         return
       }
@@ -1119,6 +1120,7 @@ const SCENES = {
     } }], { lead: [opponentThinks(5000)] })],
     'think-turn': ['相手のターンに、相手の操作を待つ（5 秒）', () => clearBattle('相手', '自分'), () => [opponentThinks(5000, { turn: '相手', priority: '相手' }), ...effect('相手', '見本・竜の飛翔をプレイ！', [{ text: '山札をシャッフルした' }])]],
     'think-battle': ['バトルの途中で、相手の操作を待つ（5 秒）', () => {}, () => fight(opponentThinks(5000, { priority: '相手' }), quiet(1), quiet(2), strike(3, both))],
+    'think-judge': ['相手のスマッシュ判定の途中で、相手の操作を待つ（5 秒）', () => clearBattle('相手', '自分'), () => [(time) => { showJudgment({ whose: '相手', rounds: 2 }, 1, 1); return time }, opponentThinks(5000, { priority: '相手' })]],
     'think-short': ['すぐに終わる（0.4 秒。何も表示しない）', () => clearBattle('相手', '自分'), () => [opponentThinks(400, { turn: '相手', priority: '相手' }), ...effect('相手', '見本・竜の飛翔をプレイ！', [{ text: '山札をシャッフルした' }])]],
   },
 }
