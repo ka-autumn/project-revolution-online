@@ -329,7 +329,7 @@ test('相手だけが知るカードの名前と識別子は、射影を通し�
   const leaks = Object.values(secret)
   for (const at of [0, 500, 1000, 900]) {
     await page.clock.runFor(at)
-    // 帯・属性（`data-*`・`key` から作る属性を含む）・読み上げの名前・動く要素は、どれも文書の中にある。
+    // 帯・属性（`data-*`・`key` から作成する属性を含む）・読み上げの名前・動く要素は、どれも文書の中にある。
     const html = await page.evaluate(() => document.body.outerHTML)
     for (const leak of leaks) expect(html, `${at} ミリ秒`).not.toContain(leak)
   }
