@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import type { Square, WireCardInstance, WirePerspective } from '@revolution/engine'
-import { arrivalOf, battleStarted, effectBegun, effectChose, playerDamaged, ruleDiscarded, statChanged, unitDamaged, withEvents } from '../src/act-test-support.js'
+import { damageUnit, defineUnit, drawCards, emptyDuelState, instantiate, perspectiveOf, resolveEffect, toWire, trackCards, trackingIdOf } from '@revolution/engine'
+import type { DuelState, Square, WireCardInstance, WirePerspective } from '@revolution/engine'
+import { arrivalOf, battleStarted, effectBegun, effectChose, playerDamaged, ruleDiscarded, statChanged, unitDamaged } from '../src/act-test-support.js'
 import type { BoardArrival } from '../src/animation-clock.js'
 import { openDuel, show } from './delivered-board.js'
 import { releasePlayers } from './players.js'
@@ -287,29 +288,51 @@ test('数え上げの途中と、効果のダメージの値が飛んでいる�
   }
 })
 
-test('相手の見えていない発生源と、相手の手札に加わったカードは、帯の文・属性・読み上げの名前・動く要素に含まない（#95）', async ({ browser }) => {
+test('相手だけが知るカードの名前と識別子は、射影を通して届いた後、帯・属性・読み上げの名前・動く要素のどこにも含まない（#95）', async ({ browser }) => {
   const { page, board } = await openDuel(browser, 1280, 800)
-  const { own, enemy } = units(board)
-  const rival = board.viewer === '先攻' ? '後攻' : '先攻'
-  const before = readied(board, own, enemy)
-  await frozen(page, before)
-  // 射影は、見えない発生源の名指しと、相手が引いたカードの識別子を落として届ける。届くのは、相手の手札の裏向きのカードの
-  // 追跡の識別子だけである。どのカードかを言わない値で描く（演出の要素の `key` と属性に含めない）ことを確認する。
-  const hidden = { tracking: 61_234 }
-  const begun = effectBegun(before, rival, undefined, '起動')
-  const drew = {
-    ...withEvents(begun, { kind: '命令を実行した', controller: rival, instruction: { kind: 'カードを引く', player: rival, count: 1, cards: [] } }),
-    zones: { ...begun.zones, [rival]: { ...begun.zones[rival], 手札: [...begun.zones[rival].手札, { kind: '見えていない', orientation: 'リリース', trackingId: hidden.tracking }] } },
-  } as WirePerspective
-  await send(page, arrivalOf(before, begun, unitDamaged(drew, rival, own.id, 500)))
-
-  for (const at of [500, 1000, 900]) {
-    await page.clock.runFor(at)
-    const overlay = await page.locator('.duel .overlay-layer').evaluate((node) => node.outerHTML)
-    const labels = await page.locator('.duel [aria-label]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-label')).join('\n'))
-    expect(overlay).not.toContain(String(hidden.tracking))
-    expect(labels).not.toContain(String(hidden.tracking))
-    // 帯の文は、名指しの落ちた発生源の名前を言わない。
-    expect(await page.locator('.duel .effect-band').allTextContents()).not.toContainEqual(expect.stringContaining('undefined'))
+  const viewer = board.viewer
+  const rival = viewer === '先攻' ? '後攻' : '先攻'
+  // 相手の手札にある発生源と、相手が引く山札の 1 番上のカード。どちらも見る人には見えていない。
+  const secret = { source: 'エンジン上の相手の手札のカード', drawn: 'エンジン上の相手が引くカード', sourceName: 'テスト・相手だけが知る発生源', drawnName: 'テスト・相手だけが知る引いたカード' }
+  const face = (name: string) => defineUnit({ name, level: 1, colors: ['赤'], bp: 1000, sp: 1000 })
+  const mine = instantiate({ id: '射影の自分', card: face('テスト・射影の自分'), owner: viewer })
+  const empty = emptyDuelState()
+  const full: DuelState = {
+    ...empty,
+    squares: empty.squares.map((cards, at) => (at === (viewer === '先攻' ? 0 : 2) * 3 + 1 ? [mine] : cards)),
+    zones: {
+      ...empty.zones,
+      [rival]: {
+        ...empty.zones[rival],
+        手札: [instantiate({ id: secret.source, card: face(secret.sourceName), owner: rival })],
+        山札: [instantiate({ id: secret.drawn, card: face(secret.drawnName), owner: rival })],
+      },
+    },
   }
+  // 相手が、手札のカードの能力を起動し、山札から 1 枚引いて、自分のユニットに 500 ダメージを与える。解決はエンジンが行う。
+  const resolved = resolveEffect(
+    full,
+    function* (duel) {
+      yield* drawCards(rival, 1)
+      const [target] = duel.enemies()
+      if (target !== undefined) yield* damageUnit(target, 500)
+    },
+    { controller: rival, via: '起動', source: secret.source, chooser: (candidates) => candidates[0] },
+  )
+  // サーバと同じく、見る人ごとに追跡の識別子を振り、射影してから通信の形にする。
+  const tracked = trackCards(undefined, full, viewer)
+  const before = toWire(perspectiveOf(full, viewer, trackingIdOf(tracked))) as WirePerspective
+  const after = toWire(perspectiveOf(resolved, viewer, trackingIdOf(trackCards(tracked, resolved, viewer)))) as WirePerspective
+  await frozen(page, before)
+  await send(page, { perspective: after, phaseBreaks: [], eventBreaks: [], animateFrom: before.log.length })
+
+  const leaks = Object.values(secret)
+  for (const at of [0, 500, 1000, 900]) {
+    await page.clock.runFor(at)
+    // 帯・属性（`data-*`・`key` から作る属性を含む）・読み上げの名前・動く要素は、どれも文書の中にある。
+    const html = await page.evaluate(() => document.body.outerHTML)
+    for (const leak of leaks) expect(html, `${at} ミリ秒`).not.toContain(leak)
+  }
+  // 帯は表示している（効果の帯から、結果の帯まで進んでいる）。
+  await expect(page.locator('.duel .effect-band')).not.toHaveCount(0)
 })
