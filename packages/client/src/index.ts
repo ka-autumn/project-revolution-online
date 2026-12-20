@@ -118,7 +118,7 @@ import {
   zoneOf,
 } from './view-model.js'
 import type { HandRefusal, RoomTab } from './view-model.js'
-import { NO_TIMELINE, animationAt, isInBattle, latestBoardOf, receiveBoards, skipAnimations, withoutPendingReturn } from './animation-clock.js'
+import { NO_TIMELINE, animationAt, awaitChoice, isInBattle, latestBoardOf, receiveBoards, skipAnimations, withoutPendingReturn } from './animation-clock.js'
 import type { AnimationFrame, AnimationTimeline } from './animation-clock.js'
 import { closedByCancel, escapeTopLayer, focusBefore, identityOf, settleFocus, settleFocusAfterSkip } from './dialog-focus.js'
 import { PHONE_WIDTH_QUERY, initialPhone, isPhoneWidth, reducePhone, returnedToPhone, settlePhone, takePending, takeScroll } from './phone.js'
@@ -2890,6 +2890,11 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       }
       // 行える手が入れ替わったら、「盤面を見る」をやめて拡大に戻す。
       if (message.kind === '盤面' || message.kind === '選んでほしい') battleLookAway = false
+      // 効果の選択が届いたら、直前の盤面の演出から、まだ確定していない選択の帯を除く。答えは「ひとつ戻る」で取り消せる
+      // ので、選んだ行は、操作ログと同じく、確定するまで見せない（ADR-0064）。
+      if (message.kind === '選んでほしい' && session.stage.kind === '打っている' && isEffectChoice(message.choice)) {
+        timeline = awaitChoice(timeline)
+      }
       // バトル中に盤面を選ぶ選択が続いて届いたら、答えた後の「拡大に戻る」を取りやめ、盤面全体を見せたままにする。
       if (message.kind === '選んでほしい' && session.stage.kind === '打っている' && session.stage.board !== undefined) {
         const latest = session.stage.board

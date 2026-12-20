@@ -94,15 +94,16 @@ export type EffectAct =
 
 /**
  * ログの `from` 件目から始まる、効果の解決の範囲の終わり。範囲は、解決を始めた行（解決の続きなら、最初の命令の行）
- * から、続く命令の行までである。直後にルールで捨札に置いた行があれば、それも含める（解決の後のルールエフェクト。
- * 総合ルール 第4部 第14章 2）。`eventAt` は、まだ範囲に割っていない所のできごとである。
+ * から、続く命令の行までである。直後にルールで捨札に置いた行があれば、続く分も全部含める（解決の後のルールエフェクト。
+ * 総合ルール 第4部 第14章 2）。ルールエフェクトは、発生しなくなるまで繰り返すので、捨札の行が続くことがある（例: BP を
+ * 上げていたユニットが倒れ、上がっていた別のユニットも倒れる）。`eventAt` は、まだ範囲に割っていない所のできごとである。
  */
 export function effectRangeEnd(at: number, eventAt: (at: number) => WireLoggedEvent['event'] | undefined, falls: (at: number) => boolean): number {
   let to = at + 1
   while (eventAt(to)?.kind === '命令を実行した') to += 1
   // バトル終了ステップで勝って誘発した能力の後にルールで捨札に置いた行は、バトルの範囲で動かす（`battle-acts.ts` の
   // `fallingDiscardsOf`）。
-  if (eventAt(to)?.kind === 'ルールで捨札に置かれた' && !falls(to)) to += 1
+  while (eventAt(to)?.kind === 'ルールで捨札に置かれた' && !falls(to)) to += 1
   return to
 }
 
@@ -113,8 +114,11 @@ export const beginsEffect = (event: WireLoggedEvent['event']): boolean => event.
 export interface EffectScenes {
   /** 効果の帯と結果の帯の場面。`board` は、その場面が済んだ盤面。 */
   readonly steps: readonly { readonly act: EffectAct; readonly before: WirePerspective; readonly board: WirePerspective; readonly segment: readonly WireLoggedEvent[] }[]
-  /** 全部の結果を見せた後に、ルールで捨札に置くユニット。無ければ `undefined`（帯が消えるのを待つ場面にする）。 */
-  readonly falls: { readonly falls: readonly FallingCard[]; readonly zeroed: readonly CardId[]; readonly before: WirePerspective; readonly board: WirePerspective; readonly segment: readonly WireLoggedEvent[] } | undefined
+  /**
+   * 全部の結果を見せた後に、ルールで捨札に置くユニット。捨札の行 1 つにつき 1 つで、それぞれ、その行の時点の盤面から
+   * 動かす。無ければ空（帯が消えるのを待つ場面にする）。
+   */
+  readonly falls: readonly { readonly falls: readonly FallingCard[]; readonly zeroed: readonly CardId[]; readonly before: WirePerspective; readonly board: WirePerspective; readonly segment: readonly WireLoggedEvent[] }[]
   /** 範囲の最後の盤面。 */
   readonly last: WirePerspective
   /** 結果が、バトルしているユニット以外のスクエアのカードに起きるか（拡大をやめて見せる）。 */
@@ -134,11 +138,13 @@ export function effectScenesOf(
   to: number,
   before: WirePerspective,
   boardAt: (logLength: number) => WirePerspective,
+  /** 範囲の最後で、選択に答えるのを待っているか。真なら、まだ確定していない選んだ行を、結果の帯にしない（ADR-0064）。 */
+  { choosing = false }: { readonly choosing?: boolean } = {},
 ): EffectScenes {
   const fresh = log.slice(from, to)
-  const discarded = fresh.at(-1)?.event.kind === 'ルールで捨札に置かれた' ? to - 1 : undefined
-  const resolutionEnd = discarded ?? to
-  const [resolution] = effectResolutionsOf(boardAt(resolutionEnd), fresh.slice(0, resolutionEnd - from), { continuing: continuingControllerOf(log, from) })
+  let resolutionEnd = to
+  while (resolutionEnd > from && log[resolutionEnd - 1]?.event.kind === 'ルールで捨札に置かれた') resolutionEnd -= 1
+  const [resolution] = effectResolutionsOf(boardAt(resolutionEnd), fresh.slice(0, resolutionEnd - from), { choosing, continuing: continuingControllerOf(log, from) })
   const steps: EffectScenes['steps'][number][] = []
   let shown = before
   let covered = from
@@ -172,10 +178,10 @@ export function effectScenesOf(
     covered = resolutionEnd
   }
 
-  let falls: EffectScenes['falls']
-  if (discarded !== undefined) {
+  const falls: EffectScenes['falls'][number][] = []
+  for (let discarded = resolutionEnd; discarded < to; discarded += 1) {
     const event = log[discarded]!.event
-    const board = boardAt(to)
+    const board = boardAt(discarded + 1)
     const cards = event.kind === 'ルールで捨札に置かれた' ? event.cards : []
     const units = shown.squares.flat().filter((card) => cards.includes(card.id))
     const zeroed = units.filter((unit) => effectiveOf(shown, unit, 'bp') <= 0).map(({ id }) => id)
@@ -183,11 +189,12 @@ export function effectScenesOf(
     // 表示し終えているので、暗くしてから動かす。
     const lead = zeroed.length > 0 ? BP_ZERO_MS : FALL_MS.dim
     const placed = fallDelays(shown, units.map((card) => ({ card, trackingId: card.trackingId })))
-    falls = { falls: placed.map((fall) => ({ ...fall, delay: fall.delay + lead })), zeroed, before: shown, board, segment: log.slice(covered, to) }
+    falls.push({ falls: placed.map((fall) => ({ ...fall, delay: fall.delay + lead })), zeroed, before: shown, board, segment: log.slice(covered, discarded + 1) })
     shown = board
+    covered = discarded + 1
   }
 
-  return { steps, falls, last: shown, outsideBattle: steps.some(({ act, before: shownBefore }) => act.kind === '結果の帯' && touchesOutsideBattle(act.result, shownBefore)) }
+  return { steps, falls, last: shown, outsideBattle: steps.some(({ act, before: shownBefore, board }) => act.kind === '結果の帯' && touchesOutsideBattle(act.result, shownBefore, board)) }
 }
 
 /**
@@ -298,12 +305,17 @@ export function cardsTouchedBy(result: EffectResult): readonly CardId[] {
 /**
  * 結果が、今のバトルをしているユニット以外の、スクエアのカードに起きるか（仕様書の「バトル」）。拡大した枠が隠すのは
  * スクエアなので、手札・ゾーン・プレイヤーに起きる結果では、拡大をやめない。
+ *
+ * 数値や光の動きがあるカードのほかに、帯の前後でスクエアを離れたカードと、スクエアに置かれた・別のスクエアへ動いた
+ * カードも含める。手札へ戻す・別のスクエアへ置く結果は「帯だけ」で、動かすカードを持たないためである。
  */
-function touchesOutsideBattle(result: EffectResult, board: WirePerspective): boolean {
-  const battle = board.battles.at(-1)
+function touchesOutsideBattle(result: EffectResult, before: WirePerspective, after: WirePerspective): boolean {
+  const battle = before.battles.at(-1)
   if (battle === undefined) return false
-  const onSquares = new Set(board.squares.flat().map(({ id }) => id))
-  return cardsTouchedBy(result).some((card) => onSquares.has(card) && card !== battle.attacker && card !== battle.attacked)
+  const squareOf = (board: WirePerspective): ReadonlyMap<CardId, number> => new Map(board.squares.flatMap((cards, at) => cards.map(({ id }) => [id, at] as const)))
+  const [was, now] = [squareOf(before), squareOf(after)]
+  const moved = [...new Set([...was.keys(), ...now.keys()])].filter((card) => was.get(card) !== now.get(card))
+  return [...cardsTouchedBy(result).filter((card) => was.has(card)), ...moved].some((card) => card !== battle.attacker && card !== battle.attacked)
 }
 
 /** 結果の帯の長さ。数値が変化する結果は、その動きを見せ終えるまで。動きを減らす設定でも、長さは変更しない。 */

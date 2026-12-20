@@ -286,3 +286,24 @@ export function unitTurned(board: WirePerspective, controller: Player, card: Car
 export function continuousCreated(board: WirePerspective, controller: Player, card: CardId, change: Extract<LoggedInstruction, { kind: '継続効果を作成する' }>['change']): WirePerspective {
   return instructed(board, controller, { kind: '継続効果を作成する', card, duration: 'ターンの終わりまで', change })
 }
+
+/** 効果が、ユニット `card` を、別のスクエア `square` へ置いた盤面。 */
+export function unitPlaced(board: WirePerspective, controller: Player, card: CardId, square: Square): WirePerspective {
+  const unit = board.squares.flat().find(({ id }) => id === card)!
+  const index = square.row * 3 + square.column
+  return {
+    ...instructed(board, controller, { kind: 'スクエアへ置く', card, action: '向きを変えずに置く', square }),
+    squares: board.squares.map((cards, at) => [...cards.filter(({ id }) => id !== card), ...(at === index ? [unit] : [])]),
+  }
+}
+
+/** 効果が、ユニット `card` を、持ち主の手札に戻した盤面。 */
+export function unitReturned(board: WirePerspective, controller: Player, card: CardId): WirePerspective {
+  const unit = board.squares.flat().find(({ id }) => id === card)!
+  const returned: WireVisibleCard = { kind: '見えている', instance: { ...unit, damage: 0, orientation: 'リリース', trackingId: undefined }, trackingId: (unit.trackingId ?? 0) + 500 }
+  return {
+    ...instructed(board, controller, { kind: 'ゾーンへ置く', card, action: '手札に加える', to: '手札', player: unit.owner }),
+    squares: board.squares.map((cards) => cards.filter(({ id }) => id !== card)),
+    zones: { ...board.zones, [unit.owner]: { ...board.zones[unit.owner], 手札: [...board.zones[unit.owner].手札, returned] } },
+  }
+}

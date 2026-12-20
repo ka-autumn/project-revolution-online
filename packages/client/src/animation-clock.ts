@@ -147,6 +147,11 @@ export interface AnimationTimeline {
   readonly draws: readonly TimedDraw[]
   /** 次の場面に振る通し番号。 */
   readonly nextSerial: number
+  /**
+   * 最後に届いた盤面と、それを受け取る前の並び（`receiveBoards`）。続いて「選んでほしい」が届いた時に、まだ確定していない
+   * 選択の帯を除いて、同じ時刻で組み立て直すのに使う（`awaitChoice`）。演出を打ち切ったら持たない。
+   */
+  readonly lastArrival?: { readonly timeline: AnimationTimeline; readonly arrival: BoardArrival; readonly now: number; readonly options: ArrivalOptions } | undefined
 }
 
 /** 盤面がまだ届いていない並び。席についた時（入り直しを含む）もここから始める。 */
@@ -159,6 +164,11 @@ export interface ArrivalOptions {
    * 見せる（仕様書の「バトル」）。
    */
   readonly aside?: boolean
+  /**
+   * 届いた盤面の続きで、選択に答えるのを待っているか（「選んでほしい」が届いた）。真なら、最後の解決の中の選んだ行は、
+   * まだ確定していない（「ひとつ戻る」で取り消せる）ので、結果の帯にしない（ADR-0064）。
+   */
+  readonly choosing?: boolean
 }
 
 /**
@@ -194,7 +204,8 @@ export function latestBoardOf(timeline: AnimationTimeline): WirePerspective | un
  *
  * 入り直した時は、サーバが起点をその時点のログの件数にして送るので、場面に見出しが無くなり、すぐに表示される。
  */
-export function receiveBoards(timeline: AnimationTimeline, arrival: BoardArrival, now: number, { aside = false }: ArrivalOptions = {}): AnimationTimeline {
+export function receiveBoards(timeline: AnimationTimeline, arrival: BoardArrival, now: number, options: ArrivalOptions = {}): AnimationTimeline {
+  const { aside = false, choosing = false } = options
   const board = arrival.perspective
   const previous = latestBoardOf(timeline)
   const { animateFrom } = arrival
@@ -203,7 +214,7 @@ export function receiveBoards(timeline: AnimationTimeline, arrival: BoardArrival
     return shownAtOnce(timeline, board, now, unstaged)
   }
 
-  const arrived = arrivingScenes(previous, arrival, Math.max(previous?.log.length ?? 0, animateFrom))
+  const arrived = arrivingScenes(previous, arrival, Math.max(previous?.log.length ?? 0, animateFrom), choosing)
   const arriving = unstaged ? arrived.map((scene) => ({ ...scene, unstaged })) : arrived
   // 拡大をやめていた時は、届いた分を見せ終えるまで拡大をやめたままにして、バトルが続いていれば拡大に戻る。
   const scenes: readonly FrameScene[] = aside
@@ -232,7 +243,18 @@ export function receiveBoards(timeline: AnimationTimeline, arrival: BoardArrival
     startsAt += scene.durationMs
   }
 
-  return { scenes: timed, rotations, draws, nextSerial: serial }
+  return { scenes: timed, rotations, draws, nextSerial: serial, lastArrival: { timeline: { ...timeline, lastArrival: undefined }, arrival, now, options } }
+}
+
+/**
+ * 「選んでほしい」が届いた時の並び。直前に届いた盤面を、選択を待っているものとして、同じ時刻で組み立て直す。まだ確定して
+ * いない選択の帯（「ひとつ戻る」で取り消せる）を見せないためである（ADR-0064）。盤面のメッセージは「選んでほしい」より
+ * 先に届くので、受け取った時点では、選択が続くかが分からない。
+ */
+export function awaitChoice(timeline: AnimationTimeline): AnimationTimeline {
+  const arrived = timeline.lastArrival
+  if (arrived === undefined || arrived.options.choosing === true) return timeline
+  return receiveBoards(arrived.timeline, arrived.arrival, arrived.now, { ...arrived.options, choosing: true })
 }
 
 /**
@@ -245,7 +267,7 @@ export function receiveBoards(timeline: AnimationTimeline, arrival: BoardArrival
  * 動きを付けない範囲は、途中の盤面が何枚あっても分けない。効果のカットインを命令ごとに分けず、これまでと同じ長さで
  * 見せるためである。
  */
-function arrivingScenes(previous: WirePerspective | undefined, { perspective, phaseBreaks = [], eventBreaks }: BoardArrival, from: number): readonly FrameScene[] {
+function arrivingScenes(previous: WirePerspective | undefined, { perspective, phaseBreaks = [], eventBreaks }: BoardArrival, from: number, choosing: boolean): readonly FrameScene[] {
   // 見せたログより前の時点の盤面は、もう表示した後なので並べない。最後の盤面は必ず並べる。
   const frames = [...phaseBreaks.filter(({ log }) => log.length > from), perspective]
   const recorded = [...(eventBreaks ?? []).map((each) => eventBoardOf(each, perspective)), ...frames]
@@ -270,7 +292,9 @@ function arrivingScenes(previous: WirePerspective | undefined, { perspective, ph
           const found = last && logLength >= range.to ? frame : (recorded.filter((each) => each.log.length > shownFrom && each.log.length <= logLength).at(-1) ?? before ?? frame)
           return found.log.length >= logLength ? found : { ...found, log: log.slice(0, logLength), namedInLog: perspective.namedInLog }
         }
-        const effect = effectSceneList(effectScenesOf(log, range.from, range.to, before ?? boardAt(range.from), boardAt), before ?? board)
+        // 選択を待っているのは、届いたログの最後まで続く解決だけである。
+        const awaiting = choosing && last && range.to === log.length
+        const effect = effectSceneList(effectScenesOf(log, range.from, range.to, before ?? boardAt(range.from), boardAt, { choosing: awaiting }), before ?? board)
         scenes.push(...effect)
         before = effect.at(-1)?.board ?? before
         continue
@@ -306,7 +330,7 @@ function eventBoardOf({ logLength, ...board }: WireEventBreak, { log, namedInLog
  * 引いたカードを動かす。
  */
 function effectSceneList({ steps, falls, last, outsideBattle }: ReturnType<typeof effectScenesOf>, start: WirePerspective): readonly FrameScene[] {
-  if (steps.length === 0 && falls === undefined) return [{ board: last, durationMs: 0, headings: [], cutIns: [], arrivingFrom: { before: start, segment: [] } }]
+  if (steps.length === 0 && falls.length === 0) return [{ board: last, durationMs: 0, headings: [], cutIns: [], arrivingFrom: { before: start, segment: [] } }]
 
   const zoomedOut = outsideBattle && isInBattle(steps[0]?.before ?? start)
   const scenes: FrameScene[] = []
@@ -318,10 +342,11 @@ function effectSceneList({ steps, falls, last, outsideBattle }: ReturnType<typeo
     scenes.push({ ...actScene(act, before, board), arrivingFrom: { before, segment }, ...(aside ? { aside } : {}) })
   })
   const aside = zoomedOut ? { aside: true } : {}
-  if (falls !== undefined) {
-    const act = { kind: '捨札へ動く', falls: falls.falls, zeroed: falls.zeroed } as const
-    scenes.push({ ...actScene(act, falls.before, falls.board), arrivingFrom: { before: falls.before, segment: falls.segment }, ...aside })
-  } else {
+  for (const fall of falls) {
+    const act = { kind: '捨札へ動く', falls: fall.falls, zeroed: fall.zeroed } as const
+    scenes.push({ ...actScene(act, fall.before, fall.board), arrivingFrom: { before: fall.before, segment: fall.segment }, ...aside })
+  }
+  if (falls.length === 0) {
     // 最後の帯が消えるのを待つ。
     scenes.push({ board: last, durationMs: BAND_MS.fade, headings: [], cutIns: [], ...aside })
   }

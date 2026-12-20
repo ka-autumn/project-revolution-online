@@ -5,6 +5,8 @@ import {
   arrivalOf,
   battleStarted,
   continuousCreated,
+  unitPlaced,
+  unitReturned,
   deckShuffled,
   effectBegun,
   effectChose,
@@ -16,7 +18,7 @@ import {
   unitTurned,
   withEvents,
 } from './act-test-support.js'
-import { NO_TIMELINE, animationAt, receiveBoards, skipAnimations } from './animation-clock.js'
+import { NO_TIMELINE, animationAt, awaitChoice, receiveBoards, skipAnimations } from './animation-clock.js'
 import type { AnimationTimeline, BoardArrival } from './animation-clock.js'
 import { BAND_MS, BURN_MS } from './effect-acts.js'
 import { TALLY_MS } from './number-tally.js'
@@ -458,5 +460,62 @@ describe('結果の帯の分け方と、帯より先に進めない盤面', () =
 
     expect(bandsAt(timeline, 1000).at(-1)).toBe('敵2体に500ダメージ')
     expect(bandsAt(timeline, 1900).at(-1)).toBe('テスト・敵Aに1000ダメージ')
+  })
+})
+
+describe('選択を待っている間・続けて捨札に置かれる時・バトルの外のカードが動く時', () => {
+  it('「選んでほしい」が届いたら、まだ確定していない選択（「ひとつ戻る」で取り消せる）の帯を見せない（ADR-0064）', () => {
+    const begun = play(duel())
+    const chose = effectChose(begun, ME, { card: ENEMY_A.id })
+    const timeline = playing(duel(), [arrivalOf(duel(), begun, chose)])
+
+    expect(bandsAt(timeline, 1000).at(-1)).toBe('テスト・敵Aを選択した')
+    const waiting = awaitChoice(timeline)
+    expect(bandsAt(waiting, 0)).toEqual(['カードをプレイ！'])
+    expect(waiting.scenes.some(({ act }) => act?.kind === '結果の帯')).toBe(false)
+    // 置き先を選んだ後に届いた続きでは、置いた結果の帯を見せる。
+    const placed = unitPlaced(chose, ME, ENEMY_A.id, { row: 2, column: 2 })
+    const resumed = receiveBoards(waiting, arrivalOf(chose, placed), 5000)
+    expect(bandsAt(resumed, 5000)).toHaveLength(1)
+    expect(animationAt(resumed, 5000).act?.act.kind).toBe('結果の帯')
+  })
+
+  it('ルールで続けて捨札に置かれた時は、それぞれを、その時点の盤面から捨札へ動かす（総合ルール 第4部 第14章 2）', () => {
+    const { timeline, boards } = resolving(
+      duel(),
+      play,
+      (b) => unitDamaged(b, ME, ENEMY_A.id, 3000),
+      (b) => ruleDiscarded(b, [ENEMY_A.id]),
+      (b) => ruleDiscarded(b, [ENEMY_B.id]),
+    )
+    const falls = timeline.scenes.filter(({ act }) => act?.kind === '捨札へ動く')
+
+    expect(falls.map(({ act }) => (act?.kind === '捨札へ動く' ? act.falls.map(({ card }) => card.id) : []))).toEqual([[ENEMY_A.id], [ENEMY_B.id]])
+    const second = falls[1]!
+    expect(animationAt(timeline, second.startsAt).board?.squares.flat().some(({ id }) => id === ENEMY_B.id)).toBe(true)
+    expect(animationAt(timeline, second.startsAt + 300).actedCards.get(ENEMY_B.trackingId!)).toBe('動いている')
+    const ends = Math.max(...timeline.scenes.map(({ startsAt, durationMs }) => startsAt + durationMs))
+    expect(animationAt(timeline, ends)).toMatchObject({ caughtUp: true, board: boards.at(-1) })
+  })
+
+  it('効果で捨札に置いたユニットも、その結果の帯の中で捨札へ動かす', () => {
+    const discard = (b: WirePerspective): WirePerspective => {
+      const placed = withEvents(b, { kind: '命令を実行した', controller: ME, instruction: { kind: 'ゾーンへ置く', card: ENEMY_A.id, action: '捨札に置く', to: '捨札', player: RIVAL } })
+      return { ...placed, squares: placed.squares.map((cards) => cards.filter(({ id }) => id !== ENEMY_A.id)) }
+    }
+    const { timeline } = resolving(duel(), play, discard)
+    expect(animationAt(timeline, 1000).act?.act).toMatchObject({ result: { kind: '捨札へ', destroyed: false, falls: [{ card: { id: ENEMY_A.id } }] } })
+  })
+
+  it('バトル中に、バトルしていないユニットを手札に戻した時と別のスクエアへ置いた時は、結果の帯から拡大をやめる', () => {
+    const ATTACKER = unit('攻め', ME, 41)
+    const battling = battleStarted(duel(), ATTACKER, ENEMY_A, { row: 2, column: 0 })
+    const returned = resolving(battling, play, (b) => unitReturned(b, ME, ENEMY_B.id))
+    const moved = resolving(battling, play, (b) => unitPlaced(b, ME, ENEMY_B.id, { row: 1, column: 2 }))
+
+    for (const { timeline } of [returned, moved]) {
+      expect(actAt(timeline, 1000)).toBe('拡大をやめる')
+      expect(animationAt(timeline, 1250).battleZoom).toBe(0)
+    }
   })
 })
