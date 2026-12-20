@@ -433,7 +433,18 @@ export type LoggedInstruction =
   | { readonly kind: '破壊する'; readonly card: CardId | undefined }
   | { readonly kind: 'プレイヤーにダメージを与える'; readonly player: Player; readonly amount: number }
   | { readonly kind: 'ユニットにダメージを与える'; readonly card: CardId | undefined; readonly amount: number }
-  | { readonly kind: '向きを変える'; readonly card: CardId | undefined; readonly orientation: Orientation }
+  | {
+      readonly kind: '向きを変える'
+      readonly card: CardId | undefined
+      readonly orientation: Orientation
+      /**
+       * 対象が、命令を実行した時点でエネルギーゾーンのカードだったか（効果の `EnergyInZone`）。エネルギーの時だけ真で含まれる。
+       *
+       * 画面は、エネルギーの向きの変化をユニットと別にまとめ、「自分のエネルギー2枚をフリーズ」と言う（ADR-0080）。後の盤面では、
+       * そのカードがもうエネルギーゾーンにいないことがあるので、実行した時点のことをログに残す。古いサーバのログには無い。
+       */
+      readonly energy?: true
+    }
   /**
    * `player` は、置いた先のゾーンのプレイヤー。カードの持ち主と同じである（総合ルール 第2部
    * 第21章 1-2。持ち主以外のゾーンには動かせない）。見る人が「自分の／相手の」を言えるように持つ
@@ -792,7 +803,7 @@ export function loggedInstruction(
     case 'ユニットにダメージを与える':
       return { kind: 'ユニットにダメージを与える', card: instruction.target.id, amount: instruction.amount }
     case '向きを変える':
-      return { kind: '向きを変える', card: instruction.target.id, orientation: instruction.orientation }
+      return { kind: '向きを変える', card: instruction.target.id, orientation: instruction.orientation, ...('zone' in instruction.target ? { energy: true as const } : {}) }
     case 'ゾーンへ置く':
       // 置いた先は持ち主のゾーンなので、動く前のカードの持ち主である（総合ルール 第2部 第21章 1-2）。
       // 持ち主が分からないのはカードが動かなかった時だけで、その時は盤面が変わらず、ログに積む前に

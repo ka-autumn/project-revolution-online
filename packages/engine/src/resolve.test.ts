@@ -636,6 +636,9 @@ describe('ユニットを指す命令の行は、実行する前にスクエア�
       ['向きを変える', { 先攻: 1, 後攻: 1 }],
       ['継続効果を作成する', { 先攻: 1, 後攻: 1 }],
     ])
+    // ユニットの向きの行は、エネルギーだったこと（`energy`）を持たない。
+    const turned = resolved.log.find(({ event }) => event.kind === '命令を実行した' && event.instruction.kind === '向きを変える')?.event
+    expect(turned?.kind === '命令を実行した' ? turned.instruction : undefined).not.toHaveProperty('energy')
   })
 
   it('ユニットを指さない命令の行には付かない', () => {
@@ -1414,6 +1417,8 @@ describe('効果によるエネルギーの向きの変更', () => {
     const turned = resolved.log.flatMap(({ event }) => (event.kind === '命令を実行した' && event.instruction.kind === '向きを変える' ? [event] : []))
     expect(turned).toHaveLength(1)
     expect(turned[0]).not.toHaveProperty('unitsOnSquares')
+    // 後でゾーンを離れても、画面がエネルギーの行と分かるように、実行した時点でエネルギーだったことを持つ。
+    expect(turned[0]?.instruction).toMatchObject({ kind: '向きを変える', energy: true })
   })
 
   it('フリーズ状態のエネルギーをリリースする', () => {
@@ -1499,13 +1504,14 @@ describe('効果によるエネルギーの向きの変更', () => {
     expect(withoutLog(resolved)).toEqual(withoutLog(state))
   })
 
-  it('向きを変えたことは、これまでと同じ形でログに残る', () => {
+  it('向きを変えたことは、ユニットの向きと同じ形に、エネルギーだったことを加えてログに残る', () => {
     const resolved = resolve(withEnergies('リリース'), freezeAnEnergy)
 
     expect(executedInstructions(resolved)).toContainEqual({
       kind: '向きを変える',
       card: '先攻のエネルギー0',
       orientation: 'フリーズ',
+      energy: true,
     })
   })
 

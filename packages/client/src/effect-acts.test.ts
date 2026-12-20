@@ -268,9 +268,17 @@ describe('1 体ずつか、まとめてか', () => {
         zones: { ...board.zones, [ME]: { ...board.zones[ME], エネルギーゾーン: [ENERGY_A, ENERGY_B].map((card) => ({ kind: '見えている' as const, instance: card })) } },
       }
     }
-    /** 効果が、自分のエネルギー `card` をフリーズした盤面。エンジンは、エネルギーの行にスクエアの数を付けない。 */
-    const energyFrozen = (card: string) => (b: WirePerspective) =>
-      withEvents(b, { kind: '命令を実行した', controller: ME, instruction: { kind: '向きを変える', card, orientation: 'フリーズ' } })
+    /**
+     * 効果が、自分のエネルギー `card` をフリーズした盤面。エンジンは、エネルギーの行にスクエアの数を付けず、エネルギーだったことを
+     * 付ける（`energy`）。`old` なら、どちらも付けない古いサーバの行にする。
+     */
+    const energyFrozen = (card: string, old = false) => (b: WirePerspective) =>
+      withEvents(b, { kind: '命令を実行した', controller: ME, instruction: { kind: '向きを変える', card, orientation: 'フリーズ', ...(old ? {} : { energy: true as const }) } })
+    /** `board` のエネルギーゾーンのカードを、全部捨札へ動かした盤面。 */
+    const energiesDiscarded = (board: WirePerspective): WirePerspective => ({
+      ...board,
+      zones: { ...board.zones, [ME]: { ...board.zones[ME], エネルギーゾーン: [], 捨札: [...board.zones[ME].エネルギーゾーン, ...board.zones[ME].捨札] } },
+    })
 
     // 総合ルール 第2部 第21章 8-2。「敵」「味方」はスクエアにいるユニットで、エネルギーは含まない。
     it('味方のユニットと同じ数のエネルギーをまとめてフリーズしても「味方全員」と言わず、「自分のエネルギー2枚」と言う', () => {
@@ -285,6 +293,20 @@ describe('1 体ずつか、まとめてか', () => {
       const { timeline } = resolving(theirs, (b) => effectBegun(b, ME, undefined, '起動'), energyFrozen(ENERGY_A.id), energyFrozen(ENERGY_B.id))
 
       expect(bandsAt(timeline, 1000).at(-1)).toBe('相手のエネルギー2枚をフリーズ')
+    })
+
+    it('フリーズしたエネルギーが後でエネルギーゾーンを離れても、過去の操作ログのまとめの行は変化しない', () => {
+      const { boards } = resolving(withEnergies(), play, energyFrozen(ENERGY_A.id), energyFrozen(ENERGY_B.id))
+      const lines = (board: WirePerspective) => logLines(board).map(({ text }) => text)
+
+      expect(lines(energiesDiscarded(boards.at(-1)!))).toEqual(lines(boards.at(-1)!))
+      expect(lines(energiesDiscarded(boards.at(-1)!))[0]).toBe('自分のエネルギー2枚をフリーズ')
+    })
+
+    it('エネルギーだったことが届かない時（古いサーバ）は、今の盤面のエネルギーゾーンで判断する', () => {
+      const { boards } = resolving(withEnergies(), play, energyFrozen(ENERGY_A.id, true), energyFrozen(ENERGY_B.id, true))
+
+      expect(logLines(boards.at(-1)!).map(({ text }) => text)[0]).toBe('自分のエネルギー2枚をフリーズ')
     })
 
     it('ユニットとエネルギーが続けて同じ向きになっても、別々の帯にまとめる', () => {

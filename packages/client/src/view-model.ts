@@ -2606,7 +2606,19 @@ function groupedBands(
     }
   }
   const chosenBefore = (card: CardId, at: number): boolean => (firstChosen.get(card) ?? Number.POSITIVE_INFINITY) < at
-  const energies = energyIdsIn(board)
+  const energiesNow = energyIdsIn(board)
+  /**
+   * 行の対象が、命令を実行した時点でエネルギーだったか。ログが持っていればそれを使う（`energy`）。ユニットを指した行は、
+   * スクエアにいたユニットの数（`unitsOnSquares`）を持つ。どちらも無いのは古いサーバのログなので、今の盤面のエネルギーゾーンで
+   * 判断する。今の盤面で判断すると、後でゾーンを離れたカードの、過去のまとめの行が変化してしまうためである。
+   */
+  const onEnergy = (line: ResolutionLine): boolean => {
+    const own = ownOf(line)
+    if (own === undefined || own.instruction.kind !== '向きを変える') return false
+    if (own.instruction.energy === true) return true
+    if (own.unitsOnSquares !== undefined) return false
+    return own.instruction.card !== undefined && energiesNow.has(own.instruction.card)
+  }
   const targetOf = (line: ResolutionLine): CardId | undefined => {
     const own = ownOf(line)?.instruction
     return own !== undefined && 'card' in own && typeof own.card === 'string' ? own.card : undefined
@@ -2617,7 +2629,7 @@ function groupedBands(
     const key = own === undefined ? undefined : groupKeyOf(own.instruction)
     if (key === undefined || card === undefined || chosenBefore(card, line.at) || line.events.length !== 1) return undefined
     // エネルギーとユニットは、続けて同じ向きになっても別々にまとめる。言い方が違う（`groupedText`）。
-    return `${key}／${own!.controller}${energies.has(card) ? '／エネルギー' : ''}`
+    return `${key}／${own!.controller}${onEnergy(line) ? '／エネルギー' : ''}`
   }
   /** 行が言う、選ぶ命令を除いた命令の数。選んだ行をまとめた行も、命令が 1 つなら 1 である。 */
   const ownCountOf = (line: ResolutionLine): number => line.events.filter((at) => instructionAt(at)?.instruction.kind !== '選ぶ').length
@@ -2647,7 +2659,7 @@ function groupedBands(
     if (members.length >= 2 || (head === 1 && members.length === 1 && key !== undefined)) {
       const own = ownOf(first!)!
       const cards = members.map(targetOf) as CardId[]
-      const text = energies.has(cards[0]!) ? groupedEnergyText(board, own.instruction, own.controller, cards.length) : groupedText(board, own.instruction, cards, area, own.unitsOnSquares)
+      const text = onEnergy(first!) ? groupedEnergyText(board, own.instruction, own.controller, cards.length) : groupedText(board, own.instruction, cards, area, own.unitsOnSquares)
       bands.push({ text, events: lines.slice(at, until).flatMap(({ events }) => events) })
       at = until
       continue
