@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import type { DuelEvent, ToClient, WireChoice, WirePerspective } from '@revolution/engine'
 import { applyMessage, connecting, roomOf, screenPreferencesOf, sessionAfterLinkChange } from './session.js'
 import type { Session } from './session.js'
-import { emptyBoard, logged } from './test-support.js'
+import { effectBegun, unitDamaged, withEvents } from './act-test-support.js'
+import { emptyBoard, instance, logged, unitFace } from './test-support.js'
+import { boardView, logLines } from './view-model.js'
 
 /**
  * 届いたものを畳むところ（ADR-0010）。
@@ -640,13 +642,68 @@ describe('共有とレシピ', () => {
     expect(after).toBe(before)
   })
 
-  // #134。新しいサーバは、盤面に、それより前の画面が知らないプロパティ（`opponentChoosing`、ログの `unitsOnSquares`）を付ける。
-  // 画面は、読むプロパティだけを取り出すので、知らないものが付いていても同じように畳む。
-  it('盤面にこの画面が知らないプロパティが付いていても、付いていない盤面と同じに畳む', () => {
-    const plain: ToClient = { kind: '盤面', perspective: board(1), actions: [], passOutcome: undefined }
-    const extra = { ...plain, この画面が知らないプロパティ: true } as unknown as ToClient
+  /**
+   * #134。新しいサーバは、盤面のメッセージの直下に `opponentChoosing` を、ログの `命令を実行した` の中に `unitsOnSquares` を、
+   * その `instruction`（`向きを変える`）の中に `energy` を含める。それより前の画面（古い画面）は、どれも読まない。
+   *
+   * 古い画面のコードはこのリポジトリに残していないので、今の画面で、古い画面が読む所が変化しないことを確かめる。今の画面は、
+   * 古い画面が読む所をすべて同じように読み、そこに 3 つのプロパティを読む所を追加しただけである。3 つのプロパティを実際の位置に
+   * 含めたメッセージと、含めないメッセージ（古い画面が知っている形）とで、席・盤面の表示・操作ログの行が同じになるなら、
+   * プロパティが加わったことで、プロパティを読まない処理（並びの比較や、できごとの丸ごとの比較など）が変化していない。
+   * 操作ログは、「全員」と言わない（敵 3 体のうち 2 体に及ぶ）まとめの行になる形にして、数を読む所の違いが出ないようにする。
+   */
+  it('新しいサーバが追加したプロパティを実際の位置に含めた盤面を、含めない盤面と同じように畳み、同じ表示と操作ログにする', () => {
+    const enemies = ['敵1', '敵2', '敵3'].map((id) => instance(id, '後攻', { card: unitFace(`テスト・${id}`) }))
+    const energies = ['エネルギー1', 'エネルギー2'].map((id) => instance(id, '先攻', { card: unitFace(`テスト・${id}`) }))
+    const empty = board(1)
+    const before: WirePerspective = {
+      ...empty,
+      squares: empty.squares.map((cards, at) => (at >= 6 ? [enemies[at - 6]!] : cards)),
+      zones: { ...empty.zones, 先攻: { ...empty.zones.先攻, エネルギーゾーン: energies.map((card) => ({ kind: '見えている' as const, instance: card })) } },
+    }
+    const begun = effectBegun(before, '先攻', undefined, 'プレイ')
+    const damaged = [enemies[0]!, enemies[1]!].reduce((current, enemy) => unitDamaged(current, '先攻', enemy.id, 500), begun)
+    const resolved = energies.reduce(
+      (current, energy) => withEvents(current, { kind: '命令を実行した', controller: '先攻', instruction: { kind: '向きを変える', card: energy.id, orientation: 'フリーズ' } }),
+      damaged,
+    )
+    // サーバが付けるのと同じ位置（ログの `命令を実行した` の中）に、実行する前にスクエアにいたユニットの数（ユニットの行）と、
+    // エネルギーだったこと（エネルギーの向きの行）を含める。
+    const counted: WirePerspective = {
+      ...resolved,
+      log: resolved.log.map((entry) => {
+        const { event } = entry
+        if (event.kind !== '命令を実行した') return entry
+        if (event.instruction.kind === 'ユニットにダメージを与える') return { ...entry, event: { ...event, unitsOnSquares: { 先攻: 0, 後攻: 3 } } }
+        if (event.instruction.kind === '向きを変える') return { ...entry, event: { ...event, instruction: { ...event.instruction, energy: true as const } } }
+        return entry
+      }),
+    }
+    const plain: ToClient = { kind: '盤面', perspective: resolved, actions: [], passOutcome: undefined }
+    const added = { kind: '盤面', perspective: counted, actions: [], passOutcome: undefined, opponentChoosing: true } as ToClient
 
-    expect(fold(SEATED, extra)).toEqual(fold(SEATED, plain))
+    // 効果の前の盤面に続けて届ける。新しく届いたできごと（`fresh`）も比べるためである。
+    const first: ToClient = { kind: '盤面', perspective: before, actions: [], passOutcome: undefined }
+    const [withAdded, withoutAdded] = [fold(SEATED, first, added).stage, fold(SEATED, first, plain).stage]
+    if (withAdded.kind !== '打っている' || withoutAdded.kind !== '打っている') throw new Error('打っているはずだった')
+    const { opponentChoosing: _told, board: addedBoard, fresh: addedFresh, ...addedRest } = withAdded
+    const { opponentChoosing: _none, board: plainBoard, fresh: plainFresh, ...plainRest } = withoutAdded
+    // 新しく届いたできごとは、追加したプロパティを除けば同じである。
+    const withoutAddedProperties = (entries: typeof addedFresh) =>
+      entries.map(({ event, ...entry }) => {
+        if (event.kind !== '命令を実行した') return { ...entry, event }
+        const { unitsOnSquares: _count, ...rest } = event
+        const { energy: _energy, ...instruction } = rest.instruction as typeof rest.instruction & { readonly energy?: true }
+        return { ...entry, event: { ...rest, instruction } }
+      })
+
+    expect(addedRest).toEqual(plainRest)
+    expect(addedFresh).toHaveLength(plainFresh.length)
+    expect(withoutAddedProperties(addedFresh)).toEqual(withoutAddedProperties(plainFresh))
+    expect(boardView(addedBoard!)).toEqual(boardView(plainBoard!))
+    const lines = (shown: WirePerspective) => logLines(shown).map(({ text }) => text)
+    expect(lines(addedBoard!)).toEqual(lines(plainBoard!))
+    expect(lines(addedBoard!)).toEqual(expect.arrayContaining(['敵2体に500ダメージ', '自分のエネルギー2枚をフリーズ']))
   })
 
   /** ADR-0083。ログインを持たない立て方と古いサーバからは、画面の好みは届かない。 */
