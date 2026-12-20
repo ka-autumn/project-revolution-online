@@ -127,7 +127,7 @@ describe('「考え中」を表示し始める時刻', () => {
     expect(thinkingShowsAt(1000, rewound)).toBe(1200 + THINKING_MS.delay)
   })
 
-  it('演出が加わった時は、その演出に追いついてから数え直す', () => {
+  it('演出が追加された時は、その演出に追いついてから数え直す', () => {
     const timeline = arrived(1000)
     const last = timeline.scenes.at(-1)!
 
