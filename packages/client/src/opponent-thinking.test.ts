@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { NO_TIMELINE, receiveBoards, skipAnimations } from './animation-clock.js'
 import type { AnimationTimeline } from './animation-clock.js'
 import { arrivalOf, deckShuffled, effectBegun } from './act-test-support.js'
-import { THINKING_MS, isWaitingForOpponent, thinkingShowsAt, waitingSinceAfter } from './opponent-thinking.js'
+import { THINKING_MS, isWaitingForOpponent, showsThinking, thinkingShowsAt, waitingSinceAfter } from './opponent-thinking.js'
 import { emptyBoard } from './test-support.js'
 
 /*
@@ -34,6 +34,25 @@ describe('相手を待っているか', () => {
   it('決着した後は待っていない', () => {
     const ended: WirePerspective = { ...theirs, result: { kind: '引き分け' } as WirePerspective['result'] }
     expect(isWaitingForOpponent({ board: ended, choosing: false, opponentChoosing: true })).toBe(false)
+  })
+})
+
+describe('表示するか', () => {
+  const ready = { due: true, connected: true, opponentConnected: true, awaitingReply: false }
+
+  it('表示し始める時刻を過ぎ、両方が繋がっていて、返事を待っていなければ表示する', () => {
+    expect(showsThinking(ready)).toBe(true)
+    expect(showsThinking({ ...ready, due: false })).toBe(false)
+  })
+
+  it('自分か相手の繋がりが切れている間は表示しない', () => {
+    expect(showsThinking({ ...ready, connected: false })).toBe(false)
+    expect(showsThinking({ ...ready, opponentConnected: false })).toBe(false)
+  })
+
+  // 繋ぎ直した直後の手元の盤面は、切れる前のものである。
+  it('繋ぎ直して、入り直しの返事を待っている間は表示しない', () => {
+    expect(showsThinking({ ...ready, awaitingReply: true })).toBe(false)
   })
 })
 

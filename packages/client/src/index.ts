@@ -122,7 +122,7 @@ import {
 import type { HandRefusal, RoomTab } from './view-model.js'
 import { NO_TIMELINE, animationAt, awaitChoice, isInBattle, latestBoardOf, receiveBoards, skipAnimations, withoutPendingReturn } from './animation-clock.js'
 import type { AnimationFrame, AnimationTimeline } from './animation-clock.js'
-import { isWaitingForOpponent, thinkingShowsAt, waitingSinceAfter } from './opponent-thinking.js'
+import { isWaitingForOpponent, showsThinking, thinkingShowsAt, waitingSinceAfter } from './opponent-thinking.js'
 import { closedByCancel, escapeTopLayer, focusBefore, identityOf, settleFocus, settleFocusAfterSkip } from './dialog-focus.js'
 import { PHONE_WIDTH_QUERY, initialPhone, isPhoneWidth, reducePhone, returnedToPhone, settlePhone, takePending, takeScroll } from './phone.js'
 import type { PhoneControl, PhonePending, PhoneScroll, PhoneState } from './phone.js'
@@ -921,8 +921,7 @@ function duelOf(
   const liveChoice = animating ? undefined : stage.choice
   // 相手が選んでいるという知らせは、最新の盤面のものなので、追いついてから使う（ADR-0080）。
   const opponentChoosing = !animating && stage.opponentChoosing === true
-  // 「考え中」は、相手の繋がりが切れている間は表示しない。止まっている理由は、繋がりの知らせの 1 行が言う。
-  const opponentThinking = duel.opponentThinking && connected && stage.opponentConnected
+  const opponentThinking = showsThinking({ due: duel.opponentThinking, connected, opponentConnected: stage.opponentConnected, awaitingReply: duel.awaitingReply })
   // スマートフォンでは、操作のしかたの切り替えを出さず、クリックモードで描く（ADR-0034）。切り替えた値
   // （`picking.mode`）は書き換えない。幅が PC に戻れば、その値で描く。
   const clickMode = phone !== undefined || picking.mode === 'クリック'

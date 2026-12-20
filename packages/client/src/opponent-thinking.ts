@@ -50,6 +50,29 @@ export function waitingSinceAfter(previous: number | undefined, waiting: boolean
   return previous ?? now
 }
 
+/** 「考え中」を表示するかを決定する、時刻のほかの状態。 */
+export interface ThinkingInput {
+  /** 表示し始める時刻（`thinkingShowsAt`）を過ぎたか。 */
+  readonly due: boolean
+  /** 自分が繋がっているか。 */
+  readonly connected: boolean
+  /** 相手が繋がっているか（`相手の繋がり`）。 */
+  readonly opponentConnected: boolean
+  /** 送った手か、繋ぎ直した後の入り直し（`部屋に入る`）の返事を待っているか（`reply-wait.ts`）。 */
+  readonly awaitingReply: boolean
+}
+
+/**
+ * 「考え中」を表示するか。
+ *
+ * 自分か相手の繋がりが切れている間は表示しない。止まっている理由は、繋がりの知らせの 1 行が言う。繋ぎ直した後、入り直しの
+ * 返事が届くまでも表示しない。手元の盤面は切れる前のもので、相手を待っているかがまだ分からない。返事の盤面が届けば、
+ * 追いついた時刻から数え直す。
+ */
+export function showsThinking({ due, connected, opponentConnected, awaitingReply }: ThinkingInput): boolean {
+  return due && connected && opponentConnected && !awaitingReply
+}
+
 /**
  * 「考え中」を表示し始める時刻。待っていなければ `undefined`。
  *

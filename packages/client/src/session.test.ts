@@ -176,6 +176,22 @@ describe('届いたものを畳む', () => {
     expect(stage.opponentConnected).toBe(false)
   })
 
+  // 自分が繋ぎ直すと、サーバが入り直させた `席についた` と今の繋がりの後に、画面が送った `部屋に入る` の返事の
+  // `席についた` がもう一度届く。サーバは変わっていない繋がりを送り直さない。
+  it('同じ部屋の同じ席に入り直しても、相手の繋がりは覚えている値のまま', () => {
+    const stage = fold(SEATED, { kind: '相手の繋がり', connected: false }, SEATED).stage
+    if (stage.kind !== '打っている') throw new Error('打っているはずだった')
+
+    expect(stage.opponentConnected).toBe(false)
+  })
+
+  it('別の部屋で席についた時は、相手は繋がっているものとして始まる', () => {
+    const stage = fold(SEATED, { kind: '相手の繋がり', connected: false }, { ...SEATED, room: 'べつのへや' } as ToClient).stage
+    if (stage.kind !== '打っている') throw new Error('打っているはずだった')
+
+    expect(stage.opponentConnected).toBe(true)
+  })
+
   /** 盤面が届いても消えない。繋がりは 1 つ前の行動についてのことではない。 */
   it('相手の繋がりは、盤面が届いても残る', () => {
     const stage = fold(SEATED, { kind: '相手の繋がり', connected: false }, {
