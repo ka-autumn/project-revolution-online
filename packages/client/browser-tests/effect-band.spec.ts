@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import type { Square, WireCardInstance, WirePerspective } from '@revolution/engine'
-import { arrivalOf, battleStarted, effectBegun, effectChose, playerDamaged, ruleDiscarded, statChanged, unitDamaged } from '../src/act-test-support.js'
+import { arrivalOf, battleStarted, effectBegun, effectChose, playerDamaged, ruleDiscarded, statChanged, unitDamaged, withEvents } from '../src/act-test-support.js'
 import type { BoardArrival } from '../src/animation-clock.js'
 import { openDuel, show } from './delivered-board.js'
 import { releasePlayers } from './players.js'
@@ -179,5 +179,122 @@ test('飛ばすと、効果の帯の間・結果の帯の間・数え上げの�
     await expect(page.locator('.duel .card--光る, .duel .card--倒れる, .duel .card--動いている, .duel .card--BPを数えている')).toHaveCount(0)
     await expect(page.locator(`.duel .player--相手 .player__damage strong`)).toHaveText('500')
     await page.clock.resume()
+  }
+})
+
+for (const { width, height } of SIZES) {
+  test(`幅 ${width}px で、バトル中に帯が止まっている間に画面の高さを変更しても、帯を拡大した枠に重ねない`, async ({ browser }) => {
+    const { page, board } = await openDuel(browser, width, height)
+    const { own, enemy } = units(board)
+    const square: Square = { row: 1, column: 1 }
+    const before = readied(board, own, enemy, square)
+    await frozen(page, before)
+    const started = battleStarted(before, own, enemy, square)
+    const begun = effectBegun(started, board.viewer, undefined, '発動')
+    await send(page, arrivalOf(before, started))
+    await send(page, arrivalOf(started, begun, unitDamaged(begun, board.viewer, enemy.id, 1000)))
+    // 効果の帯が入り終えて、止まっている間。
+    await page.clock.runFor(600 + 500)
+    // 時計を止めているので、次のフレームでは測り直さない。大きさの変更を受けて塗った、その時の位置で比べる。
+    for (const shorter of [height - 160, height]) {
+      await page.setViewportSize({ width, height: shorter })
+      await page.evaluate(() => new Promise<void>((done) => queueMicrotask(done)))
+      expect(overlaps(await boxOf(page, '.duel > .stage'), (await currentBand(page).boundingBox())!), `高さ ${shorter}px`).toBe(false)
+    }
+  })
+
+  test(`幅 ${width}px で、拡大した数値は、画面の上下の端からはみ出さない`, async ({ browser }) => {
+    const { page, board } = await openDuel(browser, width, height)
+    const { own, enemy } = units(board)
+    const before = readied(board, own, enemy)
+    await frozen(page, before)
+    const begun = effectBegun(before, board.viewer, undefined, 'プレイ')
+    await send(page, arrivalOf(before, begun, statChanged(begun, board.viewer, own.id, 'bp', 2000)))
+    // 盤面を縦に送り、自分のユニットを画面の下の端へ寄せてから、数値を測る。
+    await page.locator('.duel [data-card-id="効果の自分"]').first().evaluate((node) => node.scrollIntoView({ block: 'end' }))
+    await page.clock.runFor(1000 + 400)
+    const number = (await page.locator('[data-act="数値"]').first().boundingBox())!
+    expect(number.y).toBeGreaterThanOrEqual(0)
+    expect(number.y + number.height).toBeLessThanOrEqual(page.viewportSize()!.height)
+  })
+}
+
+test('SP の拡大した数値は、白いカードでもほかの色のカードでも、そのカードの色の帯を地にする', async ({ browser }) => {
+  const { page, board } = await openDuel(browser, 1280, 800)
+  const { own, enemy } = units(board)
+  const white = { ...own, card: { ...own.card, colors: ['白'] } } as WireCardInstance
+  const red = { ...enemy, card: { ...enemy.card, colors: ['赤'] } } as WireCardInstance
+  const before = readied(board, white, red)
+  await frozen(page, before)
+  const begun = effectBegun(before, board.viewer, undefined, 'プレイ')
+  const first = statChanged(begun, board.viewer, white.id, 'sp', 500)
+  await send(page, arrivalOf(before, begun, first, statChanged(first, board.viewer, red.id, 'sp', 500)))
+  await page.clock.runFor(1000 + 400)
+
+  const looks = await page.locator('[data-act="数値"]').evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).backgroundImage))
+  expect(looks).toHaveLength(2)
+  for (const look of looks) expect(look).toContain('gradient')
+  expect(looks[0]).not.toBe(looks[1])
+})
+
+test('BP が下がる時は、増減の値の縁を青にする', async ({ browser }) => {
+  const { page, board } = await openDuel(browser, 1280, 800)
+  const { own, enemy } = units(board)
+  const before = readied(board, own, enemy)
+  await frozen(page, before)
+  const begun = effectBegun(before, board.viewer, undefined, 'プレイ')
+  await send(page, arrivalOf(before, begun, statChanged(begun, board.viewer, own.id, 'bp', -1500)))
+  await page.clock.runFor(1000 + 400)
+
+  const gain = page.locator('[data-act="増減"]').first()
+  await expect(gain).toHaveText('−1500')
+  expect(await gain.evaluate((node) => getComputedStyle(node).webkitTextStrokeColor)).toBe('rgb(21, 83, 200)')
+})
+
+test('数え上げの途中と、効果のダメージの値が飛んでいる途中で飛ばしても、拡大した数値も飛ぶ値も残さない（ADR-0083）', async ({ browser }) => {
+  const { page, board } = await openDuel(browser, 1280, 800)
+  const { own, enemy } = units(board)
+  const rival = board.viewer === '先攻' ? '後攻' : '先攻'
+  for (const at of [1000 + 900, 1000 + 1750 + 300]) {
+    const before = readied(board, own, enemy)
+    await frozen(page, before)
+    const begun = effectBegun(before, board.viewer, undefined, 'プレイ')
+    const raised = statChanged(begun, board.viewer, own.id, 'bp', 2000)
+    await send(page, arrivalOf(before, begun, raised, playerDamaged(raised, board.viewer, rival, 500)))
+    await page.clock.runFor(at)
+    await expect(page.locator('[data-act]').first()).toBeVisible()
+    await page.keyboard.press('s')
+    await expect(page.locator('.effect-band')).toHaveCount(0)
+    await expect(page.locator('[data-act]')).toHaveCount(0)
+    await expect(page.locator('.duel .board [data-card-id="効果の自分"] .card__bp')).toHaveText(/5000/)
+    await expect(page.locator(`.duel .player--相手 .player__damage strong`)).toHaveText('500')
+    await page.clock.resume()
+  }
+})
+
+test('相手の見えていない発生源と、相手の手札に加わったカードは、帯の文・属性・読み上げの名前・動く要素に含まない（#95）', async ({ browser }) => {
+  const { page, board } = await openDuel(browser, 1280, 800)
+  const { own, enemy } = units(board)
+  const rival = board.viewer === '先攻' ? '後攻' : '先攻'
+  const before = readied(board, own, enemy)
+  await frozen(page, before)
+  // 射影は、見えない発生源の名指しと、相手が引いたカードの識別子を落として届ける。届くのは、相手の手札の裏向きのカードの
+  // 追跡の識別子だけである。どのカードかを言わない値で描く（演出の要素の `key` と属性に含めない）ことを確認する。
+  const hidden = { tracking: 61_234 }
+  const begun = effectBegun(before, rival, undefined, '起動')
+  const drew = {
+    ...withEvents(begun, { kind: '命令を実行した', controller: rival, instruction: { kind: 'カードを引く', player: rival, count: 1, cards: [] } }),
+    zones: { ...begun.zones, [rival]: { ...begun.zones[rival], 手札: [...begun.zones[rival].手札, { kind: '見えていない', orientation: 'リリース', trackingId: hidden.tracking }] } },
+  } as WirePerspective
+  await send(page, arrivalOf(before, begun, unitDamaged(drew, rival, own.id, 500)))
+
+  for (const at of [500, 1000, 900]) {
+    await page.clock.runFor(at)
+    const overlay = await page.locator('.duel .overlay-layer').evaluate((node) => node.outerHTML)
+    const labels = await page.locator('.duel [aria-label]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-label')).join('\n'))
+    expect(overlay).not.toContain(String(hidden.tracking))
+    expect(labels).not.toContain(String(hidden.tracking))
+    // 帯の文は、名指しの落ちた発生源の名前を言わない。
+    expect(await page.locator('.duel .effect-band').allTextContents()).not.toContainEqual(expect.stringContaining('undefined'))
   }
 })

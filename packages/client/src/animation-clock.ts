@@ -20,7 +20,7 @@ import {
 } from './phase-acts.js'
 import type { ActedCard, PlayerEffect, SceneAct, ShownAct } from './phase-acts.js'
 import type { BattleAct } from './battle-acts.js'
-import { BAND_MS, burnStateAt, effectScenesOf, withStatsBefore } from './effect-acts.js'
+import { BAND_MS, bandLeavingMs, burnStateAt, effectScenesOf, withStatsBefore } from './effect-acts.js'
 import type { EffectBand, StatChange } from './effect-acts.js'
 import { cutInViews, nameOf, namesIn } from './view-model.js'
 import type { CutInView } from './view-model.js'
@@ -774,7 +774,7 @@ export function animationAt(timeline: AnimationTimeline, now: number, options: T
   if (state?.moving !== undefined) actedCards.set(state.moving, '動いている')
   for (const [id, falling] of state?.falling ?? []) actedCards.set(id, falling)
   for (const [id, parts] of countingParts(state?.counting ?? [])) actedCards.set(id, parts)
-  const bands = bandsAt(scenes, index, now)
+  const bands = bandsAt(scenes, index, now, reducedMotion)
   const playerEffect = state?.player ?? (burn === undefined ? undefined : { player: burn.player, effect: { glow: burn.glow ? 'ダメージ' as const : undefined, number: burn.hidden ? '隠す' as const : undefined } })
 
   // 次に変化する時刻: この場面の中で見出しが出入りする時刻、この場面の終わり、次の場面の始まり、カードの向きが
@@ -786,7 +786,7 @@ export function animationAt(timeline: AnimationTimeline, now: number, options: T
     ...turning.changesAt,
     ...drawing.changesAt,
     ...(scene.act === undefined ? [] : actChangesAt(scene.act, reducedMotion).map((at) => scene.startsAt + at)),
-    ...bands.map(({ leavesAt, pushedOut }) => leavesAt + (pushedOut ? BAND_MS.push : BAND_MS.fade)),
+    ...bands.map(({ leavesAt, pushedOut }) => leavesAt + bandLeavingMs(pushedOut, reducedMotion)),
   ].filter((at) => at > now)
   const isLast = index === scenes.length - 1
   const battleZoom = battleZoomOf(scene, act, elapsed, reducedMotion)
@@ -826,7 +826,7 @@ const isBattleAct = (act: SceneAct): act is BattleAct => BATTLE_ACT_KINDS.has(ac
  * 消えるか、動かずに消えるまで表示する。次の帯が、前の帯の場面が終わるのと同時に始まる時だけ、押し上げる。選択を
  * 待った後の帯は、続けて見せないので、その場でフェードで入る。
  */
-function bandsAt(scenes: readonly TimedScene[], index: number, now: number): readonly ShownBand[] {
+function bandsAt(scenes: readonly TimedScene[], index: number, now: number, reducedMotion: boolean): readonly ShownBand[] {
   const contiguous = (first: TimedScene | undefined, second: TimedScene | undefined): boolean =>
     first?.act !== undefined && second?.act !== undefined && isBandAct(first.act) && isBandAct(second.act) && first.startsAt + first.durationMs === second.startsAt
   const bands: ShownBand[] = []
@@ -835,7 +835,7 @@ function bandsAt(scenes: readonly TimedScene[], index: number, now: number): rea
     if (scene.act === undefined || (scene.act.kind !== '効果の帯' && scene.act.kind !== '結果の帯')) continue
     const leavesAt = scene.startsAt + scene.durationMs
     const pushedOut = contiguous(scene, scenes[at + 1])
-    if (now < scene.startsAt || now >= leavesAt + (pushedOut ? BAND_MS.push : BAND_MS.fade)) continue
+    if (now < scene.startsAt || now >= leavesAt + bandLeavingMs(pushedOut, reducedMotion)) continue
     bands.push({ key: `${scene.serial}`, band: scene.act.band, from: scene.startsAt, leavesAt, pushesIn: contiguous(scenes[at - 1], scene), pushedOut })
   }
   return bands

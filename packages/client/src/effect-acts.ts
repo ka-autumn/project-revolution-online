@@ -30,6 +30,13 @@ export const BAND_MS = {
   fade: 250,
 } as const
 
+/**
+ * 帯が表示を終えてから消えきるまでの時間。次の帯に押し上げられる帯は、上へ動きながら消える。最後の帯と、動きを減らす
+ * 設定の帯は、動かずに消える。画面に塗る側（`band-motion.ts`）と、塗り直す時刻を決定する側（`animation-clock.ts`）で
+ * 同じ値を使う。
+ */
+export const bandLeavingMs = (pushedOut: boolean, reducedMotion: boolean): number => (pushedOut && !reducedMotion ? BAND_MS.push : BAND_MS.fade)
+
 /** 効果のダメージの長さ（ミリ秒）。値が結果の帯から飛んでぶつかり、そのまま数え上げる。 */
 export const BURN_MS = {
   /** 値が結果の帯の上で大きくなる時間。 */

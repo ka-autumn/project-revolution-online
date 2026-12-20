@@ -1,5 +1,5 @@
 import type { ShownBand } from './animation-clock.js'
-import { BAND_MS } from './effect-acts.js'
+import { BAND_MS, bandLeavingMs } from './effect-acts.js'
 import { clamp, valuesAt } from './motion-curve.js'
 
 /*
@@ -46,8 +46,7 @@ export function createBandMotion({ root, clock, isPhone, reducedMotion }: {
     if (bands.length === 0) return
     const now = clock()
     paintBands(root, bands, now, isPhone(), reducedMotion())
-    const moving = bands.some(({ from, leavesAt, pushedOut }) => now < from + BAND_MS.enter || (now >= leavesAt && now < leavesAt + (pushedOut ? BAND_MS.push : BAND_MS.fade)))
-    if (moving) frame = requestAnimationFrame(run)
+    if (isBandMoving(bands, now, reducedMotion())) frame = requestAnimationFrame(run)
   }
 
   return {
@@ -58,6 +57,14 @@ export function createBandMotion({ root, clock, isPhone, reducedMotion }: {
     repaint: run,
     stop: cancel,
   }
+}
+
+/**
+ * 帯が入ってくる途中か、消えていく途中か。この間だけ、毎フレーム塗り直す。消えきるまでの時間は、塗る時と同じ
+ * `bandLeavingMs` で決定する。動きを減らす設定では、押し上げられる帯も動かずに早く消えるので、その後は塗り直さない。
+ */
+export function isBandMoving(bands: readonly ShownBand[], now: number, reducedMotion: boolean): boolean {
+  return bands.some(({ from, leavesAt, pushedOut }) => now < from + BAND_MS.enter || (now >= leavesAt && now < leavesAt + bandLeavingMs(pushedOut, reducedMotion)))
 }
 
 /** 帯の上の縁の位置。`height` は帯の高さ。 */

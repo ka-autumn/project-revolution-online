@@ -20,6 +20,7 @@ import {
 } from './act-test-support.js'
 import { NO_TIMELINE, animationAt, awaitChoice, receiveBoards, skipAnimations } from './animation-clock.js'
 import type { AnimationTimeline, BoardArrival } from './animation-clock.js'
+import { isBandMoving } from './band-motion.js'
 import { BAND_MS, BURN_MS } from './effect-acts.js'
 import { TALLY_MS } from './number-tally.js'
 import { emptyBoard, instance, unitFace } from './test-support.js'
@@ -517,5 +518,19 @@ describe('選択を待っている間・続けて捨札に置かれる時・バ�
       expect(actAt(timeline, 1000)).toBe('拡大をやめる')
       expect(animationAt(timeline, 1250).battleZoom).toBe(0)
     }
+  })
+})
+
+describe('動きを減らす設定で、帯が消えた後', () => {
+  it('押し上げられる帯も 0.25 秒で消し、消えた後は帯として扱わず、塗り直しも続けない', () => {
+    const { timeline } = resolving(duel(), play, (b) => deckShuffled(b, ME))
+    const calm = (now: number) => animationAt(timeline, now, { reducedMotion: true })
+
+    expect(calm(1000).bands).toHaveLength(2)
+    expect(calm(1000).nextChangeAt).toBe(1000 + BAND_MS.fade)
+    expect(calm(1000 + BAND_MS.fade).bands.map(({ band }) => band.text)).toEqual(['自分の山札をシャッフルした'])
+    expect(isBandMoving(calm(1000 + BAND_MS.fade).bands, 1000 + BAND_MS.fade, true)).toBe(false)
+    // 動きを減らさない時は、0.7 秒かけて上へ動きながら消える。
+    expect(isBandMoving(animationAt(timeline, 1000 + BAND_MS.fade).bands, 1000 + BAND_MS.fade, false)).toBe(true)
   })
 })

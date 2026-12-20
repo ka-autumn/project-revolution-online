@@ -97,11 +97,15 @@ export function paintTally({ number, gain, home, size, from, to, timing, beside,
   // ずらす。数値が帯より上にあれば上へ、下にあれば下へ逃がす。
   const x = Math.max(width / 2 + 6, Math.min(window.innerWidth - width / 2 - 6, center))
   const above = height * 1.5
+  const below = window.innerHeight - height / 2 - 6
   let y = Math.max(above, middle.y)
   if (avoid !== undefined) {
     const [top, bottom] = [avoid.top, avoid.top + avoid.height]
     y = middle.y < (top + bottom) / 2 ? Math.max(above, Math.min(y, top - height / 2 - 4)) : Math.max(y, bottom + above)
+    // 帯の下に収まらなければ、帯の上へ移す。
+    if (y > below) y = Math.max(above, top - height / 2 - 4)
   }
+  y = Math.min(y, below)
   const small = { x: middle.x - x, y: middle.y - y, scale: Math.min(home.width, home.height) / (height || 1) }
   const full = { x: 0, y: 0, scale: 1 }
   const grown = valuesAt([{ at: 0, values: small }, { at: 1, values: full }], settling(elapsed / TALLY_GROW_MS))

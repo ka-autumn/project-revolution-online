@@ -2717,13 +2717,13 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       }
       // 引いたカードの位置と光を、今の時刻の状態にする。盤面の大きさを合わせた後に測る。
       drawMotion.show(animation.draws, animation.board?.viewer)
-      // 帯の位置は、拡大した枠の位置から測る。数値は、帯に重ならない所までずらすので、帯の後に塗る。
-      bandMotion.show(animation.bands)
-      actMotion.show(animation.act, animation.board?.viewer)
-      // 拡大した枠は、場面が決定する進み具合を、塗るたびに時計から計算し直す。
+      // 拡大した枠は、場面が決定する進み具合を、塗るたびに時計から計算し直す。帯の位置は拡大した枠の位置から測るので、
+      // 枠を先に塗る。数値は、帯に重ならない所までずらすので、帯の後に塗る。
       const zoomOptions = { reducedMotion: prefersReducedMotion(), zonesAsCounts: isPhoneWidth() }
       const shownTimeline = timeline
       battleMotion.show((at) => animationAt(shownTimeline, at, zoomOptions).battleZoom, battleAwayDrawn)
+      bandMotion.show(animation.bands)
+      actMotion.show(animation.act, animation.board?.viewer)
       // 払う一覧を開いた直後は、押した方のゾーンの見出しが見える位置から出す。開き直したときは、前の位置へ戻す。
       if (payScroll !== undefined) {
         const top = payScroll
@@ -3002,9 +3002,10 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   const onResize = (): void => {
     if (isPhoneWidth()) settlePhoneBoard(root)
     drawMotion.repaint()
+    // 描き直しと同じく、拡大した枠 → 帯 → 数値の順に塗る。帯の位置は枠の位置から、数値の位置は帯の位置から測る。
+    battleMotion.repaint()
     bandMotion.repaint()
     actMotion.repaint()
-    battleMotion.repaint()
   }
   window.addEventListener('resize', onResize)
   // 盤面を縦に送った時は、帯の場所（中央エリアと味方エリアの境目）を測り直す。送る要素は画面の幅で違うので、捕捉で受ける。

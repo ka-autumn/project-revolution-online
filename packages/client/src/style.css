@@ -4747,10 +4747,6 @@ body {
   color: #1553c8 !important;
 }
 
-.duel .gain--減る {
-  -webkit-text-stroke-color: #1553c8;
-}
-
 .duel .gain {
   position: absolute;
   z-index: 13;
@@ -4762,6 +4758,11 @@ body {
   white-space: nowrap;
   paint-order: stroke fill;
   -webkit-text-stroke: 5px #c4141f;
+}
+
+/* 共通の指定（`-webkit-text-stroke` が色も指定する）より後に置く。前に置くと、同じ詳細度の共通の指定に赤で上書きされる。 */
+.duel .gain--減る {
+  -webkit-text-stroke-color: #1553c8;
 }
 
 /* ---------- 演出の層 ---------- */

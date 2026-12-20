@@ -321,12 +321,16 @@ function tally(target, delta, { size, side, timing = {}, kind = 'カード', set
   const x = Math.max(width / 2 + 6, Math.min(innerWidth - width / 2 - 6, center))
   // 増減の値は上に表示する。画面の端と帯に重ならない所まで、数値ごとずらす
   const above = height / 2 + height
+  const below = innerHeight - height / 2 - 6
   let y = Math.max(above, home.y)
   if (currentBand !== undefined) {
     const top = currentBand.offsetTop
     const bottom = top + currentBand.offsetHeight
     y = home.y < (top + bottom) / 2 ? Math.max(above, Math.min(y, top - height / 2 - 4)) : Math.max(y, bottom + above)
+    // 帯の下に収まらなければ、帯の上へ移す
+    if (y > below) y = Math.max(above, top - height / 2 - 4)
   }
+  y = Math.min(y, below)
   node.style.left = `${x}px`
   node.style.top = `${y}px`
   const small = { transform: `translate(${home.x - x}px, ${home.y - y}px) scale(${Math.min(box.width, box.height) / height})` }

@@ -415,10 +415,14 @@ function paintEffect(
         }
         showing(number, true)
         // SP の地は、カードの色の帯と同じにする。BP は黒のまま（仕様書の「数値の変化」）。
+        // ユニットの SP の地は、要素自身ではなく `::before` に塗ってあり、要素の背景色は透明である。カードの色の帯と
+        // 同じカスタムプロパティから取得し、半透明の所が透けないよう、下に白を敷く。
         if (part === 'sp') {
           const look = getComputedStyle(value)
-          number.style.background = look.backgroundColor
-          number.style.color = look.color
+          const band = look.getPropertyValue('--card-art-band-gradient').trim()
+          const ink = look.getPropertyValue('--card-art-band-ink').trim()
+          number.style.background = band === '' ? look.backgroundColor : `${band}, #fff`
+          number.style.color = ink === '' ? look.color : ink
         }
         paintTally(
           {
