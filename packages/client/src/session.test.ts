@@ -642,6 +642,57 @@ describe('共有とレシピ', () => {
     expect(after).toBe(before)
   })
 
+  /** ADR-0083。ログインを持たない立て方と古いサーバからは、画面の好みは届かない。 */
+  it('画面の好みが届かなければ、演出を表示する', () => {
+    const lobby: ToClient = { kind: 'ロビー', rooms: [], presets: [], chosen: undefined, cpuChosen: undefined, restrictions: [], own: 'ぬし' }
+
+    const session = fold(lobby)
+
+    expect(screenPreferencesOf(session)).toEqual({ skipAnimations: false })
+    expect(session.refusal).toBeUndefined()
+  })
+
+  it('繋ぎ直すと、前の接続で届いた画面の好みは消える', () => {
+    const before = fold({ kind: '画面の好み', preferences: { skipAnimations: true } })
+
+    const cut = sessionAfterLinkChange(before, { kind: '繋ごうとしている', attempt: 1 })
+    const reopened = sessionAfterLinkChange(cut, { kind: '繋がっている' })
+
+    expect(reopened.screenPreferences).toBeUndefined()
+    expect(screenPreferencesOf(reopened)).toEqual({ skipAnimations: false })
+    expect(reopened.stage).toBe(before.stage)
+  })
+
+  it('届いた画面の好みは、場面を変更せずに覚え、場面が移っても持ち越す', () => {
+    const before = fold({ kind: '相手を待っている', room: 'あいことば' })
+
+    const received = applyMessage(before, { kind: '画面の好み', preferences: { skipAnimations: true } })
+    const moved = applyMessage(received, SEATED)
+
+    expect(received.stage).toBe(before.stage)
+    expect(screenPreferencesOf(moved)).toEqual({ skipAnimations: true })
+  })
+
+  it('共有にまつわるものが届いても、いる場面は変わらない', () => {
+    const lobby: ToClient = { kind: 'ロビー', rooms: [], presets: [], chosen: undefined, cpuChosen: undefined, restrictions: [], own: 'ぬし' }
+    const before = fold(lobby)
+
+    const after = fold(
+      lobby,
+      { kind: '共有した', share: SHARE },
+      { kind: '自分の共有', shares: [SHARE] },
+      { kind: 'レシピ', recipe: undefined },
+      { kind: 'レシピの一覧', order: '新着', recipes: [] },
+    )
+
+    expect(after.stage).toEqual(before.stage)
+  })
+})
+
+/**
+ * 画面とサーバは別々にデプロイされ、同時には入れ替わらない（ADR-0013、ADR-0015）。新しいサーバと、それより前の画面の組み合わせ。
+ */
+describe('新しいサーバと古い画面の組み合わせ', () => {
   /**
    * #134。新しいサーバは、盤面のメッセージの直下に `opponentChoosing` を、ログの `命令を実行した` の中に `unitsOnSquares` を、
    * その `instruction`（`向きを変える`）の中に `energy` を含める。それより前の画面（古い画面）は、どれも読まない。
@@ -704,51 +755,5 @@ describe('共有とレシピ', () => {
     const lines = (shown: WirePerspective) => logLines(shown).map(({ text }) => text)
     expect(lines(addedBoard!)).toEqual(lines(plainBoard!))
     expect(lines(addedBoard!)).toEqual(expect.arrayContaining(['敵2体に500ダメージ', '自分のエネルギー2枚をフリーズ']))
-  })
-
-  /** ADR-0083。ログインを持たない立て方と古いサーバからは、画面の好みは届かない。 */
-  it('画面の好みが届かなければ、演出を表示する', () => {
-    const lobby: ToClient = { kind: 'ロビー', rooms: [], presets: [], chosen: undefined, cpuChosen: undefined, restrictions: [], own: 'ぬし' }
-
-    const session = fold(lobby)
-
-    expect(screenPreferencesOf(session)).toEqual({ skipAnimations: false })
-    expect(session.refusal).toBeUndefined()
-  })
-
-  it('繋ぎ直すと、前の接続で届いた画面の好みは消える', () => {
-    const before = fold({ kind: '画面の好み', preferences: { skipAnimations: true } })
-
-    const cut = sessionAfterLinkChange(before, { kind: '繋ごうとしている', attempt: 1 })
-    const reopened = sessionAfterLinkChange(cut, { kind: '繋がっている' })
-
-    expect(reopened.screenPreferences).toBeUndefined()
-    expect(screenPreferencesOf(reopened)).toEqual({ skipAnimations: false })
-    expect(reopened.stage).toBe(before.stage)
-  })
-
-  it('届いた画面の好みは、場面を変更せずに覚え、場面が移っても持ち越す', () => {
-    const before = fold({ kind: '相手を待っている', room: 'あいことば' })
-
-    const received = applyMessage(before, { kind: '画面の好み', preferences: { skipAnimations: true } })
-    const moved = applyMessage(received, SEATED)
-
-    expect(received.stage).toBe(before.stage)
-    expect(screenPreferencesOf(moved)).toEqual({ skipAnimations: true })
-  })
-
-  it('共有にまつわるものが届いても、いる場面は変わらない', () => {
-    const lobby: ToClient = { kind: 'ロビー', rooms: [], presets: [], chosen: undefined, cpuChosen: undefined, restrictions: [], own: 'ぬし' }
-    const before = fold(lobby)
-
-    const after = fold(
-      lobby,
-      { kind: '共有した', share: SHARE },
-      { kind: '自分の共有', shares: [SHARE] },
-      { kind: 'レシピ', recipe: undefined },
-      { kind: 'レシピの一覧', order: '新着', recipes: [] },
-    )
-
-    expect(after.stage).toEqual(before.stage)
   })
 })
