@@ -842,11 +842,14 @@ function chooseOnBoard({ guide, nodes, chosen }) {
 
 // ---- 相手を待っている間 ----
 const DOTS = '<span class="thinking-dots" aria-hidden="true"><i></i><i></i><i></i></span>'
-function opponentThinks(duration, { turn = false } = {}) {
+// turn はターンの持ち主、priority は優先権を持つ人。相手が優先権を持つ時は相手の操作を待ち、優先権の 1 行と案内は
+// これまでのまま。自分が優先権を持つ時は、自分の効果で相手が選んでいる。
+function opponentThinks(duration, { turn = '自分', priority = '自分' } = {}) {
   return (time) => {
     dismissBand(0)
-    const said = turn ? '相手の操作を待っています' : '相手の選択を待っています'
-    $('.controls__priority').textContent = turn ? '相手のターン・相手の優先権' : '自分のターン・相手が選択中'
+    const choosing = priority === '自分'
+    const said = choosing ? '相手の選択を待っています' : '相手の操作を待っています'
+    $('.controls__priority').textContent = `${turn}のターン・${choosing ? '相手が選択中' : '相手の優先権'}`
     $('.controls__reason').textContent = $('.phone-priority').textContent = said
     duel.classList.remove('duel--演出中')
     duel.classList.add('duel--相手を待つ')
@@ -1114,9 +1117,9 @@ const SCENES = {
       refan('相手')
       arrive('見本・メカナイト', '相手')
     } }], { lead: [opponentThinks(5000)] })],
-    'think-turn': ['相手のターンに、相手の操作を待つ（5 秒）', () => clearBattle('相手', '自分'), () => [opponentThinks(5000, { turn: true }), ...effect('相手', '見本・竜の飛翔をプレイ！', [{ text: '山札をシャッフルした' }])]],
-    'think-battle': ['バトルの途中で、相手の操作を待つ（5 秒）', () => {}, () => fight(opponentThinks(5000), quiet(1), quiet(2), strike(3, both))],
-    'think-short': ['すぐに終わる（0.4 秒。何も表示しない）', () => clearBattle('相手', '自分'), () => [opponentThinks(400, { turn: true }), ...effect('相手', '見本・竜の飛翔をプレイ！', [{ text: '山札をシャッフルした' }])]],
+    'think-turn': ['相手のターンに、相手の操作を待つ（5 秒）', () => clearBattle('相手', '自分'), () => [opponentThinks(5000, { turn: '相手', priority: '相手' }), ...effect('相手', '見本・竜の飛翔をプレイ！', [{ text: '山札をシャッフルした' }])]],
+    'think-battle': ['バトルの途中で、相手の操作を待つ（5 秒）', () => {}, () => fight(opponentThinks(5000, { priority: '相手' }), quiet(1), quiet(2), strike(3, both))],
+    'think-short': ['すぐに終わる（0.4 秒。何も表示しない）', () => clearBattle('相手', '自分'), () => [opponentThinks(400, { turn: '相手', priority: '相手' }), ...effect('相手', '見本・竜の飛翔をプレイ！', [{ text: '山札をシャッフルした' }])]],
   },
 }
 
