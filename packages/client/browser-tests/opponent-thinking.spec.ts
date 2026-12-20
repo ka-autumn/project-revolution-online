@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import type { WirePerspective } from '@revolution/engine'
-import { arrivalOf, deckShuffled, effectBegun } from '../src/act-test-support.js'
+import type { WireCardInstance, WirePerspective } from '@revolution/engine'
+import { arrivalOf, battleStarted, deckShuffled, effectBegun } from '../src/act-test-support.js'
 import { openDuel, show } from './delivered-board.js'
 import { releasePlayers } from './players.js'
 
@@ -87,4 +87,33 @@ test('スマートフォンでは、手順の帯の場所に「相手 考えて�
   await expect(page.locator('.procedure--考え中')).toHaveText('相手考えています')
   await expect(page.locator('.player__thinking')).toHaveCount(0)
   await expect(page.locator('.controls .actions__none')).toHaveText('相手の選択を待っています')
+})
+
+test('スマートフォンでバトルの途中に相手を待つ時は、手順の帯の文に続けて表示し、盤面と手札の位置と大きさを変更しない', async ({ browser }) => {
+  const { page, board } = await openDuel(browser, 375, 740)
+  const card = board.zones[board.viewer].手札.find((each) => each.kind === '見えている' && each.instance.card.type === 'ユニット')
+  if (card?.kind !== '見えている') throw new Error('自分の手札にユニットが見えていません')
+  const rival = board.viewer === '先攻' ? '後攻' : '先攻'
+  const fighter = (id: string, controller: WirePerspective['viewer'], trackingId: number): WireCardInstance =>
+    ({ ...card.instance, id, owner: controller, controller, orientation: 'リリース', damage: 0, trackingId })
+  const own = fighter('考え中の自分', board.viewer, 70_001)
+  const enemy = fighter('考え中の相手', rival, 70_002)
+  const before: WirePerspective = { ...mineOf(board), squares: board.squares.map((_, at) => (at === 4 ? [enemy] : [])) }
+  await frozen(page, before)
+  const boardBox = (await page.locator('.duel .board').boundingBox())!
+  const handBox = (await page.locator('.hand--自分').boundingBox())!
+  const started = battleStarted(before, own, enemy)
+  // バトルの中で、相手が優先権を持っている（相手の操作を待つ）。
+  const waiting: WirePerspective = { ...started, turn: { ...started.turn, priority: rival } }
+  await page.evaluate((message) => window.deliver(message), { kind: '盤面', ...arrivalOf(before, started, waiting), actions: [] })
+  // バトルの開始の演出の間は表示しない。
+  await page.clock.runFor(200)
+  await expect(page.locator('.procedure__thinking')).toHaveCount(0)
+
+  await page.clock.runFor(2000)
+  await expect(page.locator('.duel__center > .procedure--バトル')).toBeVisible()
+  await expect(page.locator('.procedure--バトル .procedure__thinking')).toHaveText('相手 考えています')
+  await expect(page.locator('.procedure--考え中')).toHaveCount(0)
+  expect(await page.locator('.duel .board').boundingBox()).toEqual(boardBox)
+  expect(await page.locator('.hand--自分').boundingBox()).toEqual(handBox)
 })
