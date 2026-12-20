@@ -135,7 +135,7 @@ export function LogPanel({ lines, sheet, fold }: {
               hidden={line.fold?.role === '1体' && !open}
             >
               {line.fold?.role === 'まとめ' ? (
-                // 行全体を押せるボタンにする。開いているかは、印と `aria-expanded` で伝える。
+                // 行全体を押せるボタンにする。開いているかは、マークと `aria-expanded` で伝える。
                 <button
                   type="button"
                   class="log__fold"
