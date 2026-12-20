@@ -1496,6 +1496,84 @@ describe('選ばないほうのプレイヤーに送る盤面（ADR-0081）', ()
 })
 
 /**
+ * #134（ADR-0080）。選んでいる間、選ばないほうの盤面にだけ、相手が選んでいることを含める。画面は、それで「考え中」を
+ * 表示する。選択の中身は含めない（#95）。選び終えた時と取り消した時は、受け取る側から見分けられない形で届く。
+ */
+describe('相手が選んでいることの知らせ', () => {
+  const otherOf = (participant: ParticipantId): ParticipantId => (participant === 'あ' ? 'い' : 'あ')
+  const boardMessageOf = (deliveries: readonly Delivery[], participant: ParticipantId) =>
+    to(deliveries, participant).find((message) => message.kind === '盤面')
+
+  it('選んでいる間は、選ばないほうの盤面にだけ含まれ、選ぶ人の盤面には含まれない', () => {
+    const { outcome, acting } = planning()
+
+    expect(boardMessageOf(outcome.deliveries, otherOf(acting))).toMatchObject({ opponentChoosing: true })
+    expect(boardMessageOf(outcome.deliveries, acting)).not.toHaveProperty('opponentChoosing')
+  })
+
+  it('選ばないほうには、選択の中身を含まない盤面だけが届く', () => {
+    const { outcome, acting } = planning()
+    const other = otherOf(acting)
+    const asked = choiceOf(outcome.deliveries, acting)
+
+    expect(to(outcome.deliveries, other).map((message) => message.kind)).toEqual(['盤面'])
+    const sent = JSON.stringify(to(outcome.deliveries, other))
+    // 候補の並びも、選ぶ目的も、選ぶ人に届いた選択も、選ばないほうへは届かない。
+    expect(sent).not.toContain('candidates')
+    expect(sent).not.toContain(JSON.stringify(asked))
+  })
+
+  it('答えを足しても戻しても、選び終えるまでは含まれ続ける', () => {
+    const { outcome, acting } = choosingTwice()
+    const other = otherOf(acting)
+
+    const answered = send(outcome.rooms, acting, { kind: '選ぶ', answer: 0 })
+    const back = send(answered.rooms, acting, { kind: 'ひとつ戻る' })
+
+    expect(boardMessageOf(answered.deliveries, other)).toMatchObject({ opponentChoosing: true })
+    expect(boardMessageOf(back.deliveries, other)).toMatchObject({ opponentChoosing: true })
+  })
+
+  it('選び終えた時と取り消した時とで、選ばないほうに届くメッセージのプロパティが同じで、どちらにも含まれない', () => {
+    const { outcome, acting } = planning()
+    const other = otherOf(acting)
+
+    const done = send(outcome.rooms, acting, { kind: '選ぶ', answer: 0 })
+    const cancelled = send(outcome.rooms, acting, { kind: '取り消す' })
+
+    const keys = (deliveries: readonly Delivery[]) => to(deliveries, other).map((message) => Object.keys(message).sort())
+    expect(keys(done.deliveries)).toEqual(keys(cancelled.deliveries))
+    expect(boardMessageOf(done.deliveries, other)).not.toHaveProperty('opponentChoosing')
+    expect(boardMessageOf(cancelled.deliveries, other)).not.toHaveProperty('opponentChoosing')
+  })
+
+  it('選ぶ人が相手に替わると、行動した人の盤面に含まれ、相手の盤面には含まれなくなる', () => {
+    const { outcome, acting } = playingStrategy(ALTERNATING_DECKS, ALTERNATING_NAME)
+    const other = otherOf(acting)
+
+    const asked = send(outcome.rooms, acting, { kind: '選ぶ', answer: 0 })
+
+    expect(boardMessageOf(asked.deliveries, acting)).toMatchObject({ opponentChoosing: true })
+    expect(boardMessageOf(asked.deliveries, other)).not.toHaveProperty('opponentChoosing')
+  })
+
+  it('選ばないほうが入り直しても含まれ、選ぶ人が入り直しても含まれない', () => {
+    const { outcome, acting } = planning()
+    const other = otherOf(acting)
+
+    expect(boardMessageOf(send(outcome.rooms, other, entering(CODE)).deliveries, other)).toMatchObject({ opponentChoosing: true })
+    expect(boardMessageOf(send(outcome.rooms, acting, entering(CODE)).deliveries, acting)).not.toHaveProperty('opponentChoosing')
+  })
+
+  it('選んでいない時の盤面には含まれない', () => {
+    const passed = readyToAct(passUntil(started(), 'メインフェイズ'))
+
+    expect(boardMessageOf(passed.deliveries, 'あ')).not.toHaveProperty('opponentChoosing')
+    expect(boardMessageOf(passed.deliveries, 'い')).not.toHaveProperty('opponentChoosing')
+  })
+})
+
+/**
  * ADR-0052。1 つの行動の途中で選ぶ人が入れ替わる時、行動していない側は自分が続けて答えた分の中だけ
  * 戻れる。行動した側は、行動していない側が答えた後は、それより前へ戻れない。サーバはエンジンの
  * 判定（`answered`・`mayCancel`・`mayGoBack`）を尋ねて従う。

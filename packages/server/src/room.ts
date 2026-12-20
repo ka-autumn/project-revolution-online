@@ -1364,6 +1364,8 @@ function boards(
         eventBreaks,
         animateFrom: animateFromOf(board, previous, delivering),
         ...(beforeDealingWire === undefined ? {} : { beforeDealing: beforeDealingWire }),
+        // 選ぶのを待っている間、選ばないほうにだけ、相手が選んでいることを知らせる。中身は含めない（#95）。
+        ...(duel.pending !== undefined && duel.pending.player !== player ? { opponentChoosing: true as const } : {}),
       }
       return { player, tracking, delivery: { to, message } satisfies Delivery }
     })
