@@ -117,3 +117,89 @@ test('スマートフォンでバトルの途中に相手を待つ時は、手�
   expect(await page.locator('.duel .board').boundingBox()).toEqual(boardBox)
   expect(await page.locator('.hand--自分').boundingBox()).toEqual(handBox)
 })
+
+/** 相手が優先権を持つ盤面（相手の操作を待つ）を届ける。新しいサーバと同じく、途中の盤面の並びを付ける。 */
+const opponentActing = (page: Page, perspective: WirePerspective): Promise<void> =>
+  page.evaluate((message) => window.deliver(message), { kind: '盤面', perspective, phaseBreaks: [], eventBreaks: [], animateFrom: perspective.log.length, actions: [] })
+
+const theirsOf = (board: WirePerspective): WirePerspective => {
+  const mine = mineOf(board)
+  return { ...mine, turn: { ...mine.turn, priority: board.viewer === '先攻' ? '後攻' : '先攻' } }
+}
+
+test('待ち続けている間に同じ盤面が 0.4 秒と 0.6 秒に届き直しても、「考え中」は途切れない', async ({ browser }) => {
+  const { page, board } = await openDuel(browser, 1280, 800)
+  await frozen(page, mineOf(board))
+  const theirs = theirsOf(board)
+  const badge = page.locator('.player--相手 .player__thinking')
+
+  await opponentActing(page, theirs)
+  await page.clock.runFor(400)
+  await opponentActing(page, theirs)
+  await expect(badge).toHaveCount(0)
+  await page.clock.runFor(110)
+  await expect(badge).toHaveText('考え中')
+  await page.clock.runFor(90)
+  await opponentActing(page, theirs)
+  // 届き直した直後も、その後も、出たままである。
+  await expect(badge).toHaveText('考え中')
+  await page.clock.runFor(600)
+  await expect(badge).toHaveText('考え中')
+})
+
+test('ボタンモードでも、自分の効果で相手が選んでいる間は、行える手の欄で相手の選択を待っていると案内する', async ({ browser }) => {
+  const { page, board } = await openDuel(browser, 1280, 800)
+  const mine = mineOf(board)
+  await frozen(page, mine)
+  await page.getByRole('group', { name: '操作のしかた' }).getByRole('button', { name: 'ボタン' }).click()
+
+  await opponentChoosing(page, mine)
+  await expect(page.locator('.controls .actions__none')).toHaveText('相手の選択を待っています')
+})
+
+test('動きを減らす設定の端末では、枠を光らせたままにし、点を動かさない', async ({ browser }) => {
+  const { page, board } = await openDuel(browser, 1280, 800)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await frozen(page, mineOf(board))
+
+  await opponentActing(page, theirsOf(board))
+  await page.clock.runFor(600)
+  const frame = page.locator('.player--相手')
+  await expect(frame).toHaveClass(/player--考え中/)
+  const styles = await frame.evaluate((element) => {
+    const dot = element.querySelector('.thinking-dots i')
+    return { frame: getComputedStyle(element).animationName, shadow: getComputedStyle(element).boxShadow, dot: dot === null ? 'なし' : getComputedStyle(dot).animationName }
+  })
+  expect(styles.frame).toBe('none')
+  expect(styles.shadow).not.toBe('none')
+  expect(styles.dot).toBe('none')
+})
+
+test('タブを裏に回して時計が飛んだ後、表に戻ると、時計どおりに「考え中」を表示する', async ({ browser }) => {
+  const { page, board } = await openDuel(browser, 1280, 800)
+  await frozen(page, mineOf(board))
+
+  await opponentActing(page, theirsOf(board))
+  // 裏に回っている間はタイマーが間引かれる。時計を 2 秒飛ばし（期限の来たタイマーは 1 度だけ動く）、表に戻ったことを知らせる。
+  await page.clock.fastForward(2000)
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await expect(page.locator('.player--相手 .player__thinking')).toHaveText('考え中')
+})
+
+test('演出を飛ばした時は、飛ばした時刻から 0.5 秒後に表示する', async ({ browser }) => {
+  const { page, board } = await openDuel(browser, 1280, 800)
+  const mine = mineOf(board)
+  await frozen(page, mine)
+  const begun = effectBegun(mine, board.viewer, undefined, 'プレイ')
+  const shuffled = deckShuffled(begun, board.viewer)
+  const theirs: WirePerspective = { ...shuffled, turn: { ...shuffled.turn, priority: theirsOf(board).turn.priority } }
+  const badge = page.locator('.player--相手 .player__thinking')
+
+  await page.evaluate((message) => window.deliver(message), { kind: '盤面', ...arrivalOf(mine, begun, theirs), actions: [] })
+  await page.clock.runFor(300)
+  await page.keyboard.press('s')
+  await page.clock.runFor(450)
+  await expect(badge).toHaveCount(0)
+  await page.clock.runFor(100)
+  await expect(badge).toHaveText('考え中')
+})

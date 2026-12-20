@@ -640,6 +640,15 @@ describe('共有とレシピ', () => {
     expect(after).toBe(before)
   })
 
+  // #134。新しいサーバは、盤面に、それより前の画面が知らないプロパティ（`opponentChoosing`、ログの `unitsOnSquares`）を付ける。
+  // 画面は、読むプロパティだけを取り出すので、知らないものが付いていても同じように畳む。
+  it('盤面にこの画面が知らないプロパティが付いていても、付いていない盤面と同じに畳む', () => {
+    const plain: ToClient = { kind: '盤面', perspective: board(1), actions: [], passOutcome: undefined }
+    const extra = { ...plain, この画面が知らないプロパティ: true } as unknown as ToClient
+
+    expect(fold(SEATED, extra)).toEqual(fold(SEATED, plain))
+  })
+
   /** ADR-0083。ログインを持たない立て方と古いサーバからは、画面の好みは届かない。 */
   it('画面の好みが届かなければ、演出を表示する', () => {
     const lobby: ToClient = { kind: 'ロビー', rooms: [], presets: [], chosen: undefined, cpuChosen: undefined, restrictions: [], own: 'ぬし' }
