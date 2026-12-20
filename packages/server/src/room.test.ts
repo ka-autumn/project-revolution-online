@@ -1523,7 +1523,7 @@ describe('相手が選んでいることの知らせ', () => {
     expect(sent).not.toContain(JSON.stringify(asked))
   })
 
-  it('答えを足しても戻しても、選び終えるまでは含まれ続ける', () => {
+  it('答えを追加しても戻しても、選び終えるまでは含まれ続ける', () => {
     const { outcome, acting } = choosingTwice()
     const other = otherOf(acting)
 
