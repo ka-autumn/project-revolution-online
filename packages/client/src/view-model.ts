@@ -1216,11 +1216,16 @@ function turnNumberLine(board: WirePerspective): string {
  * 「自分のターン・相手の優先権」のような 1 行。
  *
  * フェイズの名前は一覧（`phaseViews`）のほうに出るので、ここでは重ねて言わない。
+ *
+ * 自分が優先権を持っていて、自分の効果で相手が選んでいる時は「自分のターン・相手が選択中」と言う（対戦画面の仕様書の
+ * 「相手を待っている間」）。相手が優先権を持つ時は、相手が自分の手の途中で選んでいても、今のまま「相手の優先権」と
+ * 言う。選びかけてやめたことを、表示の違いから分からないようにするためである。
  */
-function priorityLine(board: WirePerspective): string {
+function priorityLine(board: WirePerspective, opponentChoosing: boolean): string {
   const whose = (player: Player): string => whoseOf(board, player)
+  const holding = board.turn.priority === board.viewer && opponentChoosing ? '相手が選択中' : `${whose(board.turn.priority)}の優先権`
 
-  return `${whose(board.turn.active)}のターン・${whose(board.turn.priority)}の優先権`
+  return `${whose(board.turn.active)}のターン・${holding}`
 }
 
 /**
@@ -2935,8 +2940,12 @@ export function roomListView(views: readonly RoomView[], tab: RoomTab, query: st
   return { counts, matched: matched.length, paged: pagedOf(matched, page, ROOMS_PER_PAGE) }
 }
 
-/** 届いた盤面を、画面に出す形にする。 */
-export function boardView(board: WirePerspective, choosing = false): BoardView {
+/**
+ * 届いた盤面を、画面に表示する形式にする。
+ *
+ * `opponentChoosing` は、サーバが、相手が選んでいると知らせているか（`盤面` の `opponentChoosing`、#134）。
+ */
+export function boardView(board: WirePerspective, choosing = false, opponentChoosing = false): BoardView {
   const opponent = board.viewer === '先攻' ? '後攻' : '先攻'
   const names = namesIn(board)
   const pending = pendingAbilitiesIn(board, names)
@@ -2944,7 +2953,7 @@ export function boardView(board: WirePerspective, choosing = false): BoardView {
   return {
     seat: board.viewer,
     turnNumber: turnNumberLine(board),
-    priority: priorityLine(board),
+    priority: priorityLine(board, opponentChoosing),
     phases: phaseViews(board.turn.phase),
     battle: battleView(board),
     smashJudgments: smashJudgmentViews(board, names),

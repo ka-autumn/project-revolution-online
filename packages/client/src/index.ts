@@ -74,6 +74,7 @@ import {
   shownTitleOf,
   offBoardCandidates,
   pickView,
+  waitingGuideOf,
   showsChoicePicker,
 } from './input-model.js'
 import type { AimKind, PickSelection } from './input-model.js'
@@ -121,6 +122,7 @@ import {
 import type { HandRefusal, RoomTab } from './view-model.js'
 import { NO_TIMELINE, animationAt, awaitChoice, isInBattle, latestBoardOf, receiveBoards, skipAnimations, withoutPendingReturn } from './animation-clock.js'
 import type { AnimationFrame, AnimationTimeline } from './animation-clock.js'
+import { isWaitingForOpponent, thinkingShowsAt, waitingSinceAfter } from './opponent-thinking.js'
 import { closedByCancel, escapeTopLayer, focusBefore, identityOf, settleFocus, settleFocusAfterSkip } from './dialog-focus.js'
 import { PHONE_WIDTH_QUERY, initialPhone, isPhoneWidth, reducePhone, returnedToPhone, settlePhone, takePending, takeScroll } from './phone.js'
 import type { PhoneControl, PhonePending, PhoneScroll, PhoneState } from './phone.js'
@@ -302,6 +304,11 @@ interface Picking {
  * 何であっても（クリック・ボタンのどちらの操作のしかたでも）出るので、その状態を混ぜない。
  */
 interface DuelInteraction {
+  /**
+   * 相手を待っている間の「考え中」を表示するか（対戦画面の仕様書の「相手を待っている間」）。待ち始めて、演出に追いついて
+   * から 0.5 秒たった時に真になる（`opponent-thinking.ts`）。
+   */
+  readonly opponentThinking: boolean
   /**
    * 操作ログで開いている、まとめの行のまとまり（対戦画面の仕様書の「操作ログの効果の行」）。まとめの行のログでの位置で
    * 覚えるので、描き直しや新しい行の追加・入り直しをまたいで残る。ロビーに戻ると忘れる。
@@ -912,13 +919,17 @@ function duelOf(
   const animating = !animation.caughtUp
   const board = shownBoardOf(animation, stage.board)
   const liveChoice = animating ? undefined : stage.choice
+  // 相手が選んでいるという知らせは、最新の盤面のものなので、追いついてから使う（ADR-0080）。
+  const opponentChoosing = !animating && stage.opponentChoosing === true
+  // 「考え中」は、相手の繋がりが切れている間は表示しない。止まっている理由は、繋がりの知らせの 1 行が言う。
+  const opponentThinking = duel.opponentThinking && connected && stage.opponentConnected
   // スマートフォンでは、操作のしかたの切り替えを出さず、クリックモードで描く（ADR-0034）。切り替えた値
   // （`picking.mode`）は書き換えない。幅が PC に戻れば、その値で描く。
   const clickMode = phone !== undefined || picking.mode === 'クリック'
   // 演出の間は手を送れないので、盤面の上でも押せなくする。
   const clicking = connected && clickMode && !animating
   const view =
-    clicking && liveChoice === undefined ? pickView(board, stage.actions, picking.selection, stage.passOutcome) : undefined
+    clicking && liveChoice === undefined ? pickView(board, stage.actions, picking.selection, stage.passOutcome, opponentChoosing) : undefined
   // 盤面に表示されている候補がどれかは、操作のしかた・繋がりとは関係なく決まる（#207）。
   // 一覧を表示するかどうか（`offBoard` 以下）はここから決定する。
   const structuralPicking = liveChoice !== undefined ? choicePicking(board, liveChoice) : undefined
@@ -946,7 +957,7 @@ function duelOf(
   // 畳まないと、選んだ行を表示して、追いついた時に消すことになる（ADR-0064）。リリースフェイズの間は、順番を
   // 待つカードの向きを戻した別の盤面を表示しているので、届いたままの盤面で比べる。
   const foldingChoice = !animating || animation.arrivedBoard === stage.board ? stage.choice : undefined
-  const boardData = boardView(board, foldingChoice !== undefined && isEffectChoice(foldingChoice))
+  const boardData = boardView(board, foldingChoice !== undefined && isEffectChoice(foldingChoice), opponentChoosing)
   // 選択の要求が見せる一覧（相手の手札など）は盤面のどこにも含まれていないので、詳細の取得元に追加する。
   const shownCards = liveChoice?.shown === undefined ? [] : shownCardViewsIn(board, liveChoice)
   const cardsById = new Map([...visibleCardViewsIn(board), ...shownCards.map(({ card }) => [card.id, card] as const)])
@@ -1157,6 +1168,8 @@ function duelOf(
         key: panelKey,
         views,
         onAction: (action) => duel.move({ kind: '行動する', action }, true),
+        // 自分の効果で相手が選んでいる間は、行える手の無い理由を言う（仕様書の「相手を待っている間」）。
+        none: board.turn.priority === board.viewer && opponentChoosing ? waitingGuideOf(board, opponentChoosing) : undefined,
         mode,
         locked: awaiting,
         reason,
@@ -1562,6 +1575,7 @@ function duelOf(
         act: animation.act,
         actedCards: animation.actedCards,
         playerEffects: animation.playerEffects,
+        opponentThinking,
         logFold: { open: duel.logOpen, onToggle: duel.onToggleLogGroup },
         battleStage: animation.battleStaged
           ? { live: !battleAway, look: choosingInBattle ? { away: lookingAway, onLook: duel.onLookAtBoard } : undefined }
@@ -1751,6 +1765,13 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   // 届いた盤面を場面に割った並び（ADR-0080、`animation-clock.ts`）。今どの盤面と見出しを表示するかは、
   // 描くたびにこの並びと時計から計算する。演出の待ち行列は持たない。
   let timeline: AnimationTimeline = NO_TIMELINE
+  /**
+   * 相手の行動か選択を待ち始めた時刻（`opponent-thinking.ts`）。待っていなければ `undefined`。届いたもので更新し、
+   * 「考え中」を表示する時刻は、描くたびにこれと演出の並びと時計から計算する。
+   */
+  let waitingSince: number | undefined
+  /** 描き直した時点で「考え中」を表示するか。`redraw` が時計から計算して置く。 */
+  let opponentThinking = false
   /** 次に表示が変化する時刻に描き直すタイマー。描き直すたびに張り直す。 */
   let animationTimer: ReturnType<typeof setTimeout> | undefined
   const clock = (): number => performance.now()
@@ -1860,6 +1881,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   }
 
   const duelInteraction = (): DuelInteraction => ({
+    opponentThinking,
     logOpen,
     onToggleLogGroup: (key) => {
       const next = new Set(logOpen)
@@ -2691,14 +2713,18 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       const focusMemory = focusBefore(root)
       // 次に表示が変化する時刻に描き直す。タブが裏に回っている間にタイマーが間引かれても、表に戻った時に
       // 描き直す（`onVisibilityChange`）ので、時計どおりの位置になる。
+      // 「考え中」を表示し始める時刻も、同じように描き直す時刻に含める（タイマーを積まない）。
+      const thinkingAt = thinkingShowsAt(waitingSince, timeline)
+      opponentThinking = thinkingAt !== undefined && animation.caughtUp && now >= thinkingAt
+      const changesAt = [animation.nextChangeAt, thinkingAt].filter((at): at is number => at !== undefined && at > now)
       if (animationTimer !== undefined) clearTimeout(animationTimer)
       animationTimer =
-        animation.nextChangeAt === undefined
+        changesAt.length === 0
           ? undefined
           : setTimeout(() => {
               animationTimer = undefined
               redraw()
-            }, animation.nextChangeAt - now)
+            }, Math.min(...changesAt) - now)
       const duelNode = duelOf(session, link, animation, picking(), lobbyControls, deckBuilding, duelInteraction(), phone)
       showScreen(root, { kind: '画面', component: screensOf(session, link, lobbyControls, naming(), deckBuilding, phone, duelNode) })
       // スマートフォンのシートの手の置き直しと、外の止め方（ADR-0034）。
@@ -2917,6 +2943,16 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
         // 打ち切った時は、拡大をやめる・拡大に戻る画面の側の切り替えも、動かさずに済ませる。
         if (atOnce || animationsHidden(session)) battleMotion.settle()
       }
+      // 相手を待ち始めた時刻を更新する。待ち続けている間に届いた盤面では、数え直さない（`waitingSinceAfter`）。
+      const waitingStage = session.stage
+      waitingSince =
+        waitingStage.kind === '打っている' && waitingStage.board !== undefined
+          ? waitingSinceAfter(
+              waitingSince,
+              isWaitingForOpponent({ board: waitingStage.board, choosing: waitingStage.choice !== undefined, opponentChoosing: waitingStage.opponentChoosing === true }),
+              clock(),
+            )
+          : undefined
       // 保存を頼んだ画面の好みは、返事か断りが届いたら捨てる。断られた時は、届いている値に戻る（ADR-0083）。
       if (message.kind === '画面の好み' || message.kind === '行えなかった') preferencesSaving = undefined
 

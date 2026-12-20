@@ -238,6 +238,20 @@ describe('届いたものを畳む', () => {
     expect(stage.actions).toEqual([])
   })
 
+  // #134。相手が選んでいることは、選ばないほうの盤面にだけ含まれる（`server` の `room.ts` の `boards`）。
+  it('相手が選んでいると知らされた盤面ではそれを覚え、含まれない盤面（古いサーバを含む）では忘れる', () => {
+    const told = fold(SEATED, { kind: '盤面', perspective: board(1), actions: [], passOutcome: undefined, opponentChoosing: true }).stage
+    const after = fold(
+      SEATED,
+      { kind: '盤面', perspective: board(1), actions: [], passOutcome: undefined, opponentChoosing: true },
+      { kind: '盤面', perspective: board(1), actions: [], passOutcome: undefined },
+    ).stage
+    if (told.kind !== '打っている' || after.kind !== '打っている') throw new Error('打っているはずだった')
+
+    expect(told.opponentChoosing).toBe(true)
+    expect(after.opponentChoosing).toBe(false)
+  })
+
   it('選んでほしいと言われたら、候補を覚える', () => {
     const stage = fold(SEATED, { kind: '選んでほしい', choice: CHOICE }).stage
     if (stage.kind !== '打っている') throw new Error('打っているはずだった')

@@ -1403,6 +1403,13 @@ describe('クリックで操作する', () => {
       expect(pickView(opponentHasPriority(), [], {}, undefined).guide).toBe('相手の操作を待っています')
     })
 
+    // 対戦画面の仕様書の「相手を待っている間」
+    it('自分に優先権があっても、自分の効果で相手が選んでいるなら、相手の選択を待っていると案内する', () => {
+      expect(pickView(opponentHasPriority(), [], {}, undefined, true).guide).toBe('相手の操作を待っています')
+      const mine = { ...opponentHasPriority(), turn: { ...opponentHasPriority().turn, priority: opponentHasPriority().viewer } }
+      expect(pickView(mine, [], {}, undefined, true).guide).toBe('相手の選択を待っています')
+    })
+
     it('行き先が光っているなら、置く場所を選ぶよう案内する', () => {
       expect(pick([PLAY_LEFT], 'てふだの1枚').guide).toBe('置く場所を選択してください')
     })

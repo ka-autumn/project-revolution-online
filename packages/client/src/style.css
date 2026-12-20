@@ -4584,6 +4584,90 @@ body {
   box-shadow: 0 0 0 4px #14803c, 0 0 18px 5px rgb(20 128 60 / 0.6);
 }
 
+/*
+ * 相手を待っている間の「考え中」（対戦画面の仕様書の「相手を待っている間」）。長さはモックの staged-mock.css と同じにする。
+ * 表示し始める 0.5 秒の待ちは opponent-thinking.ts の THINKING_MS。
+ */
+.duel {
+  --thinking-glow: 1.8s;
+  --thinking-dots: 1.2s;
+  --thinking-shadow: 0 0 0 3px rgb(255 190 40 / 0.9), 0 0 16px 5px rgb(255 190 40 / 0.7);
+}
+
+.duel .thinking-dots {
+  display: inline-flex;
+  gap: 0.18em;
+  margin-left: 0.35em;
+}
+
+.duel .thinking-dots i {
+  width: 0.26em;
+  height: 0.26em;
+  border-radius: 50%;
+  background: currentColor;
+  animation: thinking-dot var(--thinking-dots) ease-in-out infinite;
+}
+
+.duel .thinking-dots i:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.duel .thinking-dots i:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes thinking-dot {
+  0%, 60%, 100% { opacity: 0.25; }
+  30% { opacity: 1; }
+}
+
+/* PC：枠を黄色くゆっくり光らせる。立ち絵の下の縁に「考え中…」を重ねるだけで、枠の大きさは変化しない。 */
+.duel .player--考え中 {
+  position: relative;
+  animation: thinking-glow var(--thinking-glow) ease-in-out infinite;
+}
+
+@keyframes thinking-glow {
+  50% { box-shadow: var(--thinking-shadow); }
+}
+
+/* 立ち絵（幅 4.2rem、枠の左の余白 0.8rem、縦は中央）の下の縁の中央に置く。 */
+.duel .player__thinking {
+  position: absolute;
+  z-index: 2;
+  top: calc(50% + 2.1rem);
+  left: calc(0.8rem + 2.1rem);
+  translate: -50% -70%;
+  display: inline-flex;
+  align-items: baseline;
+  padding: 0.15rem 0.55rem;
+  border: 2px solid var(--accent-opponent);
+  border-radius: 999px;
+  color: #b3121e;
+  background: #fff;
+  box-shadow: 0 2px 6px rgb(90 0 0 / 0.3);
+  font-size: 0.82rem;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+  animation: thinking-in 250ms ease-out;
+}
+
+@keyframes thinking-in {
+  from { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* 枠を光らせたままにし、点を動かさない。 */
+  .duel :is(.player--考え中, .thinking-dots i, .player__thinking) {
+    animation: none;
+  }
+
+  .duel .player--考え中 {
+    box-shadow: var(--thinking-shadow);
+  }
+}
+
 /* 山札の上のカードは、置くとゾーンの並びの先頭に入る。裏返るまでは、隣のスマッシュに隠れないようにする。 */
 .duel .zone--スマッシュゾーン .card--めくった {
   z-index: 1;

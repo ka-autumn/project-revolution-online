@@ -134,6 +134,11 @@ export type Stage =
        * 中身を見比べてはならない。長さで切る。
        */
       readonly fresh: readonly WireLoggedEvent[]
+      /**
+       * 最後に届いた盤面が、相手が選んでいることを知らせていたか（`盤面` の `opponentChoosing`、#134）。
+       * 古いサーバからは届かないので、無い時は偽として扱う。
+       */
+      readonly opponentChoosing?: boolean
     }
 
 /**
@@ -365,6 +370,7 @@ export function applyMessage(session: Session, message: ToClient, fallbackOwnNam
           passOutcome: message.passOutcome,
           choice: undefined,
           fresh,
+          opponentChoosing: message.opponentChoosing === true,
         },
         refusal: undefined,
       }

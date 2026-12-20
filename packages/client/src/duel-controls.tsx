@@ -86,16 +86,18 @@ function Under({ state }: { readonly state: PanelState }) {
  *
  * 並べるのは届いたものだけである。押せない手は画面に表示されない（ADR-0010）。
  */
-export function ActionsPanel({ views, onAction, ...state }: PanelState & {
+export function ActionsPanel({ views, onAction, none, ...state }: PanelState & {
   readonly views: readonly ActionView[]
   readonly onAction: (action: LegalAction) => void
+  /** 行える手が無い時の文。無ければ「いまは行えることがありません」。 */
+  readonly none?: string | undefined
 }) {
   return (
     <section class="actions" aria-busy={state.locked ? 'true' : undefined}>
       <TitleRow className="actions__title" text="行える手" mode={state.mode} />
       <Under state={state} />
       {views.length === 0 ? (
-        !state.locked && <p class="actions__none">いまは行えることがありません</p>
+        !state.locked && <p class="actions__none">{none ?? 'いまは行えることがありません'}</p>
       ) : (
         <div class="actions__list">
           {views.map((view) => (

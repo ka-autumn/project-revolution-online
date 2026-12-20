@@ -12,6 +12,7 @@ import type { DuelScreenProps } from './duel-screen.js'
 import { initialPhone } from './phone.js'
 import type { PhoneControl } from './phone.js'
 import { faceUpCards } from './layer-test-support.js'
+import { battleStarted } from './act-test-support.js'
 import { emptyBoard, instance, unitFace, withZone } from './test-support.js'
 import { boardView, visibleCardViewsIn, zoneOf } from './view-model.js'
 import type { CardView } from './view-model.js'
@@ -60,6 +61,43 @@ function propsOf(source: WirePerspective, values: Partial<DuelScreenProps> = {})
 }
 
 const screen = (source: WirePerspective, values: Partial<DuelScreenProps> = {}) => <DuelScreen {...propsOf(source, values)} />
+
+// 対戦画面の仕様書の「相手を待っている間」
+describe('相手を待っている間の「考え中」', () => {
+  it('PC では、相手のプレイヤーの枠に「考え中」を重ねて光らせ、手順の帯と画面の中央には表示しない', () => {
+    const { container } = render(screen(board(), { opponentThinking: true }))
+
+    expect(container.querySelector('.player--相手')?.classList.contains('player--考え中')).toBe(true)
+    expect(container.querySelector('.player--相手 .player__thinking')?.textContent).toBe('考え中')
+    expect(container.querySelector('.player--自分 .player__thinking')).toBeNull()
+    expect(container.querySelector('.procedure__thinking')).toBeNull()
+  })
+
+  it('スマートフォンでは、手順の帯の場所に「相手 考えています」を表示し、プレイヤーの枠には重ねない', () => {
+    const { container } = render(screen(board(), { clickMode: true, phone: phoneControl(), opponentThinking: true }))
+
+    expect(container.querySelector('.procedure--考え中')?.textContent).toBe('相手考えています')
+    expect(container.querySelector('.player__thinking')).toBeNull()
+  })
+
+  it('スマートフォンでバトルの途中なら、手順の帯の文に続けて表示する', () => {
+    const attacker = instance('攻撃', '先攻', { card: unitFace('テスト・攻撃') })
+    const attacked = instance('守備', '後攻', { card: unitFace('テスト・守備') })
+    const inBattle = { ...battleStarted(board(), attacker, attacked) }
+    const { container } = render(screen(inBattle, { clickMode: true, phone: phoneControl(), opponentThinking: true }))
+
+    expect(container.querySelector('.procedure--バトル .procedure__thinking')?.textContent).toBe('相手 考えています')
+    expect(container.querySelector('.procedure--考え中')).toBeNull()
+  })
+
+  it('表示しない時は、どこにも表示しない', () => {
+    const pc = render(screen(board(), { opponentThinking: false }))
+    expect(pc.container.querySelector('.player--考え中, .player__thinking, .procedure__thinking')).toBeNull()
+    cleanup()
+    const phone = render(screen(board(), { clickMode: true, phone: phoneControl(), opponentThinking: false }))
+    expect(phone.container.querySelector('.procedure__thinking')).toBeNull()
+  })
+})
 
 describe('盤面の表示', () => {
   it('手札・盤上のユニット・プレイヤーのパネル・左の列を、view に応じて表示する', () => {
