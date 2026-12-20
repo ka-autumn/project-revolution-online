@@ -385,6 +385,7 @@ body {
 /* 演出の間は、行える手を表示せず、待つ文だけを表示する（モックではターンの境目・ドロー・フェイズの中の演出の時） */
 .actions__none--演出中 { display: none; }
 :is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal, .duel--演出中) .actions__none--演出中 { display: block; }
+.duel--相手を待つ .controls__list { display: none; }
 :is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal, .duel--演出中) .controls__list,
 :is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal, .duel--演出中) .controls__reason { display: none; }
 

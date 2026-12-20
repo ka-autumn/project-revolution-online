@@ -1,5 +1,5 @@
 /*
- * 見本：フェイズの中の演出（仕様書の「効果の帯と結果の帯」から「捨札に置かれるユニット」まで）。
+ * 見本：フェイズの中の演出（仕様書の「効果の帯と結果の帯」から「相手を待っている間」まで）。
  *
  * index.html の本体のスクリプトの後に読み込む。見本は「表示切り替え」の一覧で選ぶ。選ぶとページを開き直すので、
  * 盤面はいつも同じ状態から始まる。URL で直接開く時は `?staged=<見本の名前>` を付ける。
@@ -18,6 +18,7 @@ const MS = {
   reveal: { move: 300, show: 800, toZone: 250, rest: 150, flip: 300 },
   battle: { zoom: 250, step: 600, quiet: 300, clash: 300, number: 800, none: 1000 },
   fall: { move: 500, step: 120, spread: 500, dim: 300 },
+  think: 500,
 }
 const SIZE = { card: () => (phone.matches ? 19 : 30), player: () => (phone.matches ? 30 : 46) }
 const TRAP_SCALE = () => (phone.matches ? 2 : 1.8)
@@ -839,6 +840,45 @@ function chooseOnBoard({ guide, nodes, chosen }) {
   }
 }
 
+// ---- 相手を待っている間 ----
+const DOTS = '<span class="thinking-dots" aria-hidden="true"><i></i><i></i><i></i></span>'
+function opponentThinks(duration, { turn = false } = {}) {
+  return (time) => {
+    dismissBand(0)
+    const said = turn ? '相手の操作を待っています' : '相手の選択を待っています'
+    $('.controls__priority').textContent = turn ? '相手のターン・相手の優先権' : '自分のターン・相手が選択中'
+    $('.controls__reason').textContent = $('.phone-priority').textContent = said
+    duel.classList.remove('duel--演出中')
+    duel.classList.add('duel--相手を待つ')
+    const before = strip.innerHTML
+    const inProcedure = strip.classList.contains('procedure--出ている')
+    const frame = player('相手')
+    const badge = make('span', 'player__thinking', `考え中${DOTS}`)
+    if (duration > MS.think) at(time + MS.think, () => {
+      if (phone.matches) {
+        if (inProcedure) strip.append(make('span', 'procedure__count', `相手 考えています${DOTS}`))
+        else showProcedure('相手', `考えています${DOTS}`)
+        return
+      }
+      const face = frame.querySelector('.player__portrait')
+      frame.classList.add('player--考え中')
+      badge.style.left = `${face.offsetLeft + face.offsetWidth / 2}px`
+      badge.style.top = `${face.offsetTop + face.offsetHeight}px`
+      frame.append(badge)
+      fade(badge, [{ opacity: 0 }, { opacity: 1 }], 250)
+    })
+    at(time + duration, () => {
+      badge.remove()
+      frame.classList.remove('player--考え中')
+      if (inProcedure) strip.innerHTML = before
+      else if (phone.matches) showProcedure()
+      duel.classList.remove('duel--相手を待つ')
+      duel.classList.add('duel--演出中')
+    })
+    return time + duration
+  }
+}
+
 // ---- 見本の盤面 ----
 const clearBattle = (...whose) => { for (const side of whose) $(`.mock-battle .card--${side}`)?.remove() }
 const setPlayerDamage = (whose, value) => { damageOf(whose).textContent = value }
@@ -1018,7 +1058,7 @@ const SCENES = {
     }],
     'effect-all': ['相手の効果で、味方全員にダメージ（中央エリアにもいる）', () => clearBattle('相手'), () => {
       const nodes = units('自分')
-      return effect('相手', '見本・竜の飛翔をプレイ！', [allDamaged(`味方${nodes.length}体に3000ダメージ`, nodes, 3000)], { fallen: () => nodes.filter((node) => Number(node.dataset.bp ?? cards[node.dataset.name].bp) <= 3000) })
+      return effect('相手', '見本・竜の飛翔をプレイ！', [allDamaged('味方全員に3000ダメージ', nodes, 3000)], { fallen: () => nodes.filter((node) => Number(node.dataset.bp ?? cards[node.dataset.name].bp) <= 3000) })
     }],
     'effect-long': ['長い文（スマートフォンでは 2 行に折り返す）', () => clearBattle('相手', '自分'), () => {
       const node = square('味方エリア', '中').querySelector('.card')
@@ -1035,7 +1075,7 @@ const SCENES = {
       const node = square('味方エリア', '中').querySelector('.card')
       return effect('自分', '見本・アクアシールドをプレイ！', [statChanged('見本・突撃兵はターンの終わりまでBP+2000、SP+500', [[node, 'bp', 2000, -1], [node, 'sp', 500, 1]])])
     }],
-    'stat-all': ['味方全員の BP が上がる', () => clearBattle('相手', '自分'), () => effect('自分', '見本・アクアシールドをプレイ！', [statChanged(`味方${units('自分').length}体はターンの終わりまでBP+1000`, units('自分').map((node) => [node, 'bp', 1000]))])],
+    'stat-all': ['味方全員の BP が上がる', () => clearBattle('相手', '自分'), () => effect('自分', '見本・アクアシールドをプレイ！', [statChanged('味方全員はターンの終わりまでBP+1000', units('自分').map((node) => [node, 'bp', 1000]))])],
     'stat-end': ['ターンの終わりに元へ戻る（拡大せず、一瞬で切り替える）', () => {
       clearBattle('相手', '自分')
       const node = square('味方エリア', '中').querySelector('.card')
@@ -1062,11 +1102,21 @@ const SCENES = {
       for (const node of units('相手')) setStat(node, 'bp', 1000)
     }, () => {
       const nodes = units('相手')
-      return [...effect('自分', '見本・竜の飛翔をプレイ！', [statChanged(`敵${nodes.length}体はターンの終わりまでBP-1000`, nodes.map((node) => [node, 'bp', -1000]))]), (time) => {
+      return [...effect('自分', '見本・竜の飛翔をプレイ！', [statChanged('敵全員はターンの終わりまでBP-1000', nodes.map((node) => [node, 'bp', -1000]))]), (time) => {
         for (const node of nodes) blow(node, 'BP 0')
         return fall(nodes, time + MS.battle.number)
       }]
     }],
+  },
+  相手を待っている間: {
+    'think-choice': ['自分の効果で、相手が選ぶ（5 秒）', () => clearBattle('相手', '自分'), () => effect('自分', '見本・紅葉の効果、誘発！', [{ text: '相手が手札を捨てた：見本・メカナイト', act: () => {
+      $('.hand--相手 .card').remove()
+      refan('相手')
+      arrive('見本・メカナイト', '相手')
+    } }], { lead: [opponentThinks(5000)] })],
+    'think-turn': ['相手のターンに、相手の操作を待つ（5 秒）', () => clearBattle('相手', '自分'), () => [opponentThinks(5000, { turn: true }), ...effect('相手', '見本・竜の飛翔をプレイ！', [{ text: '山札をシャッフルした' }])]],
+    'think-battle': ['バトルの途中で、相手の操作を待つ（5 秒）', () => {}, () => fight(opponentThinks(5000), quiet(1), quiet(2), strike(3, both))],
+    'think-short': ['すぐに終わる（0.4 秒。何も表示しない）', () => clearBattle('相手', '自分'), () => [opponentThinks(400, { turn: true }), ...effect('相手', '見本・竜の飛翔をプレイ！', [{ text: '山札をシャッフルした' }])]],
   },
 }
 
