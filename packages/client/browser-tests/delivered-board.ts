@@ -15,6 +15,8 @@ declare global {
     deliver: (message: unknown) => void
     /** 画面が対戦サーバへ送ったメッセージ。 */
     sent: string[]
+    /** 真の間、`visualViewport` の `resize` を画面に届けない。 */
+    quietViewport: boolean
   }
 }
 
@@ -42,6 +44,23 @@ export async function openDuel(browser: Parameters<typeof join>[0], width: numbe
       // 対戦の途中で画面の時計を差し替えると、経過時間の起点がずれて、済んだ演出が途中に戻る。開く前に差し替える。
       await opened.clock.install()
       await opened.addInitScript(() => {
+        // 画面の大きさを変更すると、`window` と `visualViewport` の両方から `resize` が届く。描き直しの順番を確認する
+        // 筋書きが、片方だけを届けられるよう、`visualViewport` の分を止められるようにしておく。
+        window.quietViewport = false
+        const add = EventTarget.prototype.addEventListener
+        const remove = EventTarget.prototype.removeEventListener
+        const wrapped = new WeakMap<object, EventListener>()
+        EventTarget.prototype.addEventListener = function (this: EventTarget, type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) {
+          if (this !== window.visualViewport || type !== 'resize' || typeof listener !== 'function') return add.call(this, type, listener, options)
+          const quiet: EventListener = (event) => {
+            if (!window.quietViewport) listener.call(this, event)
+          }
+          wrapped.set(listener, quiet)
+          return add.call(this, type, quiet, options)
+        }
+        EventTarget.prototype.removeEventListener = function (this: EventTarget, type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | EventListenerOptions) {
+          return remove.call(this, type, (listener !== null && wrapped.get(listener)) || listener, options)
+        }
         const Original = window.WebSocket
         window.sent = []
         window.WebSocket = class extends Original {

@@ -196,10 +196,25 @@ for (const { width, height } of SIZES) {
     // 効果の帯が入り終えて、止まっている間。
     await page.clock.runFor(600 + 500)
     // 時計を止めているので、次のフレームでは測り直さない。大きさの変更を受けて塗った、その時の位置で比べる。
+    // `visualViewport` の `resize` を止めて、`window` の `resize` の 1 回だけで塗った位置にする。両方が届くと、2 回目で
+    // 測り直されて、塗る順番が逆でも重ならないためである。
+    // 画面の `resize` の処理の後に呼ばれるよう、画面より後に受け取り、受け取った回数を記録する。`resize` は次に画面を
+    // 描く時に届くので、届くのを待ってから測る。
+    await page.evaluate(() => {
+      window.quietViewport = true
+      Object.assign(window, { resized: 0 })
+      window.addEventListener('resize', () => Object.assign(window, { resized: (window as unknown as { resized: number }).resized + 1 }))
+    })
+    let resized = 0
     for (const shorter of [height - 160, height]) {
       await page.setViewportSize({ width, height: shorter })
-      await page.evaluate(() => new Promise<void>((done) => queueMicrotask(done)))
-      expect(overlaps(await boxOf(page, '.duel > .stage'), (await currentBand(page).boundingBox())!), `高さ ${shorter}px`).toBe(false)
+      resized += 1
+      await expect.poll(() => page.evaluate(() => (window as unknown as { resized: number }).resized)).toBeGreaterThanOrEqual(resized)
+      const [stage, band] = [await boxOf(page, '.duel > .stage'), (await currentBand(page).boundingBox())!]
+      expect(overlaps(stage, band), `高さ ${shorter}px`).toBe(false)
+      // 重ならないだけでなく、枠のすぐ下か、収まらなければすぐ上にある（前の枠の位置から測った所に残っていない）。
+      const gap = band.y >= stage.y + stage.height ? band.y - (stage.y + stage.height) : stage.y - (band.y + band.height)
+      expect(gap, `高さ ${shorter}px`).toBeLessThan(width === 1280 ? 60 : 20)
     }
   })
 
