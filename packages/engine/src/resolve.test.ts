@@ -1406,6 +1406,16 @@ describe('効果によるエネルギーの向きの変更', () => {
     expect(resolved.damage['先攻']).toBe(500)
   })
 
+  // 総合ルール 第2部 第21章 8-2。スクエアにいたユニットの数は、ユニットを指す命令にだけ付ける（ADR-0080）。エネルギーに
+  // 付けると、画面がエネルギーの向きの変化を「味方全員」と言ってしまう。
+  it('エネルギーの向きを変えた行は、スクエアにいたユニットの数を持たない', () => {
+    const resolved = resolve(withEnergies('リリース', 'リリース'), freezeAnEnergy)
+
+    const turned = resolved.log.flatMap(({ event }) => (event.kind === '命令を実行した' && event.instruction.kind === '向きを変える' ? [event] : []))
+    expect(turned).toHaveLength(1)
+    expect(turned[0]).not.toHaveProperty('unitsOnSquares')
+  })
+
   it('フリーズ状態のエネルギーをリリースする', () => {
     const resolved = resolve(withEnergies('フリーズ', 'フリーズ'), function* (duel) {
       const energy = yield* choose(duel.energyZone())

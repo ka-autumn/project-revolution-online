@@ -195,6 +195,47 @@ describe('1 体ずつか、まとめてか', () => {
     expect(bandsAt(timeline, 1000).at(-1)).toBe('敵全員を破壊した')
   })
 
+  describe('エネルギーの向き', () => {
+    const OWN_2 = unit('自分2', ME, 12)
+    const ENERGY_A = instance('エネルギーA', ME, { card: unitFace('テスト・エネルギーA') })
+    const ENERGY_B = instance('エネルギーB', ME, { card: unitFace('テスト・エネルギーB') })
+    /** 味方のユニットが 2 体、自分のエネルギーゾーンにエネルギーが 2 枚ある盤面。 */
+    const withEnergies = (): WirePerspective => {
+      const board = duel()
+      return {
+        ...board,
+        squares: board.squares.map((cards, at) => (at === 2 ? [OWN_2] : cards)),
+        zones: { ...board.zones, [ME]: { ...board.zones[ME], エネルギーゾーン: [ENERGY_A, ENERGY_B].map((card) => ({ kind: '見えている' as const, instance: card })) } },
+      }
+    }
+    /** 効果が、自分のエネルギー `card` をフリーズした盤面。エンジンは、エネルギーの行にスクエアの数を付けない。 */
+    const energyFrozen = (card: string) => (b: WirePerspective) =>
+      withEvents(b, { kind: '命令を実行した', controller: ME, instruction: { kind: '向きを変える', card, orientation: 'フリーズ' } })
+
+    // 総合ルール 第2部 第21章 8-2。「敵」「味方」はスクエアにいるユニットで、エネルギーは含まない。
+    it('味方のユニットと同じ数のエネルギーをまとめてフリーズしても「味方全員」と言わず、「自分のエネルギー2枚」と言う', () => {
+      const { timeline, boards } = resolving(withEnergies(), play, energyFrozen(ENERGY_A.id), energyFrozen(ENERGY_B.id))
+
+      expect(bandsAt(timeline, 1000).at(-1)).toBe('自分のエネルギー2枚をフリーズ')
+      expect(logLines(boards.at(-1)!).map(({ text }) => text)[0]).toBe('自分のエネルギー2枚をフリーズ')
+    })
+
+    it('相手の効果なら「相手のエネルギー2枚」と言う', () => {
+      const theirs = { ...withEnergies(), viewer: RIVAL }
+      const { timeline } = resolving(theirs, (b) => effectBegun(b, ME, undefined, '起動'), energyFrozen(ENERGY_A.id), energyFrozen(ENERGY_B.id))
+
+      expect(bandsAt(timeline, 1000).at(-1)).toBe('相手のエネルギー2枚をフリーズ')
+    })
+
+    it('ユニットとエネルギーが続けて同じ向きになっても、別々の帯にまとめる', () => {
+      const turn = (card: string) => counted((b) => unitTurned(b, ME, card, 'フリーズ'))
+      const { timeline } = resolving(withEnergies(), play, turn(OWN.id), turn(OWN_2.id), energyFrozen(ENERGY_A.id), energyFrozen(ENERGY_B.id))
+
+      expect(bandsAt(timeline, 1000).at(-1)).toBe('味方全員をフリーズ')
+      expect(bandsAt(timeline, 1900).at(-1)).toBe('自分のエネルギー2枚をフリーズ')
+    })
+  })
+
   it('解決の時点の数が届かない時（古いサーバ）は、全部に及んでも数で言う', () => {
     const { timeline } = resolving(duel(), play, (b) => unitDamaged(b, ME, ENEMY_A.id, 500), (b) => unitDamaged(b, ME, ENEMY_B.id, 500))
 

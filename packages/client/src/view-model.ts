@@ -2573,6 +2573,7 @@ function groupKeyOf(instruction: LoggedInstruction): string | undefined {
  * - エリアを選んだ行（`選ぶ` の `areaRow`）があれば「〈エリア〉に…」、無ければ、見る人から見た敵・味方ごとに、数で
  *   「敵3体」と言う。両方に及んだ時は「敵2体と味方2体」のように並べる。その解決の時点で、その側のスクエアにいたユニットの
  *   全部に及んだ時は「敵全員」「味方全員」、両方の全部なら「全員」と言う（`groupSubject`）。
+ * - エネルギーの向きの変化は、ユニットと別にまとめ、「自分のエネルギー2枚をフリーズ」と言う（`groupedEnergyText`）。
  * - 同じユニットの BP と SP が続けて変化した時は、1 本にまとめる（「〈名前〉はターンの終わりまでBP+2000、SP+500」）。
  */
 function groupedBands(
@@ -2605,6 +2606,7 @@ function groupedBands(
     }
   }
   const chosenBefore = (card: CardId, at: number): boolean => (firstChosen.get(card) ?? Number.POSITIVE_INFINITY) < at
+  const energies = energyIdsIn(board)
   const targetOf = (line: ResolutionLine): CardId | undefined => {
     const own = ownOf(line)?.instruction
     return own !== undefined && 'card' in own && typeof own.card === 'string' ? own.card : undefined
@@ -2613,7 +2615,9 @@ function groupedBands(
     const own = ownOf(line)
     const card = targetOf(line)
     const key = own === undefined ? undefined : groupKeyOf(own.instruction)
-    return key === undefined || card === undefined || chosenBefore(card, line.at) || line.events.length !== 1 ? undefined : `${key}／${own!.controller}`
+    if (key === undefined || card === undefined || chosenBefore(card, line.at) || line.events.length !== 1) return undefined
+    // エネルギーとユニットは、続けて同じ向きになっても別々にまとめる。言い方が違う（`groupedText`）。
+    return `${key}／${own!.controller}${energies.has(card) ? '／エネルギー' : ''}`
   }
   /** 行が言う、選ぶ命令を除いた命令の数。選んだ行をまとめた行も、命令が 1 つなら 1 である。 */
   const ownCountOf = (line: ResolutionLine): number => line.events.filter((at) => instructionAt(at)?.instruction.kind !== '選ぶ').length
@@ -2642,7 +2646,9 @@ function groupedBands(
     const members = lines.slice(at + head, until)
     if (members.length >= 2 || (head === 1 && members.length === 1 && key !== undefined)) {
       const own = ownOf(first!)!
-      bands.push({ text: groupedText(board, own.instruction, members.map(targetOf) as CardId[], area, own.unitsOnSquares), events: lines.slice(at, until).flatMap(({ events }) => events) })
+      const cards = members.map(targetOf) as CardId[]
+      const text = energies.has(cards[0]!) ? groupedEnergyText(board, own.instruction, own.controller, cards.length) : groupedText(board, own.instruction, cards, area, own.unitsOnSquares)
+      bands.push({ text, events: lines.slice(at, until).flatMap(({ events }) => events) })
       at = until
       continue
     }
@@ -2706,6 +2712,23 @@ function groupedText(
     default:
       return subject
   }
+}
+
+/** 両方のエネルギーゾーンにある、表側が見えているカードの識別子。 */
+function energyIdsIn(board: WirePerspective): ReadonlySet<CardId> {
+  return new Set(
+    PLAYERS.flatMap((player) => board.zones[player].エネルギーゾーン.flatMap((card) => (card.kind === '見えている' ? [card.instance.id] : []))),
+  )
+}
+
+/**
+ * エネルギーの向きをまとめて変えた帯（「自分のエネルギー2枚をフリーズ」）。「敵」「味方」はスクエアのユニットを指す言葉
+ * （総合ルール 第2部 第21章 8-2）なので、エネルギーには使わず、誰のエネルギーかと枚数で言う。全部だったかは言わない。
+ * 効果が向きを変えられるのは支配者のエネルギーだけ（エンジンの `resolve.ts`）なので、命令の支配者のエネルギーである。
+ */
+function groupedEnergyText(board: WirePerspective, instruction: LoggedInstruction, controller: Player, count: number): string {
+  const subject = `${controller === board.viewer ? '自分' : '相手'}のエネルギー${count}枚`
+  return instruction.kind === '向きを変える' ? `${subject}を${instruction.orientation}` : subject
 }
 
 /** 同じユニットの BP と SP が、同じ期限で続けて変化した時の 1 本の帯。当たらなければ `undefined`。 */
