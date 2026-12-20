@@ -134,6 +134,15 @@ export type DuelEvent =
       readonly kind: '命令を実行した'
       readonly controller: Player
       readonly instruction: LoggedInstruction
+      /**
+       * 命令を実行する前に、スクエアにいたユニットの数を、支配者ごとに持つ（総合ルール 第2部 第21章 8-2）。
+       *
+       * ユニットを 1 体ずつ指す命令（ダメージ・破壊・向き・継続効果の作成）にだけ付く。画面は、まとめて対象に
+       * なった効果が、その解決の時点で敵（味方）の全部に及んだかを、この数で判断する（「敵全員」）。ログは、
+       * 後の盤面から行を組み立てるので、倒れて場を離れた後では、解決の時点に場にいた数を取得できない。
+       * 場のユニットの数は公開情報である。古いサーバのログには無い。
+       */
+      readonly unitsOnSquares?: Readonly<Record<Player, number>>
     }
   /** プレイヤーがダメージを受けた（総合ルール 第3部 第9章 1）。 */
   | { readonly kind: 'ダメージを受けた'; readonly player: Player; readonly amount: number }
