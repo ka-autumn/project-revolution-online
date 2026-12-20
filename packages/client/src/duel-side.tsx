@@ -106,8 +106,14 @@ export function LogPanel({ lines, sheet, fold }: {
    */
   readonly fold?: { readonly open: ReadonlySet<number>; readonly onToggle: (key: number) => void } | undefined
 }) {
-  const memberIds = (key: number): string =>
-    lines.flatMap((line, i) => (line.fold?.role === '1体' && line.fold.key === key ? [`log-fold-${key}-${lines.length - i}`] : [])).join(' ')
+  // まとめの行ごとの、開閉する 1 体ずつの行の ID。まとめの行ごとに全部の行をたどらないよう、1 度だけ集計する。
+  const memberIds = new Map<number, string[]>()
+  lines.forEach((line, i) => {
+    if (line.fold?.role !== '1体') return
+    const ids = memberIds.get(line.fold.key) ?? []
+    ids.push(`log-fold-${line.fold.key}-${lines.length - i}`)
+    memberIds.set(line.fold.key, ids)
+  })
   return (
     <section class={sheet === undefined ? 'log' : 'log phone-sheet--open'} {...(sheet === undefined ? {} : phoneSheetAttributes('ログ'))}>
       <h2 class="log__title">{`操作ログ（${lines.length}）`}</h2>
@@ -134,7 +140,7 @@ export function LogPanel({ lines, sheet, fold }: {
                   type="button"
                   class="log__fold"
                   aria-expanded={open ? 'true' : 'false'}
-                  aria-controls={memberIds(line.fold.key)}
+                  aria-controls={(memberIds.get(line.fold.key) ?? []).join(' ')}
                   onClick={() => fold?.onToggle(line.fold!.key)}
                 >
                   <span class="log__mark" aria-hidden="true" />

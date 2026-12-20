@@ -1401,15 +1401,13 @@ export function logLines(board: WirePerspective, choosing = false): readonly Log
   const named = (card: CardId | undefined): string | undefined =>
     card === undefined ? undefined : nameOf(names, card)
 
-  const folded = foldedInstructions(
-    board.log.map(({ event }) => event),
-    named,
-    board.viewer,
-    choosing,
-  )
-  const grouped = continuousLineGroups(board.log.map(({ event }) => event))
-  const headed = resolutionsHeadedByActions(board.log.map(({ event }) => event))
-  const { summaries, members } = summaryLinesOf(board, choosing)
+  // 落とす行とまとめる行は、まとめの行（`summaryLinesOf`）でも使うので、1 度だけ組み立てて渡す。
+  const events = board.log.map(({ event }) => event)
+  const grouped = continuousLineGroups(events)
+  const into = new Map<WireDuelEvent, WireDuelEvent>()
+  const folded = foldedInstructions(events, named, board.viewer, choosing, into, grouped)
+  const headed = resolutionsHeadedByActions(events)
+  const { summaries, members } = summaryLinesOf(board, choosing, { folded, into, grouped })
 
   const lines = withCostsJoined(board.log)
     .flatMap((entry) => {
@@ -1938,6 +1936,8 @@ function foldedInstructions(
   choosing: boolean,
   /** 落とした行を、その行の内容を言う行へ結び付けて書き込む先。結果の帯の盤面を決定するのに使う（`effectResolutionsOf`）。 */
   into?: Map<WireDuelEvent, WireDuelEvent>,
+  /** 同じ `events` の `continuousLineGroups`。呼ぶ側が持っていれば、組み立て直さない。 */
+  groups: ReturnType<typeof continuousLineGroups> = continuousLineGroups(events),
 ): ReadonlySet<WireDuelEvent> {
   const folded = new Set<WireDuelEvent>()
 
@@ -2027,7 +2027,6 @@ function foldedInstructions(
     }
   })
 
-  const groups = continuousLineGroups(events)
   for (const later of groups.later) folded.add(later)
   for (const [later, head] of groups.headOf) into?.set(later, head)
 
@@ -2321,6 +2320,19 @@ interface ResolutionLine {
   readonly at: number
 }
 
+/** 落とす行（`foldedInstructions`）と、落とした行をまとめて言う行、1 行にまとめる継続効果（`continuousLineGroups`）。 */
+interface FoldedLines {
+  readonly folded: ReadonlySet<WireDuelEvent>
+  readonly into: ReadonlyMap<WireDuelEvent, WireDuelEvent>
+  readonly grouped: ReturnType<typeof continuousLineGroups>
+}
+
+function foldedLinesOf(events: readonly WireDuelEvent[], named: (card: CardId | undefined) => string | undefined, viewer: Player, choosing: boolean): FoldedLines {
+  const grouped = continuousLineGroups(events)
+  const into = new Map<WireDuelEvent, WireDuelEvent>()
+  return { folded: foldedInstructions(events, named, viewer, choosing, into, grouped), into, grouped }
+}
+
 /** 効果の解決 1 つ分の行。`heading` は、解決を始めた行が `fresh` に無い（解決の続きだけが届いた）時は `undefined`。 */
 interface ResolutionLines {
   readonly whose: '自分' | '相手'
@@ -2344,6 +2356,8 @@ function resolutionLinesOf(
   choosing: boolean,
   /** `fresh` が解決の続きから始まる時の、その解決の支配者。続きの命令の持ち主は、選んだ人のこともあるためである。 */
   continuing?: Player,
+  /** 同じ `fresh` の、落とす行とまとめる行。呼ぶ側が持っていれば、組み立て直さない。 */
+  analyzed?: FoldedLines,
 ): readonly ResolutionLines[] {
   const names = namesIn(board)
   const whose = (player: Player): '自分' | '相手' => whoseOf(board, player)
@@ -2351,9 +2365,7 @@ function resolutionLinesOf(
     card === undefined ? undefined : nameOf(names, card)
 
   const events = fresh.map(({ event }) => event)
-  const into = new Map<WireDuelEvent, WireDuelEvent>()
-  const folded = foldedInstructions(events, named, board.viewer, choosing, into)
-  const grouped = continuousLineGroups(events)
+  const { folded, into, grouped } = analyzed ?? foldedLinesOf(events, named, board.viewer, choosing)
   const positions = new Map(events.map((event, at) => [event, at]))
   const views: { whose: '自分' | '相手'; heading: string | undefined; begins: number; lines: { text: string; event: WireDuelEvent }[]; omitted: boolean; unreadable: boolean }[] = []
   let open: (typeof views)[number] | undefined
@@ -2382,16 +2394,21 @@ function resolutionLinesOf(
     else open.lines.push({ text: line, event })
   })
 
-  /** 行が言うできごとの位置。落とした行のうち、この行がその内容を言うものも含める。 */
-  const coveredBy = (head: WireDuelEvent): readonly number[] => {
-    const covered = events.flatMap((event, at) => {
-      let target: WireDuelEvent | undefined = event
-      // 選んだ行は、手札へ加えた行のように、さらに別の行へまとめられることがある。たどって先頭の行を探す。
-      for (let hops = 0; target !== undefined && target !== head && hops < events.length; hops += 1) target = into.get(target)
-      return target === head ? [at] : []
-    })
-    return [...new Set([positions.get(head)!, ...covered])].sort((a, b) => a - b)
-  }
+  // 行ごとの、その行が言うできごとの位置。落とした行のうち、その行が内容を言うものも含める。ログ全体を 1 度だけたどって
+  // 集計する。行ごとにログ全体をたどると、長い対戦で、描き直すたびの手間がログの件数の 2 乗で増えるためである。
+  const covering = new Map<WireDuelEvent, number[]>()
+  events.forEach((event, at) => {
+    let target: WireDuelEvent | undefined = event
+    // 選んだ行は、手札へ加えた行のように、さらに別の行へまとめられることがある。たどった先の行は、どれもこの位置を言う。
+    for (let hops = 0; target !== undefined && hops <= events.length; hops += 1) {
+      const covered = covering.get(target)
+      if (covered === undefined) covering.set(target, [at])
+      else if (covered.at(-1) !== at) covered.push(at)
+      target = into.get(target)
+    }
+  })
+  /** 行が言うできごとの位置。 */
+  const coveredBy = (head: WireDuelEvent): readonly number[] => covering.get(head) ?? [positions.get(head)!]
 
   // 並べる行が、出さない行（`OMITTED`）だけで空になった解決は、見出しだけのカットインを出さない。
   // 読めなかった行（#285）が 1 つでもあれば、出さない行が混ざって本文が空になっても、見出しを残す。
@@ -2462,6 +2479,7 @@ export function effectResolutionsOf(
 function summaryLinesOf(
   board: WirePerspective,
   choosing: boolean,
+  analyzed: FoldedLines,
 ): {
   readonly summaries: ReadonlyMap<WireDuelEvent, { readonly text: string; readonly replaces: boolean; readonly key: number; readonly count: number }>
   readonly members: ReadonlyMap<WireDuelEvent, { readonly key: number; readonly count: number }>
@@ -2469,7 +2487,7 @@ function summaryLinesOf(
   const summaries = new Map<WireDuelEvent, { readonly text: string; readonly replaces: boolean; readonly key: number; readonly count: number }>()
   const members = new Map<WireDuelEvent, { readonly key: number; readonly count: number }>()
   const { log } = board
-  for (const { begins, lines } of resolutionLinesOf(board, log, choosing)) {
+  for (const { begins, lines } of resolutionLinesOf(board, log, choosing, undefined, analyzed)) {
     for (const band of groupedBands(board, log, begins, lines)) {
       const covered = lines.filter(({ events }) => events.some((at) => band.events.includes(at)))
       if (covered.length < 2) continue
@@ -2491,16 +2509,24 @@ function summaryLinesOf(
  * 見出しとして先に読ませる（仕様書の「操作ログの効果の行」）。1 体ずつの行どうしは、新しい行が上のままにする。
  */
 function withSummariesOnTop(lines: readonly LogLine[]): readonly LogLine[] {
+  const summaries = new Map(lines.flatMap((line) => (line.fold?.role === 'まとめ' ? [[line.fold.key, line] as const] : [])))
   const placed: LogLine[] = []
+  const emitted = new Set<number>()
+  // まとまりの最初の 1 体ずつの行の直前に、まとめの行を置く。1 体ずつの行が無ければ、元の位置のままにする。
   for (const line of lines) {
-    if (line.fold?.role !== 'まとめ') {
+    const { fold } = line
+    if (fold === undefined) {
       placed.push(line)
-      continue
+    } else if (fold.role === 'まとめ') {
+      // 1 体ずつの行の前に置いた後なら、元の位置には置かない。
+      if (!emitted.has(fold.key)) placed.push(line)
+      emitted.add(fold.key)
+    } else {
+      const summary = summaries.get(fold.key)
+      if (!emitted.has(fold.key) && summary !== undefined) placed.push(summary)
+      emitted.add(fold.key)
+      placed.push(line)
     }
-    const { key } = line.fold
-    const firstMember = placed.findIndex((each) => each.fold?.role === '1体' && each.fold.key === key)
-    if (firstMember < 0) placed.push(line)
-    else placed.splice(firstMember, 0, line)
   }
   return placed
 }
