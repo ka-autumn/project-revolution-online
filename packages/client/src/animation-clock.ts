@@ -1,5 +1,5 @@
 import type { Orientation, Phase, Player, TrackingId, WireEventBreak, WireLoggedEvent, WirePerspective } from '@revolution/engine'
-import { fallenBoardAt, fallingDiscardsOf, withBattleStep, zoomOf } from './battle-acts.js'
+import { fallenBoardAt, fallingDiscardsOf, isBattleAct, withBattleStep, zoomOf } from './battle-acts.js'
 import { continuedDraws, drawEndsAt, drawsOf, shownDrawsAt } from './card-draw.js'
 import type { ShownDraw, TimedDraw } from './card-draw.js'
 import { isCountedOnPhone, orientedCardsOf, withOrientations } from './card-orientation.js'
@@ -818,8 +818,6 @@ export function animationAt(timeline: AnimationTimeline, now: number, options: T
 /** 効果の帯・結果の帯の場面か。 */
 const isBandAct = (act: SceneAct): boolean => act.kind === '効果の帯' || act.kind === '結果の帯'
 
-const BATTLE_ACT_KINDS: ReadonlySet<SceneAct['kind']> = new Set(['バトルの開始', 'バトルのステップ', 'バトルダメージ', 'バトルダメージなし', '捨札へ動く', 'バトルの終了', '拡大をやめる', '拡大に戻る'])
-const isBattleAct = (act: SceneAct): act is BattleAct => BATTLE_ACT_KINDS.has(act.kind)
 
 /**
  * 表示している効果の帯・結果の帯（仕様書の「効果の帯と結果の帯」）。帯は、その場面の始めから、次の帯に押し上げられて

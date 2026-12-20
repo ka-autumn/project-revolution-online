@@ -78,6 +78,26 @@ export type BattleAct =
   /** 盤面全体を見せ終えて、拡大に戻る。 */
   | { readonly kind: '拡大に戻る' }
 
+/**
+ * バトルの動きの種類。`BattleAct` の種類を全部並べる（並べ漏らすと型の検査で落ちる）。拡大の進み具合を計算する側
+ * （`animation-clock.ts`）と、動きを塗る側（`act-motion.ts`）が、同じ判定を使う。
+ */
+const BATTLE_ACT_KINDS: ReadonlySet<string> = new Set(
+  Object.keys({
+    バトルの開始: true,
+    バトルのステップ: true,
+    バトルダメージ: true,
+    バトルダメージなし: true,
+    捨札へ動く: true,
+    バトルの終了: true,
+    拡大をやめる: true,
+    拡大に戻る: true,
+  } satisfies Record<BattleAct['kind'], true>),
+)
+
+/** バトルの動きか。 */
+export const isBattleAct = (act: { readonly kind: string }): act is BattleAct => BATTLE_ACT_KINDS.has(act.kind)
+
 /** バトルの範囲の種類。`rangesOf` がログを割る時に使う。 */
 export type BattleRangeKind = 'バトルの開始' | 'バトルのステップ' | 'バトルダメージ' | '捨札へ動く' | 'バトルの終了'
 

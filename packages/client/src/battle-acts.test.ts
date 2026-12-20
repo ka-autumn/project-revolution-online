@@ -15,7 +15,7 @@ import {
 } from './act-test-support.js'
 import { NO_TIMELINE, animationAt, receiveBoards, skipAnimations } from './animation-clock.js'
 import type { AnimationTimeline, BoardArrival } from './animation-clock.js'
-import { battleStepLabel, fallDelays } from './battle-acts.js'
+import { battleStepLabel, fallDelays, isBattleAct } from './battle-acts.js'
 import { movingSpansOf } from './phase-acts.js'
 import { emptyBoard, instance, unitFace } from './test-support.js'
 
@@ -497,5 +497,14 @@ describe('手順の帯のステップの名前', () => {
   it('全角の数字を半角にする', () => {
     expect(battleStepLabel('第１ダメージステップ')).toBe('第1ダメージステップ')
     expect(battleStepLabel('バトル終了ステップ')).toBe('バトル終了ステップ')
+  })
+})
+
+describe('バトルの動きの判定', () => {
+  it('拡大の進み具合を計算する側と動きを塗る側が使う判定は、バトルの動きの 8 種類だけを、バトルの動きとする', () => {
+    const battle = ['バトルの開始', 'バトルのステップ', 'バトルダメージ', 'バトルダメージなし', '捨札へ動く', 'バトルの終了', '拡大をやめる', '拡大に戻る']
+    const others = ['スマッシュ', '判定の開始', 'めくる', '裏返す', '判定の終了', '効果の帯', '結果の帯']
+    expect(battle.filter((kind) => isBattleAct({ kind }))).toEqual(battle)
+    expect(others.filter((kind) => isBattleAct({ kind }))).toEqual([])
   })
 })

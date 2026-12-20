@@ -1,7 +1,7 @@
 import type { Player } from '@revolution/engine'
 
 import { ACT_ATTRIBUTE } from './act-flights.js'
-import { BATTLE_MS, CLASH_RETURN_MS, FALL_MS, clashOf } from './battle-acts.js'
+import { BATTLE_MS, CLASH_RETURN_MS, FALL_MS, clashOf, isBattleAct } from './battle-acts.js'
 import type { BattleAct, FallingCard } from './battle-acts.js'
 import { BURN_MS, BURN_TALLY, DISCARD_RING_MS, STAT_TALLY } from './effect-acts.js'
 import type { EffectAct } from './effect-acts.js'
@@ -336,7 +336,11 @@ const RING = { 上がる: '#e08a00', 下がる: '#2f6fd0', フリーズ: '#2f7fd
 
 const isEffectAct = (act: SceneAct): act is EffectAct => act.kind === '効果の帯' || act.kind === '結果の帯'
 
-/** 盤面のカード。拡大した枠の中にいればそこの、いなければ盤面のスクエアのカード。 */
+/**
+ * 盤面のカード。拡大した枠の中にいればそこの、いなければ盤面のスクエアのカード。効果の動きと、捨札へ動き始めるユニットの
+ * 両方で使う。バトル終了ステップには、今のバトルのスクエアの外にいる、中央エリアを指定してプレイしたユニットも捨札に置く
+ * （総合ルール 第3部 第16章 2-2）ので、枠の中のどちら側かでは探さない。
+ */
 function cardElementOf(root: HTMLElement, id: string): HTMLElement | null {
   return (
     root.querySelector<HTMLElement>(`.duel > .stage:not([aria-hidden]) [data-card-id="${id}"]`) ??
@@ -501,8 +505,6 @@ function paintShot(shot: HTMLElement, band: DOMRect | undefined, spot: { readonl
   shot.style.transform = `scale(${scale})`
 }
 
-const BATTLE_KINDS: ReadonlySet<SceneAct['kind']> = new Set(['バトルの開始', 'バトルのステップ', 'バトルダメージ', 'バトルダメージなし', '捨札へ動く', 'バトルの終了', '拡大をやめる', '拡大に戻る'])
-const isBattleAct = (act: SceneAct): act is BattleAct => BATTLE_KINDS.has(act.kind)
 const partsOf = (root: HTMLElement, part: ActPart): readonly HTMLElement[] => [...root.querySelectorAll<HTMLElement>(`[data-${ACT_ATTRIBUTE}="${part}"]`)]
 
 /**
@@ -647,17 +649,6 @@ function pileOf(root: HTMLElement, whose: Whose, phone: boolean): Pose | undefin
   return { ...centerOf(box), w: box.width }
 }
 
-/**
- * 捨札へ動き始めるユニット。拡大した枠の中にいればそこの、いなければ盤面のスクエアのカードである。バトル終了ステップには、
- * 今のバトルのスクエアの外にいる、中央エリアを指定してプレイしたユニットも捨札に置く（総合ルール 第3部 第16章 2-2）ので、
- * 枠の中のどちら側かでは探さない。
- */
-function fallingCardOf(root: HTMLElement, id: string): HTMLElement | null {
-  return (
-    root.querySelector<HTMLElement>(`.duel > .stage:not([aria-hidden]) [data-card-id="${id}"]`) ??
-    root.querySelector<HTMLElement>(`.duel .board .square [data-card-id="${id}"]`)
-  )
-}
 
 /** バトルダメージで倒れたユニットを、持ち主の捨札へ動かす。横向きのカードは、動きながら縦に戻す。 */
 function paintFalls(root: HTMLElement, act: { readonly falls: readonly FallingCard[] }, elapsed: number, whoseOf: (player: Player) => Whose, phone: boolean): void {
@@ -666,7 +657,7 @@ function paintFalls(root: HTMLElement, act: { readonly falls: readonly FallingCa
     const flight = flights[at]
     if (flight === undefined) return
     const progress = (elapsed - delay) / FALL_MS.move
-    const source = progress >= 0 && progress < 1 ? fallingCardOf(root, card.id) : null
+    const source = progress >= 0 && progress < 1 ? cardElementOf(root, card.id) : null
     const pile = progress >= 0 && progress < 1 ? pileOf(root, whoseOf(card.owner), phone) : undefined
     showing(flight, source !== null && pile !== undefined)
     if (source === null || pile === undefined) return
