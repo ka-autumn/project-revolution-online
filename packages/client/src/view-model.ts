@@ -2587,13 +2587,17 @@ function groupedBands(
    * `card` を、`at` より前に、この解決の中で選んだか。後の選択で、先のまとめ方が変化しないように、行ごとにその行より前だけを
    * 参照する。
    */
-  const chosenBefore = (card: CardId, at: number): boolean => {
-    for (let each = begins; each < at; each += 1) {
-      const own = instructionAt(each)?.instruction
-      if (own?.kind === '選ぶ' && own.card === card) return true
+  const firstChosen = new Map<CardId, number>()
+  // カードを最初に選んだ位置を、解決ごとに 1 度だけ記録する。行ごとに解決の先頭からたどると、1 回の解決の命令が多い時に、
+  // 手間が命令の数の 2 乗で増えるためである。
+  for (let each = begins; each < fresh.length; each += 1) {
+    const event = fresh[each]?.event
+    if (each > begins && event?.kind !== '命令を実行した') break
+    if (event?.kind === '命令を実行した' && event.instruction.kind === '選ぶ' && event.instruction.card !== undefined && !firstChosen.has(event.instruction.card)) {
+      firstChosen.set(event.instruction.card, each)
     }
-    return false
   }
+  const chosenBefore = (card: CardId, at: number): boolean => (firstChosen.get(card) ?? Number.POSITIVE_INFINITY) < at
   const targetOf = (line: ResolutionLine): CardId | undefined => {
     const own = ownOf(line)?.instruction
     return own !== undefined && 'card' in own && typeof own.card === 'string' ? own.card : undefined
