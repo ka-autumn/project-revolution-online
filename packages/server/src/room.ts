@@ -1140,6 +1140,14 @@ function rejoin(
 }
 
 /**
+ * `player` の行動の途中で、相手が選んでいるか（#134、ADR-0080）。行動するのは優先権を持つ人なので、選ぶ人ではないほうが
+ * 優先権を持っている時である。
+ */
+function choosingForOpponentOf(duel: DuelInRoom, player: Player): boolean {
+  return duel.pending !== undefined && duel.pending.player !== player && duel.state.turn.priority === player
+}
+
+/**
  * 選ぶのを待っているなら、いまその選択がどうなっているか。待っていなければ `undefined`。
  *
  * 覚えておく必要が無い。 貯めた答えの並びで適用をやり直せば同じところへ進む（ADR-0008）
@@ -1364,8 +1372,10 @@ function boards(
         eventBreaks,
         animateFrom: animateFromOf(board, previous, delivering),
         ...(beforeDealingWire === undefined ? {} : { beforeDealing: beforeDealingWire }),
-        // 選ぶのを待っている間、選ばないほうにだけ、相手が選んでいることを知らせる。中身は含めない（#95）。
-        ...(duel.pending !== undefined && duel.pending.player !== player ? { opponentChoosing: true as const } : {}),
+        // 自分の行動の途中で相手が選んでいる間だけ、相手が選んでいることを知らせる。中身は含めない（#95）。相手が自分の
+        // 行動の途中で選んでいる時は、優先権から待っていると分かるので知らせない。知らせると、相手が選び始めたことと、
+        // 選びかけて取り消したことが分かってしまう。
+        ...(choosingForOpponentOf(duel, player) ? { opponentChoosing: true as const } : {}),
       }
       return { player, tracking, delivery: { to, message } satisfies Delivery }
     })
