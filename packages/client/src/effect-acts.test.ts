@@ -24,7 +24,7 @@ import { isBandMoving } from './band-motion.js'
 import { BAND_MS, BURN_MS } from './effect-acts.js'
 import { TALLY_MS } from './number-tally.js'
 import { emptyBoard, instance, unitFace } from './test-support.js'
-import { logLines } from './view-model.js'
+import { logLines, openGroupsWithin } from './view-model.js'
 
 /*
  * 効果の解決の、効果の帯と結果の帯（ADR-0080、対戦画面の仕様書の「効果の帯と結果の帯」「数値の変化」「プレイヤーへの
@@ -532,5 +532,40 @@ describe('動きを減らす設定で、帯が消えた後', () => {
     expect(isBandMoving(calm(1000 + BAND_MS.fade).bands, 1000 + BAND_MS.fade, true)).toBe(false)
     // 動きを減らさない時は、0.7 秒かけて上へ動きながら消える。
     expect(isBandMoving(animationAt(timeline, 1000 + BAND_MS.fade).bands, 1000 + BAND_MS.fade, false)).toBe(true)
+  })
+})
+
+describe('操作ログのまとまりの開閉', () => {
+  /** 敵エリアを選んで、2 体にダメージを与えたログ。まとまりの `key` も返す。 */
+  const grouped = (board: WirePerspective, amount: number) => {
+    const begun = play(board)
+    const chose = effectChose(begun, ME, { areaRow: 2 })
+    const done = unitDamaged(unitDamaged(chose, ME, ENEMY_A.id, amount), ME, ENEMY_B.id, amount)
+    const key = logLines(done).find(({ fold }) => fold?.role === 'まとめ')!.fold!.key
+    return { done, key }
+  }
+
+  it('入り直して同じログが届いた時は、開いたまとまりを開いたままにする', () => {
+    const { done, key } = grouped(duel(), 1000)
+    expect(openGroupsWithin(new Set([key]), done.log.length)).toEqual(new Set([key]))
+  })
+
+  it('巻き戻した盤面が届いたら、巻き戻された位置のまとまりを閉じ、別の手で同じ位置にできたまとまりを開かない', () => {
+    const { key } = grouped(duel(), 1000)
+    const rewound = duel()
+    const open = openGroupsWithin(new Set([key]), rewound.log.length)
+    const { done: other, key: again } = grouped(rewound, 500)
+
+    expect(again).toBe(key)
+    expect(open.has(again)).toBe(false)
+    expect(logLines(other).filter(({ fold }) => fold?.role === '1体').map(({ text }) => text)).toEqual(['テスト・敵Bに500ダメージ', 'テスト・敵Aに500ダメージ'])
+  })
+
+  it('巻き戻されなかった、それより前の位置のまとまりは開いたままにする', () => {
+    const { done, key } = grouped(duel(), 1000)
+    const { done: later, key: next } = grouped(done, 500)
+    const open = openGroupsWithin(new Set([key, next]), done.log.length)
+    expect([...open]).toEqual([key])
+    expect(later.log.length).toBeGreaterThan(done.log.length)
   })
 })

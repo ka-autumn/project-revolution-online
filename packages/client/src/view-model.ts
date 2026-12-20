@@ -1382,6 +1382,16 @@ function didLine(
 }
 
 /**
+ * 届いたログの長さに合わせた、開いているまとまり（`LogLine` の `fold` の `key`）。巻き戻した（「ひとつ戻る」・
+ * 「取り消す」）盤面が届いたら、巻き戻されたログの位置のまとまりを閉じたことにする。残すと、続く別の手で同じ位置に
+ * できたまとまりが、勝手に開いて表示される。確定して残っている位置のまとまりは、開いたままにする。
+ */
+export function openGroupsWithin(open: ReadonlySet<number>, logLength: number): ReadonlySet<number> {
+  const kept = [...open].filter((key) => key < logLength)
+  return kept.length === open.size ? open : new Set(kept)
+}
+
+/**
  * 起きたできごとを、読める行にする（#95）。
  *
  * 名指しされていないカードは、そのまま出さない。「不明なカード」とも書かない。

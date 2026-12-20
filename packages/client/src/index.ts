@@ -109,6 +109,7 @@ import {
   DECKS_PER_PAGE,
   boardView,
   lobbyView,
+  openGroupsWithin,
   opponentName,
   pagedOf,
   priorityReason,
@@ -2883,6 +2884,9 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       // （`animateFrom`）で、デュエルの始まりから見せるか、すぐに最新の盤面を表示するかが決まる（ADR-0080）。
       // 開いたまとまりは、入り直しでは忘れず、ロビーに戻った時に忘れる。別のデュエルのログの位置を持ち越さないためである。
       if (message.kind === 'ロビー') logOpen = new Set()
+      // 巻き戻した盤面が届いたら、巻き戻された位置のまとまりを閉じる。続く別の手で同じ位置にできたまとまりを、
+      // 勝手に開かないためである。
+      if (message.kind === '盤面') logOpen = openGroupsWithin(logOpen, message.perspective.log.length)
       if (message.kind === '席についた' || message.kind === 'ロビー') {
         timeline = NO_TIMELINE
         answeredAside = false
