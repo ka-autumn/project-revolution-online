@@ -281,3 +281,8 @@ export function deckShuffled(board: WirePerspective, controller: Player): WirePe
 export function unitTurned(board: WirePerspective, controller: Player, card: CardId, orientation: 'リリース' | 'フリーズ'): WirePerspective {
   return { ...instructed(board, controller, { kind: '向きを変える', card, orientation }), squares: mapUnit(board, card, (unit) => ({ ...unit, orientation })) }
 }
+
+/** 効果が、ユニット `card` に、能力の付与や移動方向の変更の継続効果を作成した盤面。盤面の値は変化しない。 */
+export function continuousCreated(board: WirePerspective, controller: Player, card: CardId, change: Extract<LoggedInstruction, { kind: '継続効果を作成する' }>['change']): WirePerspective {
+  return instructed(board, controller, { kind: '継続効果を作成する', card, duration: 'ターンの終わりまで', change })
+}

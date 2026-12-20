@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import {
   arrivalOf,
   battleStarted,
+  continuousCreated,
   deckShuffled,
   effectBegun,
   effectChose,
@@ -373,5 +374,89 @@ describe('操作ログと、見る人に届いていない情報（#95）', () =
     const frames = [0, 1000].map((now) => animationAt(timeline, now))
     expect(frames[0]?.bands[0]?.band.text).toBe('効果、起動！')
     for (const frame of frames) expect(JSON.stringify(frame.bands)).not.toMatch(new RegExp(`"${OWN.id}"`))
+  })
+})
+
+describe('結果の帯の分け方と、帯より先に進めない盤面', () => {
+  it('別の命令を挟んでまとめた継続効果の帯では、挟まれた命令の結果をまだ盤面に表示せず、その帯で数え上げる', () => {
+    const { timeline } = resolving(
+      duel(),
+      play,
+      (b) => continuousCreated(b, ME, OWN.id, { kind: '能力の付与', keyword: '夢' }),
+      (b) => statChanged(b, ME, ENEMY_A.id, 'bp', -1000),
+      (b) => continuousCreated(b, ME, OWN.id, { kind: '移動方向の変更', method: '置き換える', directions: ['上'] }),
+    )
+    const bpOf = (now: number) => animationAt(timeline, now).board?.effective.find(({ card }) => card === ENEMY_A.id)?.bp
+
+    expect(bandsAt(timeline, 1000).at(-1)).toBe('テスト・自分はターンの終わりまで「夢」を得て、移動方向が↑になった')
+    expect(bpOf(1000)).toBeUndefined()
+    expect(logLines(animationAt(timeline, 1000).board!).map(({ text }) => text).join('\n')).not.toContain('BP-1000')
+    expect(bandsAt(timeline, 1900).at(-1)).toBe('テスト・敵Aはターンの終わりまでBP-1000')
+    expect(animationAt(timeline, 1900).act?.act).toMatchObject({ result: { kind: '数値', changes: [{ card: ENEMY_A.id, from: 3000, to: 2000 }] } })
+  })
+
+  it('対象を選んでから BP と SP を変更した時も、1 本の帯にまとめて同時に数え上げ、操作ログにもまとめの行を出力する', () => {
+    const { timeline, boards } = resolving(
+      duel(),
+      play,
+      (b) => effectChose(b, ME, { card: OWN.id }),
+      (b) => statChanged(b, ME, OWN.id, 'bp', 2000),
+      (b) => statChanged(b, ME, OWN.id, 'sp', 500),
+    )
+
+    expect(bandsAt(timeline, 1000).at(-1)).toBe('テスト・自分はターンの終わりまでBP+2000、SP+500')
+    expect(animationAt(timeline, 1000).act?.act).toMatchObject({ result: { changes: [{ part: 'bp', side: -1 }, { part: 'sp', side: 1 }] } })
+    const logged = logLines(boards.at(-1)!)
+    expect(logged.slice(0, 3).map(({ text, fold }) => [text, fold?.role])).toEqual([
+      ['テスト・自分はターンの終わりまでBP+2000、SP+500', 'まとめ'],
+      ['テスト・自分はターンの終わりまでSP+500', '1体'],
+      ['テスト・自分はターンの終わりまでBP+2000', '1体'],
+    ])
+  })
+
+  it('選択に答えた後に届いた解決の続きは、選んだ人ではなく、解決を始めた効果の支配者の色の帯にする', () => {
+    const begun = play(duel())
+    const chose = effectChose(begun, RIVAL, { card: ENEMY_A.id })
+    const timeline = playing(begun, [arrivalOf(begun, chose, deckShuffled(chose, ME))])
+
+    expect(animationAt(timeline, 0).bands.map(({ band }) => band.whose)).toEqual(['自分'])
+    expect(animationAt(timeline, 900).bands.at(-1)?.band.whose).toBe('自分')
+  })
+
+  it('同じユニットに続けてダメージを与えた時は、まとめずに 1 回ずつの帯にし、操作ログにもまとめの行を出力しない', () => {
+    const { timeline, boards } = resolving(duel(), play, (b) => unitDamaged(b, ME, ENEMY_A.id, 500), (b) => unitDamaged(b, ME, ENEMY_A.id, 500))
+
+    expect(bandsAt(timeline, 1000).at(-1)).toBe('テスト・敵Aに500ダメージ')
+    expect(bandsAt(timeline, 1900).at(-1)).toBe('テスト・敵Aに500ダメージ')
+    expect(logLines(boards.at(-1)!).filter(({ fold }) => fold !== undefined)).toEqual([])
+  })
+
+  it('同じ解決で別々のエリアを選んだ時は、それぞれの帯が、その直前に選んだエリアを言う', () => {
+    const { timeline } = resolving(
+      duel(),
+      play,
+      (b) => effectChose(b, ME, { areaRow: 0 }),
+      (b) => unitDamaged(b, ME, OWN.id, 500),
+      (b) => effectChose(b, ME, { areaRow: 2 }),
+      (b) => unitDamaged(b, ME, ENEMY_A.id, 1000),
+      (b) => unitDamaged(b, ME, ENEMY_B.id, 1000),
+    )
+
+    expect(bandsAt(timeline, 1000).at(-1)).toBe('味方エリアに500ダメージ')
+    expect(bandsAt(timeline, 1900).at(-1)).toBe('敵エリアに1000ダメージ')
+  })
+
+  it('後で 1 体を選んでも、それより前に選ばずに及んだ効果のまとめ方は変化しない', () => {
+    const { timeline } = resolving(
+      duel(),
+      play,
+      (b) => unitDamaged(b, ME, ENEMY_A.id, 500),
+      (b) => unitDamaged(b, ME, ENEMY_B.id, 500),
+      (b) => effectChose(b, ME, { card: ENEMY_A.id }),
+      (b) => unitDamaged(b, ME, ENEMY_A.id, 1000),
+    )
+
+    expect(bandsAt(timeline, 1000).at(-1)).toBe('敵2体に500ダメージ')
+    expect(bandsAt(timeline, 1900).at(-1)).toBe('テスト・敵Aに1000ダメージ')
   })
 })

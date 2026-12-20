@@ -138,7 +138,7 @@ export function effectScenesOf(
   const fresh = log.slice(from, to)
   const discarded = fresh.at(-1)?.event.kind === 'ルールで捨札に置かれた' ? to - 1 : undefined
   const resolutionEnd = discarded ?? to
-  const [resolution] = effectResolutionsOf(boardAt(resolutionEnd), fresh.slice(0, resolutionEnd - from))
+  const [resolution] = effectResolutionsOf(boardAt(resolutionEnd), fresh.slice(0, resolutionEnd - from), { continuing: continuingControllerOf(log, from) })
   const steps: EffectScenes['steps'][number][] = []
   let shown = before
   let covered = from
@@ -152,11 +152,19 @@ export function effectScenesOf(
   if (resolution !== undefined) {
     const band = (text: string, heading: boolean): EffectBand => ({ whose: resolution.whose, text, heading })
     if (resolution.heading !== undefined) push({ kind: '効果の帯', band: band(resolution.heading, true) }, from + resolution.begins + 1)
-    for (const result of resolution.results) {
-      const upTo = Math.max(covered, from + Math.max(...result.events) + 1)
+    // 位置ごとの、それを言う結果の帯の番号。
+    const ownerAt = new Map(resolution.results.flatMap(({ events }, index) => events.map((at) => [at, index] as const)))
+    resolution.results.forEach((result, index) => {
+      // 帯の盤面は、帯が言う最後のできごとまで進める。ただし、後の帯が言うできごとを挟む時（別の命令を挟んでまとめた
+      // 継続効果）は、その手前で止める。まだ見せていない結果を、帯より先に盤面とログに表示しないためである。止めた所の
+      // 後に残った、この帯が言うできごとは、後の帯の盤面で一緒に進める。
+      let end = covered - from
+      while (end <= Math.max(...result.events) && (ownerAt.get(end) ?? index) <= index) end += 1
+      while ((ownerAt.get(end) ?? Number.POSITIVE_INFINITY) < index) end += 1
+      const upTo = Math.max(covered, from + end)
       const after = boardAt(upTo)
       push({ kind: '結果の帯', band: band(result.text, false), result: resultOf(log, from, result, shown, after) }, upTo)
-    }
+    })
   }
   // 見せる行が無い命令だけの範囲（選んだ行を落とした続きなど）も、盤面は範囲の終わりまで進める。
   if (covered < resolutionEnd) {
@@ -180,6 +188,20 @@ export function effectScenesOf(
   }
 
   return { steps, falls, last: shown, outsideBattle: steps.some(({ act, before: shownBefore }) => act.kind === '結果の帯' && touchesOutsideBattle(act.result, shownBefore)) }
+}
+
+/**
+ * `from` 件目が解決の続き（選択に答えた後に届いた命令）なら、その解決を始めた行の支配者。続きの最初の命令は、選んだ人の
+ * もので、効果の支配者とは限らない（相手に選ばせる効果）。続きでなければ `undefined`。
+ */
+function continuingControllerOf(log: readonly WireLoggedEvent[], from: number): Player | undefined {
+  if (log[from]?.event.kind !== '命令を実行した') return undefined
+  for (let at = from - 1; at >= 0; at -= 1) {
+    const { event } = log[at]!
+    if (event.kind === '能力を解決した') return event.controller
+    if (event.kind !== '命令を実行した') return undefined
+  }
+  return undefined
 }
 
 /** 「BP 0」を表示する時間。バトルのダメージの数字と同じ長さにする。 */

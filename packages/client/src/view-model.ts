@@ -2317,6 +2317,8 @@ function headingOf(via: ResolutionVia, name: string | undefined): string {
 interface ResolutionLine {
   readonly text: string
   readonly events: readonly number[]
+  /** 行そのもののできごとの位置。`events` には、この行にまとめた、前の選んだ行も含まれる。 */
+  readonly at: number
 }
 
 /** 効果の解決 1 つ分の行。`heading` は、解決を始めた行が `fresh` に無い（解決の続きだけが届いた）時は `undefined`。 */
@@ -2336,7 +2338,13 @@ interface ResolutionLines {
  *
  * 本文は既存の `instructionLine` をそのまま使い回す。新しい言い換えを二度書かない。
  */
-function resolutionLinesOf(board: WirePerspective, fresh: readonly WireLoggedEvent[], choosing: boolean): readonly ResolutionLines[] {
+function resolutionLinesOf(
+  board: WirePerspective,
+  fresh: readonly WireLoggedEvent[],
+  choosing: boolean,
+  /** `fresh` が解決の続きから始まる時の、その解決の支配者。続きの命令の持ち主は、選んだ人のこともあるためである。 */
+  continuing?: Player,
+): readonly ResolutionLines[] {
   const names = namesIn(board)
   const whose = (player: Player): '自分' | '相手' => whoseOf(board, player)
   const named = (card: CardId | undefined): string | undefined =>
@@ -2361,7 +2369,8 @@ function resolutionLinesOf(board: WirePerspective, fresh: readonly WireLoggedEve
       return
     }
     if (open === undefined) {
-      open = { whose: whose(event.controller), heading: undefined, begins: at, lines: [], omitted: false, unreadable: false }
+      const controller = at === 0 && continuing !== undefined ? continuing : event.controller
+      open = { whose: whose(controller), heading: undefined, begins: at, lines: [], omitted: false, unreadable: false }
       views.push(open)
     }
     if (folded.has(event)) return
@@ -2389,7 +2398,7 @@ function resolutionLinesOf(board: WirePerspective, fresh: readonly WireLoggedEve
   // 読めないものを黙って飛ばさず、読めないと言うことを優先する（ADR-0038）。
   return views
     .filter((view) => view.lines.length > 0 || view.unreadable || !view.omitted)
-    .map(({ whose: owner, heading, begins, lines }) => ({ whose: owner, heading, begins, lines: lines.map(({ text, event }) => ({ text, events: coveredBy(event) })) }))
+    .map(({ whose: owner, heading, begins, lines }) => ({ whose: owner, heading, begins, lines: lines.map(({ text, event }) => ({ text, events: coveredBy(event), at: positions.get(event)! })) }))
 }
 
 /**
@@ -2431,8 +2440,12 @@ export interface EffectResolutionView {
  * `board` は、行の名前を取得する盤面で、`fresh` を全部済ませた後の盤面である（引いたカードの名前は、引いた後の盤面に
  * ある）。
  */
-export function effectResolutionsOf(board: WirePerspective, fresh: readonly WireLoggedEvent[]): readonly EffectResolutionView[] {
-  return resolutionLinesOf(board, fresh, false).map(({ whose, heading, begins, lines }) => ({
+export function effectResolutionsOf(
+  board: WirePerspective,
+  fresh: readonly WireLoggedEvent[],
+  { choosing = false, continuing }: { readonly choosing?: boolean; readonly continuing?: Player | undefined } = {},
+): readonly EffectResolutionView[] {
+  return resolutionLinesOf(board, fresh, choosing, continuing).map(({ whose, heading, begins, lines }) => ({
     whose,
     heading,
     begins,
@@ -2457,17 +2470,17 @@ function summaryLinesOf(
   const members = new Map<WireDuelEvent, { readonly key: number; readonly count: number }>()
   const { log } = board
   for (const { begins, lines } of resolutionLinesOf(board, log, choosing)) {
-    const shown = new Set(lines.map(({ events }) => events[0]!))
     for (const band of groupedBands(board, log, begins, lines)) {
       const covered = lines.filter(({ events }) => events.some((at) => band.events.includes(at)))
       if (covered.length < 2) continue
-      const first = covered[0]!
-      const key = first.events.find((at) => shown.has(at)) ?? first.events[0]!
+      // 位置は、行そのもののできごとで取る。行にまとめた、前の選んだ行の位置ではない。選んだ行は表示しないので、そこに
+      // 置くと、まとめの行と 1 体ずつの行が結び付かない。
+      const key = covered[0]!.at
       const event = log[key]!.event
       const replaces = event.kind === '命令を実行した' && event.instruction.kind === '選ぶ' && event.instruction.areaRow !== undefined
       const memberLines = replaces ? covered.slice(1) : covered
       summaries.set(event, { text: band.text, replaces, key, count: memberLines.length })
-      for (const line of memberLines) members.set(log[line.events.find((at) => shown.has(at)) ?? line.events[0]!]!.event, { key, count: memberLines.length })
+      for (const line of memberLines) members.set(log[line.at]!.event, { key, count: memberLines.length })
     }
   }
   return { summaries, members }
@@ -2534,15 +2547,16 @@ function groupedBands(
   /** 行そのものの命令（まとめた行の、落とした分を除く）。 */
   const ownOf = (line: ResolutionLine): ReturnType<typeof instructionAt> =>
     line.events.map(instructionAt).find((each) => each !== undefined && each.instruction.kind !== '選ぶ')
-  const chosen = new Set<CardId>()
-  let area: SquareIndex | undefined
-  for (let at = begins; at < fresh.length; at += 1) {
-    const event = fresh[at]?.event
-    if (at > begins && event?.kind !== '命令を実行した') break
-    if (event?.kind === '命令を実行した' && event.instruction.kind === '選ぶ') {
-      if (event.instruction.card !== undefined) chosen.add(event.instruction.card)
-      if (event.instruction.areaRow !== undefined) area = event.instruction.areaRow
+  /**
+   * `card` を、`at` より前に、この解決の中で選んだか。後の選択で、先のまとめ方が変化しないように、行ごとにその行より前だけを
+   * 参照する。
+   */
+  const chosenBefore = (card: CardId, at: number): boolean => {
+    for (let each = begins; each < at; each += 1) {
+      const own = instructionAt(each)?.instruction
+      if (own?.kind === '選ぶ' && own.card === card) return true
     }
+    return false
   }
   const targetOf = (line: ResolutionLine): CardId | undefined => {
     const own = ownOf(line)?.instruction
@@ -2552,32 +2566,40 @@ function groupedBands(
     const own = ownOf(line)
     const card = targetOf(line)
     const key = own === undefined ? undefined : groupKeyOf(own.instruction)
-    return key === undefined || card === undefined || chosen.has(card) || line.events.length !== 1 ? undefined : `${key}／${own!.controller}`
+    return key === undefined || card === undefined || chosenBefore(card, line.at) || line.events.length !== 1 ? undefined : `${key}／${own!.controller}`
   }
+  /** 行が言う、選ぶ命令を除いた命令の数。選んだ行をまとめた行も、命令が 1 つなら 1 である。 */
+  const ownCountOf = (line: ResolutionLine): number => line.events.filter((at) => instructionAt(at)?.instruction.kind !== '選ぶ').length
 
-  /** エリアを選んだ行。まとめた帯が「〈エリア〉に…」と言うので、その帯に含める。 */
-  const choosesArea = (line: ResolutionLine): boolean =>
-    line.events.length === 1 && line.events.every((at) => {
-      const own = instructionAt(at)?.instruction
-      return own?.kind === '選ぶ' && own.areaRow !== undefined
-    })
+  /** エリアを選んだ行の、選んだエリア。まとめた帯が「〈エリア〉に…」と言うので、その帯に含める。 */
+  const chosenAreaOf = (line: ResolutionLine): SquareIndex | undefined => {
+    if (line.events.length !== 1) return undefined
+    const own = instructionAt(line.events[0]!)?.instruction
+    return own?.kind === '選ぶ' ? own.areaRow : undefined
+  }
 
   const bands: EffectBandView[] = []
   for (let at = 0; at < lines.length; ) {
     const line = lines[at]!
-    const head = area !== undefined && choosesArea(line) ? 1 : 0
+    const area = chosenAreaOf(line)
+    const head = area !== undefined ? 1 : 0
     const first = lines[at + head]
     const key = first === undefined ? undefined : keyOf(first)
+    const targets = new Set(first === undefined ? [] : [targetOf(first)])
     let until = at + head + 1
-    while (key !== undefined && until < lines.length && keyOf(lines[until]!) === key) until += 1
+    // 同じユニットが再び対象になった所で分ける。同じユニットに続けて起きたことは、別々の結果である。
+    while (key !== undefined && until < lines.length && keyOf(lines[until]!) === key && !targets.has(targetOf(lines[until]!))) {
+      targets.add(targetOf(lines[until]!))
+      until += 1
+    }
     const members = lines.slice(at + head, until)
     if (members.length >= 2 || (head === 1 && members.length === 1 && key !== undefined)) {
-      bands.push({ text: groupedText(board, ownOf(first!)!.instruction, members.map(targetOf) as CardId[], head === 1 ? area : undefined), events: lines.slice(at, until).flatMap(({ events }) => events) })
+      bands.push({ text: groupedText(board, ownOf(first!)!.instruction, members.map(targetOf) as CardId[], area), events: lines.slice(at, until).flatMap(({ events }) => events) })
       at = until
       continue
     }
     const next = lines[at + 1]
-    const statPair = next === undefined ? undefined : pairedStatText(board, ownOf(line)?.instruction, ownOf(next)?.instruction, line.events.length === 1 && next.events.length === 1)
+    const statPair = next === undefined ? undefined : pairedStatText(board, ownOf(line)?.instruction, ownOf(next)?.instruction, ownCountOf(line) === 1 && ownCountOf(next) === 1)
     if (statPair !== undefined && next !== undefined) {
       bands.push({ text: statPair, events: [...line.events, ...next.events] })
       at += 2
