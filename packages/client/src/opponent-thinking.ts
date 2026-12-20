@@ -50,19 +50,14 @@ export function waitingSinceAfter(previous: number | undefined, waiting: boolean
   return previous ?? now
 }
 
-/** 最後に届いた盤面の演出を見せ終える時刻。演出が無ければ `-Infinity`。 */
-function caughtUpAt(timeline: AnimationTimeline): number {
-  const last = timeline.scenes.at(-1)
-  return last === undefined ? Number.NEGATIVE_INFINITY : last.startsAt + last.durationMs
-}
-
 /**
  * 「考え中」を表示し始める時刻。待っていなければ `undefined`。
  *
- * 演出の間は表示せず、最新の盤面に追いついてから数え始める（仕様書）。飛ばした・表示しない・巻き戻した・入り直した時は、
- * 演出の並びがその時刻で終わるので、そこから数える。
+ * 演出の間は表示せず、最新の盤面に追いついてから数え始める（仕様書）。追いついた時刻は演出の並びが持つ
+ * （`AnimationTimeline` の `caughtUpAt`）。演出の無い盤面が届き直しても動かず、飛ばした・表示しない・巻き戻した・
+ * 入り直した時は、打ち切った時刻まで早まる。
  */
 export function thinkingShowsAt(waitingSince: number | undefined, timeline: AnimationTimeline): number | undefined {
   if (waitingSince === undefined) return undefined
-  return Math.max(waitingSince, caughtUpAt(timeline)) + THINKING_MS.delay
+  return Math.max(waitingSince, timeline.caughtUpAt ?? Number.NEGATIVE_INFINITY) + THINKING_MS.delay
 }

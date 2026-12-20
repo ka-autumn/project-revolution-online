@@ -79,6 +79,42 @@ describe('「考え中」を表示し始める時刻', () => {
     expect(thinkingShowsAt(1000, skipped)).toBe(1200 + THINKING_MS.delay)
   })
 
+  it('待ち続けている間に演出の無い盤面が届き直しても、表示し始める時刻は動かない', () => {
+    // 相手が選んでいる間は、答えを 1 つ追加するたびにも戻すたびにも、同じ盤面が届き直す。表示が途切れて出直すと、
+    // 相手が何かしたことが分かってしまう。
+    let timeline = receiveBoards(NO_TIMELINE, { perspective: theirs, animateFrom: theirs.log.length }, 0)
+    let since = waitingSinceAfter(undefined, true, 0)
+    expect(thinkingShowsAt(since, timeline)).toBe(THINKING_MS.delay)
+
+    for (const at of [400, 600]) {
+      timeline = receiveBoards(timeline, { perspective: theirs, animateFrom: theirs.log.length, eventBreaks: [] }, at)
+      since = waitingSinceAfter(since, true, at)
+      expect(thinkingShowsAt(since, timeline)).toBe(THINKING_MS.delay)
+    }
+  })
+
+  it('待ち続けている間に、演出の無い巻き戻しの盤面が届いても、表示し始める時刻は動かない', () => {
+    // 相手が選びかけてひとつ戻ると、ログの短い盤面が届く。演出は無いので、追いついた時刻は前のまま。
+    const longer: WirePerspective = deckShuffled(theirs, '後攻')
+    let timeline = receiveBoards(NO_TIMELINE, { perspective: longer, animateFrom: longer.log.length }, 0)
+    timeline = receiveBoards(timeline, { perspective: theirs, animateFrom: theirs.log.length, eventBreaks: [] }, 600)
+
+    expect(thinkingShowsAt(0, timeline)).toBe(THINKING_MS.delay)
+  })
+
+  it('演出の途中で巻き戻した時は、巻き戻した時刻から数える', () => {
+    const rewound = receiveBoards(arrived(1000), { perspective: theirs, animateFrom: theirs.log.length, eventBreaks: [] }, 1200)
+
+    expect(thinkingShowsAt(1000, rewound)).toBe(1200 + THINKING_MS.delay)
+  })
+
+  it('演出が加わった時は、その演出に追いついてから数え直す', () => {
+    const timeline = arrived(1000)
+    const last = timeline.scenes.at(-1)!
+
+    expect(thinkingShowsAt(0, timeline)).toBe(last.startsAt + last.durationMs + THINKING_MS.delay)
+  })
+
   it('待っていなければ表示しない', () => {
     expect(thinkingShowsAt(undefined, NO_TIMELINE)).toBeUndefined()
   })

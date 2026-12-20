@@ -148,6 +148,15 @@ export interface AnimationTimeline {
   /** 次の場面に振る通し番号。 */
   readonly nextSerial: number
   /**
+   * 演出を見せ終える時刻。盤面がまだ届いていなければ持たない。相手を待っている間の「考え中」は、ここから数える
+   * （`opponent-thinking.ts`）。
+   *
+   * 演出の無い盤面が届いても動かさない。相手が選んでいる間は、答えるたびにも戻すたびにも同じ盤面が届き直すので、
+   * 届いた時刻で動かすと「考え中」が消えて出直し、相手が何かしたことが分かってしまう。演出を打ち切った時（飛ばす・
+   * 巻き戻す・入り直す）は、打ち切った時刻のほうが早ければ、そこまで早める。
+   */
+  readonly caughtUpAt?: number
+  /**
    * 最後に届いた盤面と、それを受け取る前の並び（`receiveBoards`）。続いて「選んでほしい」が届いた時に、まだ確定していない
    * 選択の帯を除いて、同じ時刻で組み立て直すのに使う（`awaitChoice`）。演出を打ち切ったら持たない。
    */
@@ -242,8 +251,10 @@ export function receiveBoards(timeline: AnimationTimeline, arrival: BoardArrival
     serial += 1
     startsAt += scene.durationMs
   }
+  const staged = scenes.some((scene) => scene.durationMs > 0)
+  const caughtUpAt = staged || timeline.caughtUpAt === undefined ? startsAt : timeline.caughtUpAt
 
-  return { scenes: timed, rotations, draws, nextSerial: serial, lastArrival: { timeline: { ...timeline, lastArrival: undefined }, arrival, now, options } }
+  return { scenes: timed, rotations, draws, nextSerial: serial, caughtUpAt, lastArrival: { timeline: { ...timeline, lastArrival: undefined }, arrival, now, options } }
 }
 
 /**
@@ -472,7 +483,11 @@ export function skipAnimations(timeline: AnimationTimeline, now: number): Animat
  */
 export function withoutPendingReturn(timeline: AnimationTimeline, now: number): AnimationTimeline {
   const scenes = timeline.scenes.filter((scene) => scene.act?.kind !== '拡大に戻る' || scene.startsAt <= now)
-  return scenes.length === timeline.scenes.length ? timeline : { ...timeline, scenes }
+  if (scenes.length === timeline.scenes.length) return timeline
+  const last = scenes.at(-1)
+  const endsAt = last === undefined ? undefined : last.startsAt + last.durationMs
+  const caughtUpAt = endsAt === undefined || timeline.caughtUpAt === undefined ? timeline.caughtUpAt : Math.min(timeline.caughtUpAt, endsAt)
+  return { ...timeline, scenes, ...(caughtUpAt === undefined ? {} : { caughtUpAt }) }
 }
 
 /** `board` をすぐに表示する場面 1 つだけの並び。演出を打ち切る時に使う。 */
@@ -482,6 +497,7 @@ function shownAtOnce(timeline: AnimationTimeline, board: WirePerspective, now: n
     rotations: [],
     draws: [],
     nextSerial: timeline.nextSerial + 1,
+    caughtUpAt: Math.min(timeline.caughtUpAt ?? now, now),
   }
 }
 
