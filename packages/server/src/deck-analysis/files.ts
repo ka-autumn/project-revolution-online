@@ -3,7 +3,8 @@ import { createReadStream, mkdirSync, mkdtempSync, readFileSync, writeFileSync }
 import { dirname, join } from 'node:path'
 import type { CardSupply } from '../deck.js'
 import { collectMatches, recordsFrom } from '../deck-evaluation/command.js'
-import type { Version } from '../deck-evaluation/input.js'
+import type { RecordOfMatch } from '../deck-evaluation/duel.js'
+import type { Match, Version } from '../deck-evaluation/input.js'
 import { buildBundle } from './bundle.js'
 import type { Bundle } from './bundle.js'
 import { isStringList } from './schema.js'
@@ -25,9 +26,17 @@ async function fingerprint(file: string) {
   return hash.digest('hex')
 }
 
-export async function replayForAnalysis(supply: CardSupply, version: Version, replay: string, filter?: unknown) {
+export async function replayForAnalysis(
+  supply: CardSupply, version: Version, replay: string, filter?: unknown, records?: Map<Match, RecordOfMatch>,
+) {
   const digest = await fingerprint(replay)
-  const games = await collectMatches(supply, recordsFrom(replay, version))
+  async function* captureMatches() {
+    for await (const request of recordsFrom(replay, version)) {
+      records?.set(request.match, request.saved)
+      yield request
+    }
+  }
+  const games = await collectMatches(supply, captureMatches())
   if (await fingerprint(replay) !== digest) throw new Error('再生中に原本が変更されました')
   const bundle = buildBundle(supply, games, filter)
   const mapping = { replay, digest, keys: bundle.keys, locations: bundle.locations }
@@ -59,8 +68,9 @@ export async function restoreBundle(supply: CardSupply, version: Version, folder
   if (!mapping || typeof mapping !== 'object' || !('replay' in mapping) || typeof mapping.replay !== 'string' ||
     !('keys' in mapping) || !isStringList(mapping.keys)) throw new Error('場面の対応表が不正です')
   // 提案と一緒に合法手の一覧を書き換えても受理しない。必ず原本から再現した候補を使う。
-  const analysis = await replayForAnalysis(supply, version, mapping.replay, mapping.keys)
+  const records = new Map<Match, RecordOfMatch>()
+  const analysis = await replayForAnalysis(supply, version, mapping.replay, mapping.keys, records)
   if (JSON.stringify(analysis.mapping) !== JSON.stringify(mapping)) throw new Error('原本と対応表が一致しません')
   verifyFiles(folder, analysis.bundle)
-  return analysis
+  return { ...analysis, records }
 }

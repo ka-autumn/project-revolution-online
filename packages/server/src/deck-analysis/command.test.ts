@@ -17,8 +17,12 @@ describe('材料と提案のコマンド', () => {
 
   it('既定で 100 シード、範囲の指定もできる。束と提案はどちらも必要', () => {
     const args = ['verify', '--bundle', '束', '--proposals', '案.json']
-    expect(parseCommand(args)).toMatchObject({ range: [1, 100] })
+    expect(parseCommand(args)).toMatchObject({ range: [1, 100], trials: 100 })
     expect(parseCommand([...args, '--seeds', '0..2'])).toMatchObject({ range: [0, 2] })
+    expect(parseCommand([...args, '--trials', '12'])).toMatchObject({ range: [1, 100], trials: 12 })
+    for (const invalid of ['0', '-1', '1.25', ' ', '4294967296']) {
+      expect(() => parseCommand([...args, '--trials', invalid])).toThrow('trials')
+    }
     expect(() => parseCommand([...args, '--seeds', '2..0'])).toThrow('seeds')
     expect(() => parseCommand(['verify', '--bundle', '束'])).toThrow('proposals')
     expect(() => parseCommand([...args, '--candidates', '別の候補.json'])).toThrow()

@@ -14,7 +14,7 @@ if (analyzing) argv.shift()
 const decks = readFlag(argv, 'decks')
 if (argv.includes('--help') || !decks) {
   console.log(analyzing ? `pnpm deck-analyze bundle --decks <供給モジュール> (--evaluation <評価フォルダ> | --replay <replays.jsonl>) [--candidates <キー一覧.json>]
-pnpm deck-analyze verify --decks <供給モジュール> --bundle <束のフォルダ> --proposals <提案.json> [--seeds 1..100]`
+pnpm deck-analyze verify --decks <供給モジュール> --bundle <束のフォルダ> --proposals <提案.json> [--seeds 1..100] [--trials 100]`
     : `pnpm deck-evaluate --decks <供給モジュール> --deck <評価デッキ> [--after <差し替え後>] --opponent <相手> [--seeds 1..100]
 pnpm deck-evaluate --decks <供給モジュール> --replay <replays.jsonl>
 

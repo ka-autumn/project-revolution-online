@@ -53,10 +53,8 @@ export function renderReport(findings: Finding[]) {
     const number = index + 1
     const [title, reason] = describeReview(review).map(escapeMarkdown)
     details.push(`## ${number}. ${title}`, '', reason ?? '', '')
-    if (!comparisons.length) {
-      const status = review.kind === '除外' ? '除外' : '合法手の検査済み・対戦未実施'
-      lines.push(`| ${number} | ${status} | — | — | — |`)
-    }
+    if (review.kind === '除外') lines.push(`| ${number} | 除外 | — | — | — |`)
+    else if (!comparisons.length) throw new Error(`案 ${number} の比較結果がありません`)
     for (const { before, after, opponent, reversals } of comparisons) {
       const changes = reversals ? `${reversals.won} / ${reversals.lost}` : '—'
       lines.push(`| ${number} | ${escapeMarkdown(opponent)} | ${formatRate(before)} | ${formatRate(after)} | ${changes} |`)

@@ -1,7 +1,7 @@
 import { CPU_PLAYERS, playCpuDuel } from '@revolution/cpu'
 import type { CpuDuelResult, CpuPlayer } from '@revolution/cpu'
 import { prepareDuel } from '@revolution/engine'
-import type { Deck, DefeatCondition, Player, Seat } from '@revolution/engine'
+import type { Deck, DefeatCondition, DuelState, Player, Seat } from '@revolution/engine'
 import type { CardSupply } from '../deck.js'
 import { resolveDeck } from './input.js'
 import type { Match } from './input.js'
@@ -41,12 +41,14 @@ export function setupFor(match: Match, supply: CardSupply) {
   return { decks, first: prepared.first, initial: prepared.state }
 }
 
-class AnswerLimit extends Error {}
+export class AnswerLimit extends Error {}
 
 // 行動の途中で回答者が交代しても、回答上限は両席の合計に適用する。
-function playRecorded(match: Match, decks: [Deck, Deck], confirm: (step: Step) => void): CpuDuelResult {
-  let count = 0
-  function limited(cpu: CpuPlayer): CpuPlayer {
+export function limitAnswers(match: Match, answered = 0) {
+  let count = answered
+  function limited(index: Seat): CpuPlayer {
+    const cpu = CPU_PLAYERS[match.cpus[index]]
+    if (!cpu) throw new Error('指定した CPU がありません')
     return {
       pickAction: cpu.pickAction,
       answer(view, random) {
@@ -56,15 +58,16 @@ function playRecorded(match: Match, decks: [Deck, Deck], confirm: (step: Step) =
       },
     }
   }
-  function seat(index: Seat) {
-    const cpu = CPU_PLAYERS[match.cpus[index]]
-    if (!cpu) throw new Error('指定した CPU がありません')
-    return { cpu: limited(cpu), deck: decks[index] }
-  }
+  return { cpus: [limited(0), limited(1)] as const, onStep() { count = 0 } }
+}
+
+function playRecorded(match: Match, decks: [Deck, Deck], confirm: (step: Step) => void): CpuDuelResult {
+  const limited = limitAnswers(match)
   return playCpuDuel({
-    seats: [seat(0), seat(1)], seed: match.seed, maxActions: match.maxActions, separateRandom: true,
+    seats: [{ cpu: limited.cpus[0], deck: decks[0] }, { cpu: limited.cpus[1], deck: decks[1] }],
+    seed: match.seed, maxActions: match.maxActions, separateRandom: true,
     onStep(action, answers) {
-      count = 0
+      limited.onStep()
       confirm({ action, answers })
     },
   })
@@ -98,17 +101,22 @@ export function analyze(
     // 中断時に残った確定手だけを検査する。時間切れや例外そのものを再現する必要はない。
     return interrupted(first, previous)
   }
-  const end = state.result
-  if (!end && steps.length !== match.maxActions) throw new Error('決着前に再生手順が途切れました')
-  const winner = end?.kind === '勝利' ? (end.winner === '先攻' ? first : first === 0 ? 1 : 0) : null
-  const result: Result = {
-    first, winner, actions: steps.length,
-    outcome: !end ? '手数上限' : winner === null ? '引き分け' : winner === match.seat ? '勝ち' : '負け',
-    defeats: end ? end.defeats.find((defeat) => defeat.player === viewer)?.conditions ?? [] : null,
-  }
+  const result = summarizeDuel(match, first, state, steps.length)
   if (played && (played.first !== first || played.actionsTaken !== steps.length ||
-    (played.kind === '決着') !== !!end || (played.kind === '決着' && (played.winner ?? null) !== winner))) {
+    (played.kind === '決着') !== !!state.result || (played.kind === '決着' && (played.winner ?? null) !== result.winner))) {
     throw new Error('CPU 対戦と再生の結果が一致しません')
   }
   return { result, scenes }
+}
+
+export function summarizeDuel(match: Match, first: Seat, state: DuelState, actions: number): Result {
+  const end = state.result
+  if (!end && actions !== match.maxActions) throw new Error('決着前に再生手順が途切れました')
+  const viewer: Player = first === match.seat ? '先攻' : '後攻'
+  const winner = end?.kind === '勝利' ? (end.winner === '先攻' ? first : first === 0 ? 1 : 0) : null
+  return {
+    first, winner, actions,
+    outcome: !end ? '手数上限' : winner === null ? '引き分け' : winner === match.seat ? '勝ち' : '負け',
+    defeats: end ? end.defeats.find((defeat) => defeat.player === viewer)?.conditions ?? [] : null,
+  }
 }

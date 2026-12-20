@@ -68,29 +68,54 @@ export function playCpuDuel(options: CpuDuelOptions): CpuDuelResult {
   }
 
   const { first } = prepared
+  const { state, actionsTaken } = continueCpuDuel({
+    cpus: [seat0.cpu, seat1.cpu], first, state: prepared.state, random: prepared.random,
+    actionsTaken: 0, maxActions: options.maxActions, onStep: options.onStep,
+  })
+  if (!state.result) return { kind: '手数上限', first, actionsTaken }
+  const winner = state.result.kind === '勝利' ? seatOfPlayer(first, state.result.winner) : undefined
+  return { kind: '決着', winner, first, actionsTaken }
+}
+
+export interface CpuContinuation {
+  readonly cpus: readonly [CpuPlayer, CpuPlayer]
+  readonly state: DuelState
+  readonly first: Seat
+  readonly random: Random
+  readonly actionsTaken: number
+  readonly maxActions: number
+  readonly onStep?: CpuDuelOptions['onStep']
+  /** まだ確定していない最初の手。ここまでの回答は CPU に選び直させない。 */
+  readonly opening?: { readonly action: LegalAction; readonly answers: readonly ChoiceAnswer[] }
+}
+
+export function continueCpuDuel(options: CpuContinuation) {
+  const { first } = options
   // CPU が手を選ぶ乱数列を席ごとに切り出す。デッキ評価では盤面の乱数列とも分ける。
   // 従来の CPU 比較では席 0 と盤面が同じ列から始まるので、過去の測定を再現できるよう維持する。
-  const firstRandom = splitRandom(prepared.random)
+  const firstRandom = splitRandom(options.random)
   const randoms: [Random, Random] = [firstRandom, splitRandom(firstRandom)]
   const cpuOf = (player: Player): { readonly seat: Seat; readonly cpu: CpuPlayer } => {
     const seat = seatOfPlayer(first, player)
-    return { seat, cpu: options.seats[seat].cpu }
+    return { seat, cpu: options.cpus[seat] }
   }
 
-  let state: DuelState = prepared.state
-  let actionsTaken = 0
-  while (!hasEnded(state)) {
-    if (actionsTaken >= options.maxActions) return { kind: '手数上限', first, actionsTaken }
-
-    const acting = cpuOf(state.turn.priority)
-    const picked = acting.cpu.pickAction(actionViewOf(state, state.turn.priority), randoms[acting.seat])
+  function pickAction(state: DuelState) {
+    const { cpu, seat } = cpuOf(state.turn.priority)
+    const picked = cpu.pickAction(actionViewOf(state, state.turn.priority), randoms[seat])
     // 優先権を持つプレイヤーは、終わっていない限り必ず放棄できる（`legal-action.ts`）。
     if (picked === undefined) throw new Error('CPU が手を選ばなかった')
-    randoms[acting.seat] = picked.random
+    randoms[seat] = picked.random
+    return picked.action
+  }
 
-    const answers: ChoiceAnswer[] = []
+  let { state, actionsTaken, opening } = options
+  while (!hasEnded(state) && actionsTaken < options.maxActions) {
+    const action = opening?.action ?? pickAction(state)
+    const answers: ChoiceAnswer[] = opening ? [...opening.answers] : []
+    opening = undefined
     for (;;) {
-      const progress = applyWithAnswers(state, picked.action, answers)
+      const progress = applyWithAnswers(state, action, answers)
       if (progress.kind === '進んだ') {
         state = progress.state
         break
@@ -102,10 +127,7 @@ export function playCpuDuel(options: CpuDuelOptions): CpuDuelResult {
       answers.push(answered.answer)
     }
     actionsTaken += 1
-    options.onStep?.(picked.action, answers)
+    options.onStep?.(action, answers)
   }
-
-  const result = state.result
-  const winner = result?.kind === '勝利' ? seatOfPlayer(first, result.winner) : undefined
-  return { kind: '決着', winner, first, actionsTaken }
+  return { state, actionsTaken }
 }
