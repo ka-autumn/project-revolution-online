@@ -58,8 +58,11 @@ export async function openDuel(browser: Parameters<typeof join>[0], width: numbe
           wrapped.set(listener, quiet)
           return add.call(this, type, quiet, options)
         }
+        // 外す時も、差し替えたのと同じ対象と種類の時だけ、差し替えた関数を外す。画面は同じ関数を `window` の `resize` にも
+        // 登録するので、対象を見ずに差し替えると、`window` に登録した元の関数が外れずに残る。
         EventTarget.prototype.removeEventListener = function (this: EventTarget, type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | EventListenerOptions) {
-          return remove.call(this, type, (listener !== null && wrapped.get(listener)) || listener, options)
+          const viewport = this === window.visualViewport && type === 'resize' && listener !== null
+          return remove.call(this, type, (viewport && wrapped.get(listener)) || listener, options)
         }
         const Original = window.WebSocket
         window.sent = []

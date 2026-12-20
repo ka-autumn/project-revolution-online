@@ -336,3 +336,24 @@ test('相手だけが知るカードの名前と識別子は、射影を通し�
   // 帯は表示している（効果の帯から、結果の帯まで進んでいる）。
   await expect(page.locator('.duel .effect-band')).not.toHaveCount(0)
 })
+
+test('筋書きの補助は、`window` と `visualViewport` に登録した同じ関数を、それぞれ外せる', async ({ browser }) => {
+  const { page } = await openDuel(browser, 1280, 800)
+  const calls = await page.evaluate(() => {
+    const called: string[] = []
+    const viewport = window.visualViewport!
+    const listener = (event: Event): void => {
+      called.push(event.currentTarget === window ? 'window' : 'viewport')
+    }
+    window.addEventListener('resize', listener)
+    viewport.addEventListener('resize', listener)
+    window.removeEventListener('resize', listener)
+    window.dispatchEvent(new Event('resize'))
+    viewport.dispatchEvent(new Event('resize'))
+    viewport.removeEventListener('resize', listener)
+    viewport.dispatchEvent(new Event('resize'))
+    return called
+  })
+  // `window` から外した後は `window` では呼ばれず、`visualViewport` から外す前の 1 回だけ呼ばれる。
+  expect(calls).toEqual(['viewport'])
+})
