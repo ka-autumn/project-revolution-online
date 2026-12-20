@@ -80,13 +80,13 @@ describe('相手を待っている間の「考え中」', () => {
     expect(container.querySelector('.player__thinking')).toBeNull()
   })
 
-  it('スマートフォンでバトルの途中なら、手順の帯の文に続けて表示する', () => {
+  it('スマートフォンでバトルの途中なら、手順の帯の文に続けて「考え中」を表示する', () => {
     const attacker = instance('攻撃', '先攻', { card: unitFace('テスト・攻撃') })
     const attacked = instance('守備', '後攻', { card: unitFace('テスト・守備') })
     const inBattle = { ...battleStarted(board(), attacker, attacked) }
     const { container } = render(screen(inBattle, { clickMode: true, phone: phoneControl(), opponentThinking: true }))
 
-    expect(container.querySelector('.procedure--バトル .procedure__thinking')?.textContent).toBe('相手 考えています')
+    expect(container.querySelector('.procedure--バトル .procedure__thinking')?.textContent).toBe('考え中')
     expect(container.querySelector('.procedure--考え中')).toBeNull()
   })
 

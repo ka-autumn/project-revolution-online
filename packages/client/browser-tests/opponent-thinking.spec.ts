@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import type { WireCardInstance, WirePerspective } from '@revolution/engine'
-import { arrivalOf, battleStarted, deckShuffled, effectBegun } from '../src/act-test-support.js'
+import { arrivalOf, battleStarted, cardRevealed, deckShuffled, effectBegun, judgmentStarted } from '../src/act-test-support.js'
 import { openDuel, show } from './delivered-board.js'
 import { releasePlayers } from './players.js'
 
@@ -18,6 +18,17 @@ const mineOf = (board: WirePerspective): WirePerspective => ({ ...board, battles
 /** 自分の効果で相手が選んでいる間の盤面を届ける。 */
 const opponentChoosing = (page: Page, perspective: WirePerspective): Promise<void> =>
   page.evaluate((message) => window.deliver(message), { kind: '盤面', perspective, phaseBreaks: [], eventBreaks: [], animateFrom: perspective.log.length, actions: [], opponentChoosing: true })
+
+/** 手順の帯の左右の端が画面に収まり、文が帯からはみ出して隠れていない。 */
+async function expectInsideViewport(page: Page, band: Locator): Promise<void> {
+  const box = (await band.boundingBox())!
+  const sizes = await band.evaluate((element) => ({ scrollWidth: element.scrollWidth, clientWidth: element.clientWidth, viewport: document.documentElement.clientWidth }))
+  expect(box.x).toBeGreaterThanOrEqual(0)
+  expect(box.x + box.width).toBeLessThanOrEqual(sizes.viewport)
+  expect(sizes.scrollWidth).toBeLessThanOrEqual(sizes.clientWidth)
+  const thinking = (await band.locator('.procedure__thinking').boundingBox())!
+  expect(thinking.x + thinking.width).toBeLessThanOrEqual(sizes.viewport)
+}
 
 async function frozen(page: Page, board: WirePerspective): Promise<void> {
   await show(page, board)
@@ -89,7 +100,7 @@ test('スマートフォンでは、手順の帯の場所に「相手 考えて�
   await expect(page.locator('.controls .actions__none')).toHaveText('相手の選択を待っています')
 })
 
-test('スマートフォンでバトルの途中に相手を待つ時は、手順の帯の文に続けて表示し、盤面と手札の位置と大きさを変更しない', async ({ browser }) => {
+test('スマートフォンでバトルの途中に相手を待つ時は、手順の帯の文に続けて「考え中」を表示し、帯が画面に収まり、盤面と手札の位置と大きさを変更しない', async ({ browser }) => {
   const { page, board } = await openDuel(browser, 375, 740)
   const card = board.zones[board.viewer].手札.find((each) => each.kind === '見えている' && each.instance.card.type === 'ユニット')
   if (card?.kind !== '見えている') throw new Error('自分の手札にユニットが見えていません')
@@ -112,8 +123,34 @@ test('スマートフォンでバトルの途中に相手を待つ時は、手�
 
   await page.clock.runFor(2000)
   await expect(page.locator('.duel__center > .procedure--バトル')).toBeVisible()
-  await expect(page.locator('.procedure--バトル .procedure__thinking')).toHaveText('相手 考えています')
+  await expect(page.locator('.procedure--バトル .procedure__thinking')).toHaveText('考え中')
+  await expectInsideViewport(page, page.locator('.duel__center > .procedure--バトル'))
   await expect(page.locator('.procedure--考え中')).toHaveCount(0)
+  expect(await page.locator('.duel .board').boundingBox()).toEqual(boardBox)
+  expect(await page.locator('.hand--自分').boundingBox()).toEqual(handBox)
+})
+
+// 幅 375px で、文の長いスマッシュ判定の帯に続けても、帯が画面の幅に収まる（「相手 考えています」では 403.5px になり、
+// 左右に約 14px ずつはみ出していた）。
+test('スマートフォンでスマッシュ判定の途中に相手を待つ時は、手順の帯の文に続けて「考え中」を表示し、帯が画面に収まる', async ({ browser }) => {
+  const { page, board } = await openDuel(browser, 375, 740)
+  const card = board.zones[board.viewer].手札.find((each) => each.kind === '見えている')
+  if (card?.kind !== '見えている') throw new Error('自分の手札にカードが見えていません')
+  const rival = board.viewer === '先攻' ? '後攻' : '先攻'
+  const before: WirePerspective = { ...mineOf(board), damage: { ...board.damage, [rival]: 2000 } }
+  await frozen(page, before)
+  const boardBox = (await page.locator('.duel .board').boundingBox())!
+  const handBox = (await page.locator('.hand--自分').boundingBox())!
+  const revealed = cardRevealed(judgmentStarted(before, rival), { ...card.instance, id: '考え中のめくったカード', owner: rival, controller: rival }, 70_101)
+  // 相手のスマッシュ判定の希望ステップで、相手が優先権を持っている（相手の操作を待つ）。
+  const waiting: WirePerspective = { ...revealed, turn: { ...revealed.turn, priority: rival } }
+  await page.evaluate((message) => window.deliver(message), { kind: '盤面', ...arrivalOf(before, waiting), actions: [] })
+  await page.clock.runFor(10_000)
+
+  const band = page.locator('.duel__center > .procedure--スマッシュ判定')
+  await expect(band).toHaveText(/^スマッシュ\s*相手のダメージ・第1希望ステップ\s*1／2 枚目\s*考え中$/)
+  await expect(band.locator('.procedure__thinking')).toHaveText('考え中')
+  await expectInsideViewport(page, band)
   expect(await page.locator('.duel .board').boundingBox()).toEqual(boardBox)
   expect(await page.locator('.hand--自分').boundingBox()).toEqual(handBox)
 })

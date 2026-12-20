@@ -826,11 +826,15 @@ function ThinkingDots() {
 /**
  * スマートフォンで、相手を待っている間に手順の帯に表示する文（対戦画面の仕様書の「相手を待っている間」）。
  * 「…」は、動く点で表示する。
+ *
+ * 手順の帯の場所に単独で表示する時は、「相手」の札に「考えています」を続ける。バトルかスマッシュ判定の帯の文に続ける時は、
+ * PC の枠と同じ「考え中」にする。幅 375px のスマッシュ判定の帯に「相手 考えています」を続けると、帯が画面の幅から
+ * はみ出すためである。帯の高さと配置は変更しない。
  */
 function PhoneThinking({ withKind }: { readonly withKind: boolean }) {
   return (
     <span class="procedure__count procedure__thinking">
-      {withKind ? '考えています' : '相手 考えています'}
+      {withKind ? '考えています' : '考え中'}
       <ThinkingDots />
     </span>
   )
@@ -840,7 +844,7 @@ function PhoneThinking({ withKind }: { readonly withKind: boolean }) {
  * 進行中の手順の帯。バトルとスマッシュ判定が両方ある時は、後から始まったほう（`procedure`）だけを表示する。
  * どちらの帯にもカード名を含めない。名前が長いと、スマートフォンで帯が折り返してはみ出すためである。
  *
- * `thinking` は、スマートフォンで相手を待っている間の「考えています…」を表示するか。手順の帯が出ている時は、その文に続け、
+ * `thinking` は、スマートフォンで相手を待っている間の「考え中…」を表示するか。手順の帯が出ている時は、その文に続け、
  * 出ていない時は、手順の帯の場所に「相手」の帯として表示する。PC では渡さない（プレイヤーの枠に表示する）。
  */
 export function Procedure({ battle, smashJudgments, procedure, onReturn, thinking = false }: Pick<BoardView, 'battle' | 'smashJudgments' | 'procedure'> & {
