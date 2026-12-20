@@ -195,6 +195,66 @@ describe('1 体ずつか、まとめてか', () => {
     expect(bandsAt(timeline, 1000).at(-1)).toBe('敵全員を破壊した')
   })
 
+  describe('「全員」の言い方（総合ルール 第2部 第21章 8-2）', () => {
+    const OWN_2 = unit('自分2', ME, 12)
+    /** 味方が 2 体、敵が 2 体いる盤面。 */
+    const twoEach = (): WirePerspective => ({ ...duel(), squares: duel().squares.map((cards, at) => (at === 2 ? [OWN_2] : cards)) })
+    const damage = (card: string, by: Player = ME) => counted((b) => unitDamaged(b, by, card, 500))
+    const turn = (card: string) => counted((b) => unitTurned(b, ME, card, 'フリーズ'))
+    const lift = (card: string) => counted((b) => statChanged(b, ME, card, 'bp', 1000))
+    const logOf = (boards: readonly WirePerspective[]) => logLines(boards.at(-1)!).map(({ text }) => text)
+
+    it('味方の全部だけに及んだ時は「味方全員」と言う', () => {
+      const { timeline, boards } = resolving(twoEach(), play, damage(OWN.id), damage(OWN_2.id))
+
+      expect(bandsAt(timeline, 1000).at(-1)).toBe('味方全員に500ダメージ')
+      expect(logOf(boards)[0]).toBe('味方全員に500ダメージ')
+    })
+
+    it('向きと継続効果でも、両方の全部に及んだ時は「全員」と言う', () => {
+      const turned = resolving(duel(), play, turn(ENEMY_A.id), turn(ENEMY_B.id), turn(OWN.id))
+      const lifted = resolving(duel(), play, lift(ENEMY_A.id), lift(ENEMY_B.id), lift(OWN.id))
+
+      expect(bandsAt(turned.timeline, 1000).at(-1)).toBe('全員をフリーズ')
+      expect(bandsAt(lifted.timeline, 1000).at(-1)).toBe('全員はターンの終わりまでBP+1000')
+    })
+
+    it('操作ログのまとめの行も、帯と同じ 4 つの言い方になる', () => {
+      const enemies = resolving(duel(), play, damage(ENEMY_A.id), damage(ENEMY_B.id))
+      const own = resolving(twoEach(), play, damage(OWN.id), damage(OWN_2.id))
+      const everyone = resolving(duel(), play, damage(ENEMY_A.id), damage(ENEMY_B.id), damage(OWN.id))
+      const mixed = resolving(twoEach(), play, damage(ENEMY_A.id), damage(ENEMY_B.id), damage(OWN.id))
+
+      expect([enemies, own, everyone, mixed].map(({ boards }) => logOf(boards)[0])).toEqual([
+        '敵全員に500ダメージ',
+        '味方全員に500ダメージ',
+        '全員に500ダメージ',
+        '敵全員と味方1体に500ダメージ',
+      ])
+    })
+
+    // 「敵を 2 体選び、それぞれに 5000 ダメージ」の効果で、相手が選んだのが、たまたま見る人の味方の全部だった時。1 体ずつ
+    // 選んだ効果なので、まとめた帯にせず、「味方全員」とも言わない。
+    it('1 体ずつ選んだ対象がたまたま味方の全部でも、まとめずに 1 体ずつ言う', () => {
+      const chose = (card: string) => (b: WirePerspective) => effectChose(b, RIVAL, { card })
+      const { timeline, boards } = resolving(
+        twoEach(),
+        (b) => effectBegun(b, RIVAL, undefined, '起動'),
+        chose(OWN.id),
+        chose(OWN_2.id),
+        damage(OWN.id, RIVAL),
+        damage(OWN_2.id, RIVAL),
+      )
+      const shown = [1000, 1900, 2800, 3700].flatMap((now) => bandsAt(timeline, now).slice(-1))
+
+      expect(shown).toContain('テスト・自分に500ダメージ')
+      expect(shown).toContain('テスト・自分2に500ダメージ')
+      expect(shown.join('\n')).not.toMatch(/全員|2体/)
+      expect(logOf(boards).join('\n')).not.toMatch(/全員|2体/)
+      expect(logOf(boards)).toEqual(expect.arrayContaining(['テスト・自分に500ダメージ', 'テスト・自分2に500ダメージ']))
+    })
+  })
+
   describe('エネルギーの向き', () => {
     const OWN_2 = unit('自分2', ME, 12)
     const ENERGY_A = instance('エネルギーA', ME, { card: unitFace('テスト・エネルギーA') })
