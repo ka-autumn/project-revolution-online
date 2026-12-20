@@ -380,7 +380,7 @@ function recorded(before: DuelState, outcome: Outcome, instruction: Instruction,
 const COUNTS_UNITS_ON_SQUARES: readonly Instruction['kind'][] = ['ユニットにダメージを与える', '破壊する', '向きを変える', '継続効果を作成する']
 
 /**
- * `COUNTS_UNITS_ON_SQUARES` の命令のうち、ユニットを指すものか。向きを変える命令は、エネルギーゾーンのカードも指せる
+ * `COUNTS_UNITS_ON_SQUARES` の命令のうち、ユニットを指すものか。`向きを変える` の命令は、エネルギーゾーンのカードも指せる
  * （`effect.ts` の `EnergyInZone`）。エネルギーは「敵」「味方」に含まれない（総合ルール 第2部 第21章 8-2）ので、数を
  * 付けない。付けると、画面がエネルギーの向きの変化を「味方全員」と言ってしまう。
  */

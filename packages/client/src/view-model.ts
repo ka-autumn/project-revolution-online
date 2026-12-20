@@ -2722,9 +2722,9 @@ function energyIdsIn(board: WirePerspective): ReadonlySet<CardId> {
 }
 
 /**
- * エネルギーの向きをまとめて変えた帯（「自分のエネルギー2枚をフリーズ」）。「敵」「味方」はスクエアのユニットを指す言葉
+ * エネルギーの向きをまとめて変更した帯（「自分のエネルギー2枚をフリーズ」）。「敵」「味方」はスクエアのユニットを指す言葉
  * （総合ルール 第2部 第21章 8-2）なので、エネルギーには使わず、誰のエネルギーかと枚数で言う。全部だったかは言わない。
- * 効果が向きを変えられるのは支配者のエネルギーだけ（エンジンの `resolve.ts`）なので、命令の支配者のエネルギーである。
+ * 効果が向きを変更できるのは支配者のエネルギーだけ（エンジンの `resolve.ts`）なので、命令の支配者のエネルギーである。
  */
 function groupedEnergyText(board: WirePerspective, instruction: LoggedInstruction, controller: Player, count: number): string {
   const subject = `${controller === board.viewer ? '自分' : '相手'}のエネルギー${count}枚`

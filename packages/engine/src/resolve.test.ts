@@ -1408,7 +1408,7 @@ describe('効果によるエネルギーの向きの変更', () => {
 
   // 総合ルール 第2部 第21章 8-2。スクエアにいたユニットの数は、ユニットを指す命令にだけ付ける（ADR-0080）。エネルギーに
   // 付けると、画面がエネルギーの向きの変化を「味方全員」と言ってしまう。
-  it('エネルギーの向きを変えた行は、スクエアにいたユニットの数を持たない', () => {
+  it('エネルギーの向きを変更した行は、スクエアにいたユニットの数を持たない', () => {
     const resolved = resolve(withEnergies('リリース', 'リリース'), freezeAnEnergy)
 
     const turned = resolved.log.flatMap(({ event }) => (event.kind === '命令を実行した' && event.instruction.kind === '向きを変える' ? [event] : []))
