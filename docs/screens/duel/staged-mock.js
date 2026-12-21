@@ -1057,8 +1057,8 @@ const SCENES = {
       return effect('自分', '見本・竜の飛翔をプレイ！', nodes.map((node) => damaged(node, 5000)), { fallen: () => nodes })
     }],
     'effect-area': ['敵エリアにダメージ（まとめて）', () => clearBattle('相手', '自分'), () => {
-      const nodes = units('相手')
-      return effect('自分', '見本・竜の飛翔をプレイ！', [allDamaged('敵エリアに5000ダメージ', nodes, 5000)], { fallen: () => nodes })
+      const nodes = units('相手').filter((node) => node.closest('.square--敵エリア'))
+      return effect('自分', '見本・竜の飛翔をプレイ！', [allDamaged(`敵エリアの敵${nodes.length}体に5000ダメージ`, nodes, 5000)], { fallen: () => nodes })
     }],
     'effect-all': ['相手の効果で、味方全員にダメージ（中央エリアにもいる）', () => clearBattle('相手'), () => {
       const nodes = units('自分')
@@ -1099,7 +1099,7 @@ const SCENES = {
     }],
     'fall-square': ['同じスクエアの 2 枚が倒れる', () => {}, () => {
       const nodes = [...$('.mock-battle').querySelectorAll('.card')]
-      return effect('相手', '見本・竜の飛翔をプレイ！', [allDamaged('中央エリアに5000ダメージ', nodes, 5000)], { fallen: () => nodes })
+      return effect('相手', '見本・竜の飛翔をプレイ！', [allDamaged('中央エリアの敵1体と味方1体に5000ダメージ', nodes, 5000)], { fallen: () => nodes })
     }],
     'fall-bp0': ['BP が 0 になる', () => {
       clearBattle('相手', '自分')
