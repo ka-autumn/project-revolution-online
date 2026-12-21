@@ -886,8 +886,11 @@ export function Procedure({ battle, smashJudgments, procedure, onReturn, thinkin
   return (
     <div class="procedure procedure--出ている procedure--スマッシュ判定">
       <span class="procedure__kind">スマッシュ</span>
+      {/* 「のダメージ」は、スマートフォンでは表示しない（`style.css`）。かなを全角の幅で表示する字体では、「考え中」を続けると画面の幅に収まらない。 */}
       <span>
-        {`${whose}のダメージ・${round === undefined ? step : `第${round}${step}`}`}
+        {whose}
+        <span class="procedure__damage">のダメージ</span>
+        {`・${round === undefined ? step : `第${round}${step}`}`}
         <b class="procedure__count">{round === undefined ? `${repeats * 1000} 回復 → ${repeats} 枚めくる` : `${round}／${repeats} 枚目`}</b>
       </span>
       {thinking && <PhoneThinking withKind={false} />}

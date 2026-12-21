@@ -131,8 +131,9 @@ test('スマートフォンでバトルの途中に相手を待つ時は、手�
 })
 
 // 幅 375px で、文の長いスマッシュ判定の帯に続けても、帯が画面の幅に収まる（「相手 考えています」では 403.5px になり、
-// 左右に約 14px ずつはみ出していた）。
-test('スマートフォンでスマッシュ判定の途中に相手を待つ時は、手順の帯の文に続けて「考え中」を表示し、帯が画面に収まる', async ({ browser }) => {
+// 左右に約 14px ずつはみ出していた）。かなを全角の幅で表示する字体（CI の Linux の字体）では、「相手のダメージ・」の
+// ままだと「考え中」でも 405.7px になり、はみ出していた。
+test('スマートフォンでスマッシュ判定の途中に相手を待つ時は、「のダメージ」を外した手順の帯の文に続けて「考え中」を表示し、帯が画面に収まる', async ({ browser }) => {
   const { page, board } = await openDuel(browser, 375, 740)
   const card = board.zones[board.viewer].手札.find((each) => each.kind === '見えている')
   if (card?.kind !== '見えている') throw new Error('自分の手札にカードが見えていません')
@@ -148,7 +149,8 @@ test('スマートフォンでスマッシュ判定の途中に相手を待つ�
   await page.clock.runFor(10_000)
 
   const band = page.locator('.duel__center > .procedure--スマッシュ判定')
-  await expect(band).toHaveText(/^スマッシュ\s*相手のダメージ・第1希望ステップ\s*1／2 枚目\s*考え中$/)
+  // 隠した要素の文を含めないように、表示されている文（innerText）で比べる。
+  await expect(band).toHaveText(/^スマッシュ\s*相手・第1希望ステップ\s*1／2 枚目\s*考え中$/, { useInnerText: true })
   await expect(band.locator('.procedure__thinking')).toHaveText('考え中')
   await expectInsideViewport(page, band)
   expect(await page.locator('.duel .board').boundingBox()).toEqual(boardBox)

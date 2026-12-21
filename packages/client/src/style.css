@@ -7837,6 +7837,14 @@ body {
     display: none;
   }
 
+  /*
+   * スマッシュ判定の帯は、「のダメージ」を外して「相手・第1希望ステップ」にする。かなを全角の幅で表示する字体
+   * （Android や iPhone、Linux の日本語の字体）では、「考え中」を続けると 375px の幅に収まらないためである。
+   */
+  .duel .procedure__damage {
+    display: none;
+  }
+
   /* ---------- 盤面：PC の形のまま縮める（縮める率 --board-zoom は `phone-board.ts` が測る） ---------- */
 
   .duel .board {
