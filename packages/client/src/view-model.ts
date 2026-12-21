@@ -2570,9 +2570,10 @@ function groupKeyOf(instruction: LoggedInstruction): string | undefined {
  *
  * - 1 体ずつか、まとめてかは、命令の前の選んだ行で決定する。対象のユニットを選んだ行（`選ぶ` の `card`）があれば、
  *   1 体ずつ選んだ効果なので、まとめない。
- * - エリアを選んだ行（`選ぶ` の `areaRow`）があれば「〈エリア〉に…」、無ければ、見る人から見た敵・味方ごとに、数で
- *   「敵3体」と言う。両方に及んだ時は「敵2体と味方2体」のように並べる。その解決の時点で、その側のスクエアにいたユニットの
- *   全部に及んだ時は「敵全員」「味方全員」、両方の全部なら「全員」と言う（`groupSubject`）。
+ * - 見る人から見た敵・味方ごとに、数で「敵3体」と言う。両方に及んだ時は「敵2体と味方2体」のように並べる。その解決の
+ *   時点で、その側のスクエアにいたユニットの全部に及んだ時は「敵全員」「味方全員」、両方の全部なら「全員」と言う。
+ *   エリアを選んだ行（`選ぶ` の `areaRow`）があれば、前にエリアを付けて「敵エリアの敵2体…」と言い、「全員」は言わない
+ *   （`groupSubject`）。
  * - エネルギーの向きの変化は、ユニットと別にまとめ、「自分のエネルギー2枚をフリーズ」と言う（`groupedEnergyText`）。
  * - 同じユニットの BP と SP が続けて変化した時は、1 本にまとめる（「〈名前〉はターンの終わりまでBP+2000、SP+500」）。
  */
@@ -2634,7 +2635,7 @@ function groupedBands(
   /** 行が言う、選ぶ命令を除いた命令の数。選んだ行をまとめた行も、命令が 1 つなら 1 である。 */
   const ownCountOf = (line: ResolutionLine): number => line.events.filter((at) => instructionAt(at)?.instruction.kind !== '選ぶ').length
 
-  /** エリアを選んだ行の、選んだエリア。まとめた帯が「〈エリア〉に…」と言うので、その帯に含める。 */
+  /** エリアを選んだ行の、選んだエリア。まとめた帯が「〈エリア〉の敵2体…」と言うので、その帯に含める。 */
   const chosenAreaOf = (line: ResolutionLine): SquareIndex | undefined => {
     if (line.events.length !== 1) return undefined
     const own = instructionAt(line.events[0]!)?.instruction
@@ -2678,7 +2679,7 @@ function groupedBands(
 }
 
 /**
- * まとめた帯の、対象の言い方（「敵エリア」「敵3体」「敵2体と味方2体」「敵全員」「敵全員と味方2体」「全員」）。敵か味方かは、
+ * まとめた帯の、対象の言い方（「敵エリアの敵2体」「敵3体」「敵2体と味方2体」「敵全員」「敵全員と味方2体」「全員」）。敵か味方かは、
  * カードの支配者で決定する。倒れて場を離れたユニットは、ログが名指ししているカード（`namedInLog`）から取得する。
  *
  * `unitsOnSquares` は、まとめた最初の命令を実行する前に、スクエアにいたユニットの数（`log.ts`）。その側の数と同じだけに
@@ -2691,17 +2692,20 @@ function groupSubject(
   area: SquareIndex | undefined,
   unitsOnSquares: Readonly<Record<Player, number>> | undefined,
 ): string {
-  if (area !== undefined) return areaLabel(board.viewer, area)
   const known = namableInstances(board)
   const sides = (['敵', '味方'] as const).flatMap((side) => {
     const own = (controller: Player): boolean => (controller === board.viewer) === (side === '味方')
     const hit = cards.filter((card) => known.some((unit) => unit.id === card && own(unit.controller))).length
-    const present = unitsOnSquares?.[side === '味方' ? board.viewer : PLAYERS.find((player) => player !== board.viewer)!]
+    // エリアを選んだ時は「全員」と言わない。`unitsOnSquares` は盤面全体の数なので、そのエリアの全員かどうかは判断できない。
+    const present = area !== undefined ? undefined : unitsOnSquares?.[side === '味方' ? board.viewer : PLAYERS.find((player) => player !== board.viewer)!]
     return hit === 0 ? [] : [{ side, hit, all: hit === present }]
   })
-  if (sides.length === 0) return `${cards.length}体`
+  // エリアを選んだ時も、及んだユニットを言う。エリアの呼び名だけにすると、「敵エリアを破壊した」のようにエリアそのものに
+  // 起きたように読める。
+  const where = area !== undefined ? `${areaLabel(board.viewer, area)}の` : ''
+  if (sides.length === 0) return `${where}${cards.length}体`
   if (sides.length === 2 && sides.every(({ all }) => all)) return '全員'
-  return sides.map(({ side, hit, all }) => (all ? `${side}全員` : `${side}${hit}体`)).join('と')
+  return where + sides.map(({ side, hit, all }) => (all ? `${side}全員` : `${side}${hit}体`)).join('と')
 }
 
 function groupedText(

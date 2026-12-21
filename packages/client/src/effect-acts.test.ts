@@ -160,9 +160,47 @@ describe('1 体ずつか、まとめてか', () => {
       (b) => unitDamaged(b, ME, ENEMY_B.id, 1000),
     )
 
-    expect(bandsAt(timeline, 1000).at(-1)).toBe('敵エリアに1000ダメージ')
+    expect(bandsAt(timeline, 1000).at(-1)).toBe('敵エリアの敵2体に1000ダメージ')
     expect(animationAt(timeline, 1000).act?.act).toMatchObject({ result: { kind: 'ダメージ', hits: [{ card: ENEMY_A.id }, { card: ENEMY_B.id }] } })
     expect(actAt(timeline, 1900)).toBeUndefined()
+  })
+
+  describe('エリアを選んだ効果は、エリアの後に、及んだユニットを敵・味方の数で言う', () => {
+    it('破壊は「敵エリアの敵2体を破壊した」と言い、エリアそのものを破壊したようには言わない', () => {
+      const { timeline } = resolving(
+        duel(),
+        play,
+        (b) => effectChose(b, ME, { areaRow: 2 }),
+        (b) => unitDestroyed(b, ME, ENEMY_A.id),
+        (b) => unitDestroyed(b, ME, ENEMY_B.id),
+      )
+
+      expect(bandsAt(timeline, 1000).at(-1)).toBe('敵エリアの敵2体を破壊した')
+    })
+
+    // 総合ルール 第2部 第21章 8-2。数は盤面全体のスクエアにいたユニットの数なので、そのエリアの全員だったかは判断できない。
+    it('敵の全部に及んでも「敵全員」と言わない', () => {
+      const damage = (card: string) => counted((b) => unitDamaged(b, ME, card, 500))
+      const { timeline } = resolving(duel(), play, (b) => effectChose(b, ME, { areaRow: 2 }), damage(ENEMY_A.id), damage(ENEMY_B.id))
+
+      expect(bandsAt(timeline, 1000).at(-1)).toBe('敵エリアの敵2体に500ダメージ')
+    })
+
+    it('両方の側に及んだ時は「中央エリアの敵2体と味方1体」と並べ、両方の全部でも「全員」と言わない', () => {
+      // 中央エリア（1 行目）に、敵 2 体と自分のユニット 1 体を置く。
+      const board = duel()
+      const central = { ...board, squares: board.squares.map((cards, at) => (at === 3 ? [ENEMY_A] : at === 4 ? [OWN] : at === 5 ? [ENEMY_B] : [1, 6, 7].includes(at) ? [] : cards)) }
+      const { timeline } = resolving(
+        central,
+        play,
+        (b) => effectChose(b, ME, { areaRow: 1 }),
+        counted((b) => unitDamaged(b, ME, ENEMY_A.id, 1000)),
+        counted((b) => unitDamaged(b, ME, OWN.id, 1000)),
+        counted((b) => unitDamaged(b, ME, ENEMY_B.id, 1000)),
+      )
+
+      expect(bandsAt(timeline, 1000).at(-1)).toBe('中央エリアの敵2体と味方1体に1000ダメージ')
+    })
   })
 
   // 総合ルール 第2部 第21章 8-2。「敵」「味方」は、スクエアにいるユニットである。
@@ -521,7 +559,7 @@ describe('操作ログと、見る人に届いていない情報（#95）', () =
     )
     // まとめの行を見出しにして、その下に 1 体ずつの行を、新しい行が上の順に並べる。
     const logged = logLines(boards.at(-1)!).map(({ text }) => text)
-    expect(logged.slice(0, 3)).toEqual(['敵エリアに1000ダメージ', 'テスト・敵Bに1000ダメージ', 'テスト・敵Aに1000ダメージ'])
+    expect(logged.slice(0, 3)).toEqual(['敵エリアの敵2体に1000ダメージ', 'テスト・敵Bに1000ダメージ', 'テスト・敵Aに1000ダメージ'])
     expect(logged).not.toContain('敵エリアを選択した')
     // 帯を見せた時に、まとめの行と 1 体ずつの行がそろって出力される。
     const shownLog = logLines(animationAt(timeline, 1000).board!).map(({ text }) => text)
@@ -617,8 +655,8 @@ describe('結果の帯の分け方と、帯より先に進めない盤面', () =
       (b) => unitDamaged(b, ME, ENEMY_B.id, 1000),
     )
 
-    expect(bandsAt(timeline, 1000).at(-1)).toBe('味方エリアに500ダメージ')
-    expect(bandsAt(timeline, 1900).at(-1)).toBe('敵エリアに1000ダメージ')
+    expect(bandsAt(timeline, 1000).at(-1)).toBe('味方エリアの味方1体に500ダメージ')
+    expect(bandsAt(timeline, 1900).at(-1)).toBe('敵エリアの敵2体に1000ダメージ')
   })
 
   it('後で 1 体を選んでも、それより前に選ばずに及んだ効果のまとめ方は変化しない', () => {
