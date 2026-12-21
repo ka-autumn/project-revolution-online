@@ -6,7 +6,10 @@ import { setupFor } from '../deck-evaluation/duel.js'
 import type { Match } from '../deck-evaluation/input.js'
 import type { Step } from '../deck-evaluation/scenes.js'
 import type { Location } from './bundle.js'
+import { rememberAtChoice } from './choice-shuffle.js'
+import type { ChoiceShuffle } from './choice-shuffle.js'
 import { rememberFaces, rememberPositions, sampleHiddenCards } from './hidden-cards.js'
+import type { SearchOptions } from './library-search.js'
 
 export interface BranchRequest {
   readonly match: Match
@@ -29,6 +32,8 @@ function requireAnswer(choice: WireChoice, index: ChoiceAnswer | undefined) {
 function traceChoice(state: DuelState, step: Step, viewer: Player, target: number, known?: Set<CardId>) {
   const answers: ChoiceAnswer[] = []
   const observations = []
+  const shuffles: ChoiceShuffle[] = []
+  let before = state
   let index = 0
   for (;;) {
     const progress = applyWithAnswers(state, step.action, answers)
@@ -37,14 +42,17 @@ function traceChoice(state: DuelState, step: Step, viewer: Player, target: numbe
     if (choice.player === viewer) {
       observations.push({ choice, board: visibleBoard(board, viewer) })
       if (known) {
-        rememberPositions(known, viewer, state, board, progress.eventBreaks)
-        rememberFaces(known, board, viewer)
+        rememberPositions(known, viewer, before, board, progress.eventBreaks, { shuffles })
+        before = board
+        const visible = new Set<CardId>()
+        rememberFaces(visible, board, viewer)
         // 山札から選ぶときに見えるのは中身だけで、並びは分からない（ADR-0042）。
         if (choice.purpose !== '山札から選ぶ') {
-          for (const shown of choice.shown ?? []) known.add(shown.instance.id)
+          for (const shown of choice.shown ?? []) visible.add(shown.instance.id)
         }
+        for (const id of visible) rememberAtChoice(known, shuffles, id)
       }
-      if (index++ === target) return { answers, observations, choice }
+      if (index++ === target) return { answers, observations, choice, shuffles }
     } else {
       observations.push({ player: choice.player, purpose: choice.purpose })
     }
@@ -57,6 +65,7 @@ export function restoreBranch(supply: CardSupply, request: BranchRequest) {
   const { first, initial } = setupFor(match, supply)
   const viewer: Player = first === match.seat ? '先攻' : '後攻'
   const known = new Set<CardId>()
+  const searches: SearchOptions = new Map()
   const actionsTaken = location.step - 1
   const step = steps[actionsTaken]
   if (!step || actionsTaken >= match.maxActions) throw new Error('場面に対応する手がありません')
@@ -64,12 +73,12 @@ export function restoreBranch(supply: CardSupply, request: BranchRequest) {
   for (const prior of steps.slice(0, actionsTaken)) {
     const progress = applyWithAnswers(state, prior.action, prior.answers)
     if (progress.kind !== '進んだ') throw new Error('場面より前の回答が不足しています')
-    rememberPositions(known, viewer, state, progress.state, progress.eventBreaks)
+    rememberPositions(known, viewer, state, progress.state, progress.eventBreaks, { step: prior, searches })
     state = progress.state
   }
   if (state.result) throw new Error('既に決着した試合です')
   const actions = state.turn.priority === viewer ? legalActions(state) : undefined
-  const position = { match, first, viewer, known, state, actions, actionsTaken, view: visibleBoard(state, viewer) }
+  const position = { match, first, viewer, known, searches, state, actions, actionsTaken, view: visibleBoard(state, viewer) }
   const { action } = step
   if (location.choice === undefined) {
     const proposed = actions?.[alternative]
@@ -78,15 +87,15 @@ export function restoreBranch(supply: CardSupply, request: BranchRequest) {
     }
     return {
       ...position, original: { action, answers: [] }, proposed: { action: proposed, answers: [] },
-      choiceIndex: undefined, observations: [],
+      choiceIndex: undefined, observations: [], shuffles: [],
     }
   }
-  const { answers, observations, choice } = traceChoice(state, step, viewer, location.choice, known)
+  const { answers, observations, choice, shuffles } = traceChoice(state, step, viewer, location.choice, known)
   const prior = requireAnswer(choice, step.answers[answers.length])
   const replacement = requireAnswer(choice, alternative === choice.candidates.length ? '選ばない' : alternative)
   if (prior === replacement) throw new Error('元の回答と同じです')
   return {
-    ...position, choiceIndex: location.choice, observations,
+    ...position, choiceIndex: location.choice, observations, shuffles,
     original: { action, answers: [...answers, prior] },
     proposed: { action, answers: [...answers, replacement] },
   }
@@ -95,8 +104,8 @@ export function restoreBranch(supply: CardSupply, request: BranchRequest) {
 export type Branch = ReturnType<typeof restoreBranch>
 
 export function sampleBranch(branch: Branch, seed: number) {
-  const { known, viewer, original, proposed, choiceIndex } = branch
-  const state = sampleHiddenCards(branch.state, viewer, known, splitRandom(randomFromSeed(seed)))
+  const { known, searches, shuffles, viewer, original, proposed, choiceIndex } = branch
+  const state = sampleHiddenCards(branch.state, viewer, known, splitRandom(randomFromSeed(seed)), searches, shuffles)
   const actions = legalActions(state)
   if (!isDeepStrictEqual(visibleBoard(state, viewer), branch.view) ||
     (branch.actions && !isDeepStrictEqual(branch.actions, actions)) ||

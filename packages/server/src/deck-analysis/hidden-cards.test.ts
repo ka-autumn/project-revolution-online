@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cardIdsOf, defineUnit, emptyDuelState, instantiate, perspectiveOf, randomFromSeed } from '@revolution/engine'
+import { cardIdsOf, defineUnit, emptyDuelState, instantiate, perspectiveOf, randomFromSeed, shuffle } from '@revolution/engine'
 import type { DuelState, Player, RecordedEvent } from '@revolution/engine'
 import { rememberFaces, rememberPositions, sampleHiddenCards } from './hidden-cards.js'
 
@@ -51,6 +51,35 @@ describe('本人から見えない山札と相手の手札を混ぜ直す', () =
     expect(new Set(trials.map(({ random }) => random.state)).size).toBe(20)
   })
 
+  it('相手が探した2枚の候補が重なるときも、別々のカードを条件に合う位置へ置く', () => {
+    const state = boardOf('ABCD', 'abcd', 'ef')
+    const options = new Map([['e', new Set(['e', 'f'])], ['f', new Set(['f'])]])
+    for (let seed = 1; seed <= 20; seed++) {
+      const mixed = sampleHiddenCards(state, '先攻', new Set(), randomFromSeed(seed), options)
+      expect(mixed.zones.後攻.手札.map(({ id }) => id)).toEqual(['e', 'f'])
+      expect(cardIdsOf(mixed)).toEqual(cardIdsOf(state))
+    }
+    options.set('e', new Set(['f']))
+    expect(() => sampleHiddenCards(state, '先攻', new Set(), randomFromSeed(1), options)).toThrow('同時に再現できません')
+  })
+
+  // 総合ルール 第2部 第21章 3-5、ADR-0042
+  it('公開中のプランを混ぜて引いた場合も、行動前の位置と引いた順番を両立する', () => {
+    const state = boardOf('ABCD', 'abcd', 'ef')
+    const mixed = { input: [...'FABCD'], output: [...'FBACD'], observed: new Set(['F', 'B']) }
+    const rest = new Set<string>()
+    for (let seed = 1; seed <= 20; seed++) {
+      const trial = sampleHiddenCards(state, '先攻', new Set(['A']), randomFromSeed(seed), new Map(), [mixed])
+      const { プランゾーン, 山札 } = trial.zones.先攻
+      expect(プランゾーン[0]?.id).toBe('F')
+      expect(山札[0]?.id).toBe('A')
+      const after = shuffle([...プランゾーン, ...山札], trial.random).value.map(({ id }) => id)
+      expect(after.slice(0, 2)).toEqual(['F', 'B'])
+      rest.add(after.slice(2).join(','))
+    }
+    expect(rest.size).toBeGreaterThan(1)
+  })
+
   // 総合ルール 第2部 第21章 3-5、第3部 第19章 1、ADR-0041・ADR-0042
   it('見た相手の手札を保持する。シャッフルで位置が分からなくなったカードはそれ以降固定しない', () => {
     const initial = boardOf('ABCD', 'abcd', 'ef')
@@ -66,7 +95,10 @@ describe('本人から見えない山札と相手の手札を混ぜ直す', () =
     }]
     const known = new Set(['a', 'd', 'A'])
     const shuffled = { ...initial, log }
-    rememberPositions(known, '先攻', initial, { ...boardOf('ABCD', 'bcd', 'aef'), log }, [shuffled])
+    const step = { action: { kind: '優先権を放棄する' as const }, answers: [] }
+    rememberPositions(known, '先攻', initial, { ...boardOf('ABCD', 'bcd', 'aef'), log }, [shuffled], {
+      step, searches: new Map(),
+    })
     expect([...known].sort()).toEqual(['A', 'B', 'E', 'F', 'e', 'f'])
   })
 })
