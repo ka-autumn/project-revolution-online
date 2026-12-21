@@ -2,10 +2,12 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { defineUnit, emptyDuelState } from '@revolution/engine'
+import { defineStrategy, defineUnit, emptyDuelState, instantiate } from '@revolution/engine'
+import type { DuelState, WireChoice } from '@revolution/engine'
 import type { CardSupply } from '../deck.js'
 import type { Match } from '../deck-evaluation/input.js'
 import type { Finished } from '../deck-evaluation/summary.js'
+import { choiceOf } from '../deck-evaluation/scenes.js'
 import type { Scene } from '../deck-evaluation/scenes.js'
 import { buildBundle } from './bundle.js'
 import { saveBundle, verifyFiles } from './files.js'
@@ -51,6 +53,71 @@ const win: Finished = {
 }
 
 describe('分析を依頼する束', () => {
+  it('勝敗の区分と本人の放棄を残し、同じ手の解決後や次の手の結果を判断の材料から外す', () => {
+    const markers = [
+      { reason: 'ほかの合法手がある放棄', step: scene.step, before: counts, after: counts },
+      { reason: '山札の減少', step: scene.step, before: counts, after: { ...counts, library: 32 } },
+      { reason: 'スマッシュ差の変化', step: scene.step + 4, before: counts, after: { ...counts, smashGap: 1 } },
+    ]
+    const withResults = buildBundle(supply, [{ ...loss, scenes: [{ ...scene, markers }] }, win])
+    const withoutResults = buildBundle(supply, [loss, win])
+    expect(withResults.files).toEqual(withoutResults.files)
+    expect(withResults.decisions.map(({ scene }) => scene.reasons)).toEqual([['ほかの合法手がある放棄'], [], [], []])
+    expect(withResults.decisions.map(({ scene }) => scene.outcome)).toEqual(['負け', '負け', '負け', '勝ち'])
+  })
+
+  // 総合ルール 第2部 第21章 2-2・4-3・5-2・7-3・12-2、第3部 第19章 1
+  it('本人に見える捨札の候補と希望の発生源だけを回答時の識別子に対応付ける', () => {
+    const initial = emptyDuelState()
+    const card = (id: string) => instantiate({
+      id, owner: '後攻', card: defineUnit({ name: `名前${id}`, level: 1, bp: 1000, sp: 1000 }),
+    })
+    const targets = Array.from({ length: 9 }, (_, i) => card(`候補${i}`))
+    const state: DuelState = {
+      ...initial,
+      zones: {
+        ...initial.zones,
+        後攻: {
+          ...initial.zones.後攻, 手札: [card('相手手札')], 山札: [card('山札')],
+          捨札: [...targets, card('対象外')], スマッシュゾーン: [card('表側'), card('裏側')],
+        },
+      },
+      smashJudgments: [{
+        player: '後攻', step: '希望ステップ', repeats: 1, round: 1, faceUp: '表側',
+        heldBank: [], heldTriggered: [], startedAt: 0,
+      }],
+    }
+    const request: WireChoice = {
+      player: '先攻', purpose: '効果の対象', source: '表側', mayDecline: true,
+      candidates: targets.map(({ id }) => ({ kind: '見えている', card: id })),
+      mayGoBack: false, mayCancel: false, answered: 0,
+    }
+    const followUp: WireChoice = {
+      ...request, source: '解決中', candidates: [{ kind: '確認' }],
+      may: { action: '手札に加える', targets: ['候補6'] },
+    }
+    const resolving = instantiate({
+      id: '解決中', owner: '先攻', card: defineStrategy({ name: '名前解決中', level: 1 }),
+    })
+    const choices = [
+      choiceOf(state, request, 6),
+      choiceOf({ ...state, resolveZone: [resolving] }, followUp, '選ばない'),
+    ]
+    const { files } = buildBundle(supply, [{ ...loss, scenes: [{ ...scene, choices }] }])
+    const [action, response, confirmation] = files['scenes.jsonl'].trim().split('\n').map((line) => JSON.parse(line))
+    expect(action.board.references).toBeUndefined()
+    expect(response.board.references).toEqual([
+      ...targets.map(({ id }) => ({ id, name: `名前${id}`, zone: '捨札' })),
+      { id: '表側', name: '名前表側', zone: 'スマッシュゾーン' },
+    ])
+    expect(response.board.後攻).toMatchObject({ hand: 1, library: 1, smashes: 1 })
+    expect(confirmation.board.references).toEqual([
+      { id: '候補6', name: '名前候補6', zone: '捨札' },
+      { id: '解決中', name: '名前解決中', zone: 'リゾルブゾーン' },
+    ])
+    expect(files['scenes.jsonl']).not.toMatch(/名前相手手札|名前山札|名前裏側|名前対象外/u)
+  })
+
   it('本人の行動と各回答を別の番号で指し、相手の手で本人が選ぶ勝ち例とも対応する', () => {
     const bundle = buildBundle(supply, [loss, win])
     expect(bundle.decisions.map(({ location }) => location)).toEqual([

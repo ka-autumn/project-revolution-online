@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { actionViewOf, choiceViewOf } from '@revolution/cpu'
 import { applyWithAnswers, BATTLE_SPACE, legalActions, librarySize, perspectiveOf, smashesOf } from '@revolution/engine'
 import type {
-  CardInstance, ChoiceAnswer, DuelPerspective, DuelState, LegalAction, Player, VisibleCard, WireChoice,
+  CardId, CardInstance, ChoiceAnswer, DuelPerspective, DuelState, LegalAction, Player, VisibleCard, WireChoice, Zone,
 } from '@revolution/engine'
 
 export interface Step {
@@ -18,8 +18,41 @@ function visible(cards: readonly VisibleCard[]) {
   return cards.map((item) => item.kind === '見えている' ? cardOf(item.instance) : { orientation: item.orientation })
 }
 
-// 完全な盤面や CPU のデッキを受け取らない。山札の枚数と、手札のうち本人の分だけを記録する。
-function boardOf(view: DuelPerspective) {
+// 通常は枚数だけを載せるか省略するゾーンでも、候補や発生源になった表向きのカードは名前を添える。
+function referencesOf(view: DuelPerspective, choice: WireChoice) {
+  const ids = new Set<CardId>(choice.may?.targets)
+  if (choice.source !== undefined) ids.add(choice.source)
+  for (const candidate of choice.candidates) {
+    if (candidate.kind === '見えている') ids.add(candidate.card)
+    if (candidate.kind === '能力' && candidate.source !== undefined) ids.add(candidate.source)
+    if (candidate.kind === 'きっかけ') {
+      const { occasion } = candidate
+      if (occasion.kind === '侵入') ids.add(occasion.invader.card)
+      if (occasion.kind === '置かれた') ids.add(occasion.unit.card)
+      if (occasion.kind === 'スマッシュ') ids.add(occasion.smasher.card)
+      if (occasion.kind === '攻撃') {
+        ids.add(occasion.attacker.card)
+        ids.add(occasion.attacked.card)
+      }
+    }
+  }
+  const references: { id: CardId; name: string; zone: Zone }[] = []
+  function include({ id, card }: CardInstance, zone: Zone) {
+    if (ids.has(id)) references.push({ id, name: card.name, zone })
+  }
+  for (const player of ['先攻', '後攻'] as const) {
+    for (const zone of ['捨札', 'スマッシュゾーン', 'リムーブゾーン', 'パートナーゾーン'] as const) {
+      for (const item of view.zones[player][zone]) {
+        if (item.kind === '見えている') include(item.instance, zone)
+      }
+    }
+  }
+  for (const card of view.resolveZone) include(card, 'リゾルブゾーン')
+  return references
+}
+
+// 完全な盤面や CPU のデッキを受け取らない。手札は本人の分だけを記録する。
+function boardOf(view: DuelPerspective, choice?: WireChoice) {
   const side = (player: Player) => {
     const zones = view.zones[player]
     return {
@@ -35,14 +68,18 @@ function boardOf(view: DuelPerspective) {
     const effective = view.effective.find(({ card }) => card === unit.id)
     return { ...cardOf(unit), square: BATTLE_SPACE[index], bp: effective?.bp, sp: effective?.sp }
   }))
-  return { viewer: view.viewer, turn: view.turn, 先攻: side('先攻'), 後攻: side('後攻'), units }
+  const references = choice ? referencesOf(view, choice) : []
+  return {
+    viewer: view.viewer, turn: view.turn, 先攻: side('先攻'), 後攻: side('後攻'), units,
+    ...(references.length ? { references } : {}),
+  }
 }
 
-function choiceOf(state: DuelState, request: WireChoice, answer: ChoiceAnswer) {
+export function choiceOf(state: DuelState, request: WireChoice, answer: ChoiceAnswer) {
   const { choice, perspective } = choiceViewOf(state, request)
   const shown = choice.shown?.map(({ instance, candidate }) => ({ id: instance.id, name: instance.card.name, candidate }))
   return {
-    board: boardOf(perspective), purpose: choice.purpose, source: choice.source, may: choice.may,
+    board: boardOf(perspective, choice), purpose: choice.purpose, source: choice.source, may: choice.may,
     candidates: choice.candidates, mayDecline: choice.mayDecline, shown, answer,
   }
 }
