@@ -220,6 +220,12 @@ Git 管理外の `temp/deck-evaluation/` に置き、公開しない。束の親
 | `cards.json` | 入れ替え候補のキー、名前、効果の文など |
 | `proposal.schema.json` | 提案の JSON 配列の書式 |
 
+`outcome` は勝ち例と負け例の比較に使う。スマッシュ差の変化や山札の減少は見直す場面の選定にだけ使い、
+各行の `reasons` には、その時点でほかの合法手もあったのに優先権を放棄した場合だけ記す。
+候補や発生源を指す識別子は、同じ行の `board` と `shown` でカード名と照合できる。
+捨札や表向きのスマッシュなど、通常の盤面の記載から省いたカードのうち、本人に見えた該当分は
+`board.references` に名前とゾーンを載せる。
+
 ### 2. 分析を依頼する
 
 例　「`temp/deck-evaluation/bundle-XXXXXX/bundle/` の資料だけを読み、`prompt.md` に沿って

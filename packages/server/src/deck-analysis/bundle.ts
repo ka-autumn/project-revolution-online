@@ -20,6 +20,7 @@ const prompt = `# デッキと手筋の検討
   根拠にした場面番号を evidence_scene_ids に並べてください。場面がない場合は空の配列にします。
 - 手筋案は kind を play とし、scenes.jsonl から scene_id を 1 つ指定します。
   行動と、効果の途中で本人が選ぶ回答には別々の番号があります。
+  候補や発生源のカード名はその行の board（捨札や表向きのスマッシュなどは references）と shown で確認できます。
   同じ行の candidates から selected 以外の文字列を 1 つ、番号を含めてそのまま instead に転記してください。
 - どちらも reason に観察したことと予想を分けて記載してください。勝敗は検討例の区分です。
   手を選ぶ根拠はその時点で本人に見えた情報に限ります。採用の判断は人が行います。
@@ -68,10 +69,11 @@ function describeDecision(example: Example, sceneId: string, choiceIndex?: numbe
   const answer = choice?.answer ?? example.candidates.findIndex((action) => isDeepStrictEqual(action, example.action))
   const selected = answer === '選ばない' ? answer : candidates[answer] ?? null
   if (selected === null && (choice || example.action)) throw new Error('記録の手と候補が一致しません')
-  // 後の回答で初めて見えるカードや、手を選んだ後のログは、判断時点の資料に含めない。
+  // 場面を選ぶための記録には解決後の変化もある。ほかの手を選べたかは当時の合法手だけから求める。
+  const passed = !choice && example.action?.kind === '優先権を放棄する' && candidates.length > 1
   const scene = {
     scene_id: sceneId, variant: example.variant, opponent: example.opponent, outcome: example.outcome,
-    reasons: example.markers.map(({ reason }) => reason), board: choice?.board ?? example.board,
+    reasons: passed ? ['ほかの合法手がある放棄'] : [], board: choice?.board ?? example.board,
     purpose: choice?.purpose ?? '行動', source: choice?.source, may: choice?.may, shown: choice?.shown,
     candidates, selected,
   }
