@@ -2077,6 +2077,8 @@ body {
   .procedure { grid-area: proc; padding: 0 0.6rem; font-size: 0.7rem; }
   /* バトルの手順の帯は、ステップだけにする。場所は、拡大した枠と、光っているスクエアで分かる */
   .procedure__place { display: none; }
+  /* スマッシュ判定の手順の帯は、「のダメージ」を外す。かなが全角の幅の字体では、「考え中…」を続けると 375px に収まらない */
+  .procedure__damage { display: none; }
 
   /*
    * 盤面は PC の形のまま、画面の幅に合わせて縮める（縮める率は --board-zoom。モックでは JS が
