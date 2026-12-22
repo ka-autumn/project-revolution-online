@@ -2079,6 +2079,8 @@ body {
   .procedure__place { display: none; }
   /* スマッシュ判定の手順の帯は、「のダメージ」を外す。かなが全角の幅の字体では、「考え中…」を続けると 375px に収まらない */
   .procedure__damage { display: none; }
+  /* 回復ステップの帯は、回復する量を外して「2 枚めくる」だけにする。量はステップの一覧とダメージの数値で分かる */
+  .procedure__recovered { display: none; }
 
   /*
    * 盤面は PC の形のまま、画面の幅に合わせて縮める（縮める率は --board-zoom。モックでは JS が

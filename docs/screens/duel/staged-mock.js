@@ -468,12 +468,12 @@ function hideSteps() {
 }
 
 // ---- スマッシュ判定 ----
-// 帯の文にカード名を入れない。スマートフォンでは「のダメージ」を外して、「相手・第1希望ステップ」にする（`.procedure__damage`）
+// 帯の文にカード名を入れない。スマートフォンでは「のダメージ」を外して、「相手・第1希望ステップ」にする（`.procedure__damage`）。回復ステップは回復する量も外して「2 枚めくる」だけにする（`.procedure__recovered`）
 // `step` は 0 が回復ステップ、1 が希望ステップ、2 が確定ステップ、3 が終了
 function showJudgment({ whose, rounds }, step, round = 0) {
   if (step === 3) showProcedure()
   else showProcedure('スマッシュ', step === 0
-    ? `${whose}<span class="procedure__damage">のダメージ</span>・回復ステップ<b class="procedure__count">${rounds * 1000} 回復 → ${rounds} 枚めくる</b>`
+    ? `${whose}<span class="procedure__damage">のダメージ</span>・回復ステップ<b class="procedure__count"><span class="procedure__recovered">${rounds * 1000} 回復 → </span>${rounds} 枚めくる</b>`
     : `${whose}<span class="procedure__damage">のダメージ</span>・第${round}${step === 1 ? '希望' : '確定'}ステップ<b class="procedure__count">${round}／${rounds} 枚目</b>`)
   const steps = [
     { text: `回復ステップ<b class="phases__recover">${rounds * 1000} 回復</b>`, side: '横いっぱい' },
