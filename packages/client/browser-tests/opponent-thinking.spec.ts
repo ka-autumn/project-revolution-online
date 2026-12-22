@@ -157,6 +157,37 @@ test('スマートフォンでスマッシュ判定の途中に相手を待つ�
   expect(await page.locator('.hand--自分').boundingBox()).toEqual(handBox)
 })
 
+// 回復ステップの後は、非アクティブプレイヤーが優先権を獲得する（総合ルール 第3部 第18章 1）。自分のターンに相手が
+// ダメージを受けた判定では、回復の直後に相手を待つ。かなを全角の幅で表示する字体（CI の Linux の字体）では、
+// 「7000 回復 → 7 枚めくる」のままだと「のダメージ」を外しても 409.3px になり、はみ出していた。
+test('スマートフォンで相手の回復ステップに相手を待つ時は、回復する量を外して「7 枚めくる」だけにした手順の帯に続けて「考え中」を表示し、帯が画面に収まる', async ({ browser }) => {
+  const { page, board } = await openDuel(browser, 375, 740)
+  const rival = board.viewer === '先攻' ? '後攻' : '先攻'
+  // 桁と枚数がいちばん長くなる 7000（7 枚めくる）で確かめる。
+  const before: WirePerspective = { ...mineOf(board), damage: { ...board.damage, [rival]: 7000 } }
+  await frozen(page, before)
+  const started = judgmentStarted(before, rival)
+  const waiting: WirePerspective = { ...started, turn: { ...started.turn, priority: rival } }
+  await page.evaluate((message) => window.deliver(message), { kind: '盤面', ...arrivalOf(before, waiting), actions: [] })
+  await page.clock.runFor(10_000)
+
+  const band = page.locator('.duel__center > .procedure--スマッシュ判定')
+  await expect(band).toHaveText(/^スマッシュ\s*相手・回復ステップ\s*7 枚めくる\s*考え中$/, { useInnerText: true })
+  await expectInsideViewport(page, band)
+})
+
+test('PC の回復ステップの手順の帯は、回復する量とめくる枚数の両方を表示する', async ({ browser }) => {
+  const { page, board } = await openDuel(browser, 1280, 800)
+  const rival = board.viewer === '先攻' ? '後攻' : '先攻'
+  const before: WirePerspective = { ...mineOf(board), damage: { ...board.damage, [rival]: 2000 } }
+  await frozen(page, before)
+  const started = judgmentStarted(before, rival)
+  await page.evaluate((message) => window.deliver(message), { kind: '盤面', ...arrivalOf(before, started), actions: [] })
+  await page.clock.runFor(10_000)
+
+  await expect(page.locator('.procedure--スマッシュ判定').first()).toHaveText(/相手のダメージ・回復ステップ\s*2000 回復 → 2 枚めくる/, { useInnerText: true })
+})
+
 /** 相手が優先権を持つ盤面（相手の操作を待つ）を届ける。新しいサーバと同じく、途中の盤面の並びを付ける。 */
 const opponentActing = (page: Page, perspective: WirePerspective): Promise<void> =>
   page.evaluate((message) => window.deliver(message), { kind: '盤面', perspective, phaseBreaks: [], eventBreaks: [], animateFrom: perspective.log.length, actions: [] })
