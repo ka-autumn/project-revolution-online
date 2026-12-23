@@ -192,6 +192,72 @@ JSON は `{ "id": "after", "name": "変更後", "cards": ["カードキー1", "�
 pnpm deck-evaluate --decks private/decks/src/index.ts --replay temp/deck-evaluation/run-XXXXXX/replays.jsonl
 ```
 
+## デッキと手筋の提案を検証する
+
+`pnpm deck-analyze` は、評価したデッキの改善案を人が判断するためのコマンドである。
+分析には手元の Codex や Claude Code を使う。コマンドから LLM の API を呼ぶ処理はない。
+
+### 1. 評価した記録から分析用の束を作成する
+
+```sh
+pnpm deck-analyze bundle --decks private/decks/src/index.ts --evaluation temp/deck-evaluation/run-XXXXXX
+```
+
+`--evaluation` は `deck-evaluate` が原本を保存したフォルダ。`--replay <replays.jsonl>` で原本を直接指定してもよい。
+同じ版のコードと供給モジュールで手順を再生し、決着を照合する。入れるカードを絞る場合は
+`--candidates temp/keys.json` でカードキーの JSON 配列を指定する。省略時は適用中のリストで
+禁止されたカードを除く全候補を使う。枚数やスターの上限は、外すカードも反映して検査する。
+
+**分析に渡すのは表示された `bundle/` の中だけ。** カード名・効果の文を含む。束、原本、提案、結果は
+Git 管理外の `temp/deck-evaluation/` に置き、公開しない。束の親フォルダにある `mapping.json` は
+場面番号と原本の試合・手・回答を対応させる検証用のファイルである。
+
+| 束のファイル | 用途 |
+| --- | --- |
+| `prompt.md` | 分析を依頼する文面 |
+| `summary.json` | 元のデッキのキー別枚数、勝率と区間、敗戦と比較する勝ち例の場面番号 |
+| `scenes.jsonl` | 1 行につき本人の判断 1 回。`scene_id` はこの束の中で行動や個々の回答を指す番号 |
+| `cards.json` | 入れ替え候補のキー、名前、効果の文など |
+| `proposal.schema.json` | 提案の JSON 配列の書式 |
+
+`outcome` は勝ち例と負け例の比較に使う。スマッシュ差の変化や山札の減少は見直す場面の選定にだけ使い、
+各行の `reasons` には、その時点でほかの合法手もあったのに優先権を放棄した場合だけ記す。
+候補や発生源を指す識別子は、同じ行の `board` と `shown` でカード名と照合できる。
+捨札や表向きのスマッシュなど、通常の盤面の記載から省いたカードのうち、本人に見えた該当分は
+`board.references` に名前とゾーンを載せる。
+
+### 2. 分析を依頼する
+
+例　「`temp/deck-evaluation/bundle-XXXXXX/bundle/` の資料だけを読み、`prompt.md` に沿って
+`temp/deck-evaluation/bundle-XXXXXX/proposals.json` に提案を保存してください。」
+
+以下は架空の例。`out` は元のデッキから外すキー、`in` は候補から入れるキーで、どちらも枚数分並べる。
+各案は独立に、元のデッキのキーが現れる順に対応する位置で置き換える。入れるほうが多ければ末尾に追加する。
+`instead` は指定した行の `candidates` から `selected` 以外の文字列をそのまま転記する。
+相手の行動中に本人が選んだ回答も対象になる。
+
+```json
+[
+  { "kind": "deck", "out": ["鳥1"], "in": ["鳥2"], "reason": "序盤に使えるカードを増やす", "evidence_scene_ids": ["S000001"] },
+  { "kind": "play", "scene_id": "S000001", "instead": "1 プランする", "reason": "優先権を放棄する前にプランを試す" }
+]
+```
+
+### 3. 提案と元のデッキを比較する
+
+```sh
+pnpm deck-analyze verify --decks private/decks/src/index.ts --bundle temp/deck-evaluation/bundle-XXXXXX/bundle --proposals temp/deck-evaluation/bundle-XXXXXX/proposals.json
+```
+
+原本から束と対応表を再現して一致を検査する。提案は JSON として読み、書式、カードキー、構築戦の規定、
+禁止／制限、場面番号、合法手を検査する。不正な提案だけを理由付きで除外し、提案の文は実行しない。
+手筋の案はこの時点では合法手の検査まで行う。
+
+デッキ案は `--after` と同じ方法で、相手ごとに元と入れ替え後を既定で各 200 戦（200 組）比較する。
+シードは `--seeds` で変更できる（既定 `1..100`）。結果は実行ごとの `verify-XXXXXX/` に
+`proposals.md`（提案と比較表）、`results.json`（集計）、`deck-番号/replays.jsonl`（比較の原本）として保存する。
+勝率の分母は勝ち＋負け。決着がない場合、勝率と区間は未算出。各構成の区間は勝率差の区間とは異なる。
+
 ## デプロイ
 
 画面は Vercel で配信し、対戦サーバは常駐する 1 台のマシンに置く（ADR-0013、ADR-0014、
