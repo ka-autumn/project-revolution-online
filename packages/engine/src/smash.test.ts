@@ -596,6 +596,61 @@ describe('確定ステップ', () => {
     })
   })
 
+  /** 確定ステップで裏返したことの記録だけを、積まれた順に取り出す（#467）。 */
+  function confirmations(state: DuelState): readonly DuelEvent[] {
+    return state.log.flatMap(({ event }) => (event.kind === '確定ステップで裏返した' ? [event] : []))
+  }
+
+  // 総合ルール 第3部 第20章 1。スマッシュが確定するのはここなので、ログを読んで分かるようにする。
+  it('裏返したカードの名前と、裏返した後のスマッシュの数が残る', () => {
+    const confirmed = endStep(endStep(withSmashes(smashedFromCenter(), 3)))
+
+    expect(confirmations(confirmed)).toEqual([
+      { kind: '確定ステップで裏返した', player: '後攻', name: vanilla.name, smashes: 4 },
+    ])
+  })
+
+  // 総合ルール 第3部 第20章 1。ステップの見出しのすぐ後に並ぶ。
+  it('裏返した記録は、確定ステップの見出しの直後に積まれる', () => {
+    const confirmed = endStep(endStep(smashedFromCenter()))
+    const kinds = confirmed.log.map(({ event }) => event.kind)
+
+    expect(kinds.slice(-2)).toEqual(['スマッシュ判定のステップが変わった', '確定ステップで裏返した'])
+  })
+
+  // 総合ルール 第3部 第20章 1。表向きのカードがスマッシュゾーンを離れていれば、裏返すカードが無く、
+  // スマッシュは増えない。
+  it('裏返すカードが無ければ、名前を持たず、その時点のスマッシュの数が残る', () => {
+    const hopeStep = endStep(withSmashes(smashedFromCenter(), 5))
+    const placed = hopeStep.smashJudgments.at(-1)?.faceUp
+    const zone = cardsIn(hopeStep, '後攻', 'スマッシュゾーン')
+    // 希望の効果で、表向きのカードが捨札へ置かれたものとする。
+    const left = putInZone(
+      putInZone(hopeStep, '後攻', 'スマッシュゾーン', zone.filter((card) => card.id !== placed)),
+      '後攻',
+      '捨札',
+      zone.filter((card) => card.id === placed),
+    )
+
+    const confirmed = endStep(left)
+
+    expect(stepOf(confirmed)).toBe('確定ステップ')
+    expect(confirmations(confirmed)).toEqual([
+      { kind: '確定ステップで裏返した', player: '後攻', name: undefined, smashes: 5 },
+    ])
+  })
+
+  // 総合ルール 第3部 第17章 3・第20章 1。確定ステップごとに 1 件ずつ残る。
+  it('繰り返す判定では、確定ステップごとに 1 件ずつ残る', () => {
+    let current = withSmashes(smashedFromEnemyArea(sp1500), 2)
+    while (current.smashJudgments.length > 0) current = endStep(current)
+
+    expect(confirmations(current)).toEqual([
+      { kind: '確定ステップで裏返した', player: '後攻', name: vanilla.name, smashes: 3 },
+      { kind: '確定ステップで裏返した', player: '後攻', name: vanilla.name, smashes: 4 },
+    ])
+  })
+
   /** 後攻のスマッシュゾーンにカードを `count` 枚置いた盤面。 */
   function withSmashes(state: DuelState, count: number): DuelState {
     return putInZone(

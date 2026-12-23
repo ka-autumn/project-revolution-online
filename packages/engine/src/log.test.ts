@@ -1038,6 +1038,20 @@ describe('視点ごとの落とし方', () => {
     expect(seen(state, '先攻')).toEqual([event])
   })
 
+  /**
+   * 確定ステップで裏返したカードは、希望ステップで表向きに置いた時に両方のプレイヤーへ公開
+   * 済みである（総合ルール 第3部 第19章 1・第20章 1、#467）。名前を焼き込んで持ち、カードを
+   * 名指ししないので、どちらから見ても同じものが残る。
+   */
+  it('確定ステップで裏返した記録は、どちらから見ても同じものが残る', () => {
+    const event: DuelEvent = { kind: '確定ステップで裏返した', player: '後攻', name: 'テスト・バニラ', smashes: 4 }
+
+    const state = logged(event)
+
+    expect(seen(state, '先攻')).toEqual([event])
+    expect(seen(state, '後攻')).toEqual([event])
+  })
+
   // #157。ドローフェイズで引いたカードは、引いた本人からは見えるが相手からは見えない。
   it('ドローフェイズで引いたカードも落ちる', () => {
     const event: DuelEvent = { kind: 'カードを引いた', player: '後攻', card: hidden.id }
