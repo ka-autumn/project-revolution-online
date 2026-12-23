@@ -86,7 +86,7 @@ export function cardRevealed(board: WirePerspective, card: WireCardInstance, tra
 /**
  * 裏返した盤面のログの形式。`新しいサーバ` は、ステップの見出しの後に裏返した行（#467）が続く。`古いサーバ` は
  * 見出しだけ。`知らない種類` は、見出しの後に、この画面が知らない種類のできごとが続く。古い画面が新しいサーバから
- * 裏返した行を受け取った時と同じ形になる。
+ * 裏返した行を受け取った時と同じ形式になる。
  */
 export type FlippedLog = '新しいサーバ' | '古いサーバ' | '知らない種類'
 
@@ -99,8 +99,11 @@ export function cardFlipped(board: WirePerspective, shape: FlippedLog = '新し�
     card === flipping && card.kind === '見えている' ? facedown(card.trackingId!) : card,
   )
   const name = flipping?.kind === '見えている' ? flipping.instance.card.name : undefined
+  // 待機中の判定が表向きに置いたカードは、まだスマッシュではない（総合ルール 第2部 第21章 7-2。エンジンの `smashesOf`）。
+  const waiting = board.smashJudgments.slice(0, -1).map((each) => each.faceUp)
+  const smashes = cards.filter((card) => card.kind !== '見えている' || !waiting.includes(card.instance.id)).length
   const confirmed = {
-    新しいサーバ: [{ kind: '確定ステップで裏返した', player, name, smashes: cards.length } as const],
+    新しいサーバ: [{ kind: '確定ステップで裏返した', player, name, smashes } as const],
     古いサーバ: [],
     知らない種類: [{ kind: 'この画面が知らないできごと', player } as unknown as WireDuelEvent],
   }[shape]
