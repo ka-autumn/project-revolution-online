@@ -2,6 +2,7 @@ import type { Player, WireDuelEvent, WirePerspective } from '@revolution/engine'
 import { describe, expect, it } from 'vitest'
 
 import { arrivalOf, cardFlipped, cardRevealed, decided, facedown, judgmentEnded, judgmentStarted, smashed, withEvents } from './act-test-support.js'
+import type { FlippedLog } from './act-test-support.js'
 import { NO_TIMELINE, animationAt, receiveBoards, skipAnimations } from './animation-clock.js'
 import type { AnimationTimeline, BoardArrival } from './animation-clock.js'
 import { emptyBoard, instance, strategyFace } from './test-support.js'
@@ -270,6 +271,63 @@ describe('決着（総合ルール 第3部 第3章 1）', () => {
 
     expect([0, 150, 449].map((now) => animationAt(timeline, now).board?.result)).toEqual([undefined, undefined, undefined])
     expect(animationAt(timeline, 450)).toMatchObject({ caughtUp: true, headings: [], board: { result: { kind: '勝利', winner: '後攻' } } })
+  })
+
+  /**
+   * 裏返した行（#467）は、新しいサーバだけが送る。サーバと画面は別々に配られるので、どの組み合わせでも、裏返す動きの
+   * 時刻と盤面は変化しない。後ろに決着が続く時は、裏返す範囲が最後の範囲にならず、範囲の盤面を途中の盤面から選ぶ。
+   */
+  describe('裏返した行の、新旧のサーバと画面の組み合わせ', () => {
+    /** 7 枚目を裏返して決着する盤面が、1 つのメッセージで届いた並び。 */
+    function flippedAndDecided(shape: FlippedLog): AnimationTimeline {
+      const revealed = cardRevealed(judgmentStarted(duel({ 先攻: 2000 }), '先攻'), instance('めくった', '先攻'), 101)
+      const flipped = cardFlipped(revealed, shape)
+      return playing(revealed, [arrivalOf(revealed, flipped, decided(flipped, '先攻'))])
+    }
+    const smashZoneAt = (timeline: AnimationTimeline, now: number) => animationAt(timeline, now).board?.zones.先攻.スマッシュゾーン[0]?.kind
+
+    for (const shape of ['新しいサーバ', '古いサーバ'] as const) {
+      it(`${shape}の形では、0.15 秒置いて裏返り、裏返した盤面のまま決着に切り替わる（総合ルール 第3部 第20章 1）`, () => {
+        const timeline = flippedAndDecided(shape)
+
+        expect(actAt(timeline, 0)).toBe('裏返す')
+        expect(smashZoneAt(timeline, 149)).toBe('見えている')
+        expect(smashZoneAt(timeline, 150)).toBe('見えていない')
+        expect(animationAt(timeline, 449)).toMatchObject({ act: { act: { kind: '裏返す' } }, board: { result: undefined } })
+        expect(animationAt(timeline, 450)).toMatchObject({ caughtUp: true, board: { result: { winner: '後攻' } } })
+      })
+    }
+
+    /**
+     * 古い画面は、裏返した行を知らない種類として、裏返す範囲の外に置く。範囲の盤面に選べる途中の盤面が無いので、
+     * 裏返す間は前の盤面（表向き）のままになり、決着した盤面に切り替わる時に裏向きになる。例外にはならず、時刻も
+     * 変化しない。決着しない時は、裏返す範囲が最後の範囲になって最後の盤面を使うので、この違いは生じない。
+     */
+    it('古い画面が新しいサーバから受け取っても、例外にせず、同じ時刻で裏返して決着に切り替わる', () => {
+      const timeline = flippedAndDecided('知らない種類')
+
+      expect(actAt(timeline, 0)).toBe('裏返す')
+      expect(smashZoneAt(timeline, 449)).toBe('見えている')
+      expect(animationAt(timeline, 450)).toMatchObject({ caughtUp: true, board: { result: { winner: '後攻' } } })
+      expect(smashZoneAt(timeline, 450)).toBe('見えていない')
+    })
+
+    // 操作ログは表示している盤面から作成するので、カードが裏向きになった時に、裏返した行も出力される。
+    it('新しいサーバの形では、裏向きになった時に、裏返した行が操作ログに出力される', () => {
+      const timeline = flippedAndDecided('新しいサーバ')
+      const newest = (now: number) => logLines(animationAt(timeline, now).board!)[0]?.text
+
+      expect(newest(149)).toBe('テスト・めくったを希望ステップでめくった')
+      expect(newest(150)).toBe('テスト・めくったを裏返した。スマッシュが1になった')
+    })
+
+    it('古い画面が裏返した行を受け取ると、例外にせず、表示できないログの 1 行にする', () => {
+      const revealed = cardRevealed(judgmentStarted(duel({ 先攻: 2000 }), '先攻'), instance('めくった', '先攻'), 101)
+      const flipped = cardFlipped(revealed, '知らない種類')
+      const timeline = playing(revealed, [arrivalOf(revealed, flipped)])
+
+      expect(logLines(animationAt(timeline, 450).board!)[0]?.text).toBe('（表示できないログ）')
+    })
   })
 
   it('「希望」の効果で決着する時は、置いてから効果の帯と結果の帯を見せ終えて、決着した盤面に切り替える', () => {
