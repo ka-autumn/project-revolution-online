@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest'
 import type { DuelEvent, ToClient, WireChoice, WirePerspective } from '@revolution/engine'
 import { applyMessage, connecting, roomOf, screenPreferencesOf, sessionAfterLinkChange } from './session.js'
 import type { Session } from './session.js'
-import { emptyBoard, logged } from './test-support.js'
+import { effectBegun, unitDamaged, withEvents } from './act-test-support.js'
+import { emptyBoard, instance, logged, unitFace } from './test-support.js'
+import { boardView, logLines } from './view-model.js'
 
 /**
  * 届いたものを畳むところ（ADR-0010）。
  *
- * クライアントで確かめられるのはここまでである。**ルールの判断はいっさい持たない**ので、
+ * クライアントで確かめられるのはここまでである。ルールの判断はいっさい持たないので、
  * 「この盤面ならこの手が行える」を見ることはできないし、見てはならない。見るのは「届いたものが
  * どう画面に出る形になるか」だけである。
  */
@@ -83,7 +85,7 @@ describe('届いたものを畳む', () => {
   })
 
   /**
-   * **画面とサーバは別々に配られ、同時には入れ替わらない**（ADR-0013、ADR-0015）。サーバが古い
+   * 画面とサーバは別々に配られ、同時には入れ替わらない（ADR-0013、ADR-0015）。サーバが古い
    * 間、選べる禁止／制限リストは付いてこない。
    */
   it('選べる禁止／制限リストが届かなくても、ロビーにいる。選べるものが無いだけである', () => {
@@ -104,7 +106,7 @@ describe('届いたものを畳む', () => {
   })
 
   /**
-   * #175。**繋ぎ直す時に入り直す先である**（`connection.ts`）。合言葉を決めるのはサーバ
+   * #175。繋ぎ直す時に入り直す先である（`connection.ts`）。合言葉を決めるのはサーバ
    * （部屋を作った時）なので、届いたものから覚えるほかに知る手立てが無い。
    */
   it('いる部屋の合言葉が分かる', () => {
@@ -176,6 +178,22 @@ describe('届いたものを畳む', () => {
     expect(stage.opponentConnected).toBe(false)
   })
 
+  // 自分が繋ぎ直すと、サーバが入り直させた `席についた` と今の繋がりの後に、画面が送った `部屋に入る` の返事の
+  // `席についた` がもう一度届く。サーバは変化していない繋がりを送り直さない。
+  it('同じ部屋の同じ席に入り直しても、相手の繋がりは覚えている値のまま', () => {
+    const stage = fold(SEATED, { kind: '相手の繋がり', connected: false }, SEATED).stage
+    if (stage.kind !== '打っている') throw new Error('打っているはずだった')
+
+    expect(stage.opponentConnected).toBe(false)
+  })
+
+  it('別の部屋で席についた時は、相手は繋がっているものとして始まる', () => {
+    const stage = fold(SEATED, { kind: '相手の繋がり', connected: false }, { ...SEATED, room: 'べつのへや' } as ToClient).stage
+    if (stage.kind !== '打っている') throw new Error('打っているはずだった')
+
+    expect(stage.opponentConnected).toBe(true)
+  })
+
   /** 盤面が届いても消えない。繋がりは 1 つ前の行動についてのことではない。 */
   it('相手の繋がりは、盤面が届いても残る', () => {
     const stage = fold(SEATED, { kind: '相手の繋がり', connected: false }, {
@@ -236,6 +254,20 @@ describe('届いたものを畳む', () => {
     if (stage.kind !== '打っている') throw new Error('打っているはずだった')
 
     expect(stage.actions).toEqual([])
+  })
+
+  // #134。相手が選んでいることは、選ばないほうの盤面にだけ含まれる（`server` の `room.ts` の `boards`）。
+  it('相手が選んでいると知らされた盤面ではそれを覚え、含まれない盤面（古いサーバを含む）では忘れる', () => {
+    const told = fold(SEATED, { kind: '盤面', perspective: board(1), actions: [], passOutcome: undefined, opponentChoosing: true }).stage
+    const after = fold(
+      SEATED,
+      { kind: '盤面', perspective: board(1), actions: [], passOutcome: undefined, opponentChoosing: true },
+      { kind: '盤面', perspective: board(1), actions: [], passOutcome: undefined },
+    ).stage
+    if (told.kind !== '打っている' || after.kind !== '打っている') throw new Error('打っているはずだった')
+
+    expect(told.opponentChoosing).toBe(true)
+    expect(after.opponentChoosing).toBe(false)
   })
 
   it('選んでほしいと言われたら、候補を覚える', () => {
@@ -385,7 +417,7 @@ describe('名前を決める', () => {
     expect(session.refusal).toBeUndefined()
   })
 
-  /** 決まればロビーが届く。**次に何が届くかを決めるのはサーバである**（ADR-0010）。 */
+  /** 決まればロビーが届く。次に何が届くかを決めるのはサーバである（ADR-0010）。 */
   it('ロビーが届けば、そこから出る', () => {
     const session = fold({ kind: '名前を決めてほしい', current: undefined, reason: undefined }, {
       kind: 'ロビー',
@@ -654,5 +686,74 @@ describe('共有とレシピ', () => {
     )
 
     expect(after.stage).toEqual(before.stage)
+  })
+})
+
+/**
+ * 画面とサーバは別々にデプロイされ、同時には入れ替わらない（ADR-0013、ADR-0015）。新しいサーバと、それより前の画面の組み合わせ。
+ */
+describe('新しいサーバと古い画面の組み合わせ', () => {
+  /**
+   * #134。新しいサーバは、盤面のメッセージの直下に `opponentChoosing` を、ログの `命令を実行した` の中に `unitsOnSquares` を、
+   * その `instruction`（`向きを変える`）の中に `energy` を含める。それより前の画面（古い画面）は、どれも読まない。
+   *
+   * 古い画面のコードはこのリポジトリに残していないので、今の画面で、古い画面が読む所が変化しないことを確かめる。今の画面は、
+   * 古い画面が読む所をすべて同じように読み、そこに 3 つのプロパティを読む所を追加しただけである。3 つのプロパティを実際の位置に
+   * 含めたメッセージと、含めないメッセージ（古い画面が知っている形）とで、席・盤面の表示・操作ログの行が同じになるなら、
+   * プロパティが追加されたことで、プロパティを読まない処理（並びの比較や、できごとの丸ごとの比較など）が変化していない。
+   * 操作ログは、「全員」と言わない（敵 3 体のうち 2 体に及ぶ）まとめの行になる形にして、数を読む所の違いが出ないようにする。
+   */
+  it('新しいサーバが追加したプロパティを実際の位置に含めた盤面を、含めない盤面と同じように畳み、同じ表示と操作ログにする', () => {
+    const enemies = ['敵1', '敵2', '敵3'].map((id) => instance(id, '後攻', { card: unitFace(`テスト・${id}`) }))
+    const energies = ['エネルギー1', 'エネルギー2'].map((id) => instance(id, '先攻', { card: unitFace(`テスト・${id}`) }))
+    const empty = board(1)
+    const before: WirePerspective = {
+      ...empty,
+      squares: empty.squares.map((cards, at) => (at >= 6 ? [enemies[at - 6]!] : cards)),
+      zones: { ...empty.zones, 先攻: { ...empty.zones.先攻, エネルギーゾーン: energies.map((card) => ({ kind: '見えている' as const, instance: card })) } },
+    }
+    const begun = effectBegun(before, '先攻', undefined, 'プレイ')
+    const damaged = [enemies[0]!, enemies[1]!].reduce((current, enemy) => unitDamaged(current, '先攻', enemy.id, 500), begun)
+    const resolved = energies.reduce(
+      (current, energy) => withEvents(current, { kind: '命令を実行した', controller: '先攻', instruction: { kind: '向きを変える', card: energy.id, orientation: 'フリーズ' } }),
+      damaged,
+    )
+    // サーバが付けるのと同じ位置（ログの `命令を実行した` の中）に、実行する前にスクエアにいたユニットの数（ユニットの行）と、
+    // エネルギーだったこと（エネルギーの向きの行）を含める。
+    const counted: WirePerspective = {
+      ...resolved,
+      log: resolved.log.map((entry) => {
+        const { event } = entry
+        if (event.kind !== '命令を実行した') return entry
+        if (event.instruction.kind === 'ユニットにダメージを与える') return { ...entry, event: { ...event, unitsOnSquares: { 先攻: 0, 後攻: 3 } } }
+        if (event.instruction.kind === '向きを変える') return { ...entry, event: { ...event, instruction: { ...event.instruction, energy: true as const } } }
+        return entry
+      }),
+    }
+    const plain: ToClient = { kind: '盤面', perspective: resolved, actions: [], passOutcome: undefined }
+    const added = { kind: '盤面', perspective: counted, actions: [], passOutcome: undefined, opponentChoosing: true } as ToClient
+
+    // 効果の前の盤面に続けて届ける。新しく届いたできごと（`fresh`）も比べるためである。
+    const first: ToClient = { kind: '盤面', perspective: before, actions: [], passOutcome: undefined }
+    const [withAdded, withoutAdded] = [fold(SEATED, first, added).stage, fold(SEATED, first, plain).stage]
+    if (withAdded.kind !== '打っている' || withoutAdded.kind !== '打っている') throw new Error('打っているはずだった')
+    const { opponentChoosing: _told, board: addedBoard, fresh: addedFresh, ...addedRest } = withAdded
+    const { opponentChoosing: _none, board: plainBoard, fresh: plainFresh, ...plainRest } = withoutAdded
+    // 新しく届いたできごとは、追加したプロパティを除けば同じである。
+    const withoutAddedProperties = (entries: typeof addedFresh) =>
+      entries.map(({ event, ...entry }) => {
+        if (event.kind !== '命令を実行した') return { ...entry, event }
+        const { unitsOnSquares: _count, ...rest } = event
+        const { energy: _energy, ...instruction } = rest.instruction as typeof rest.instruction & { readonly energy?: true }
+        return { ...entry, event: { ...rest, instruction } }
+      })
+
+    expect(addedRest).toEqual(plainRest)
+    expect(addedFresh).toHaveLength(plainFresh.length)
+    expect(withoutAddedProperties(addedFresh)).toEqual(withoutAddedProperties(plainFresh))
+    expect(boardView(addedBoard!)).toEqual(boardView(plainBoard!))
+    const lines = (shown: WirePerspective) => logLines(shown).map(({ text }) => text)
+    expect(lines(addedBoard!)).toEqual(lines(plainBoard!))
+    expect(lines(addedBoard!)).toEqual(expect.arrayContaining(['敵2体に500ダメージ', '自分のエネルギー2枚をフリーズ']))
   })
 })

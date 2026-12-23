@@ -892,25 +892,29 @@ function planPlayLabelOf(card: WireCardInstance | undefined): string | undefined
  *
  * `selection.aim` は、聞くダイアログで「行き先を押して行う手」を選んだ後に、その種類を渡す。
  * 渡すと、その種類の行き先だけが光る。
+ *
+ * `opponentChoosing` は、サーバが、相手が選んでいると知らせているか（`盤面` の `opponentChoosing`、#134）。
  */
 export function pickView(
   board: WirePerspective,
   actions: readonly LegalAction[],
   selection: PickSelection,
   passOutcome: PassOutcome | undefined,
+  opponentChoosing = false,
 ): PickView {
   const body = arrange(board, actions, selection, passOutcome)
 
-  return { ...body, guide: guideOf(body, board) }
+  return { ...body, guide: guideOf(body, board, opponentChoosing) }
 }
 
 /**
  * パネルの案内文。「押す」ではなく「選択」で書く。
  *
  * 押せるものが何も無いときに、相手が優先権を持っていれば、待っていることを言う。`board.turn.priority`
- * は届いた盤面の値を読んでいるだけで、優先権の判断はここでしない。
+ * は届いた盤面の値を読んでいるだけで、優先権の判断はここでしない。自分が優先権を持っていても、自分の効果で
+ * 相手が選んでいる時は、相手の選択を待っていることを言う（仕様書の「相手を待っている間」）。
  */
-function guideOf(view: PickBody, board: WirePerspective): string | undefined {
+function guideOf(view: PickBody, board: WirePerspective, opponentChoosing: boolean): string | undefined {
   if (view.ask !== undefined) return undefined
   if (view.picked !== undefined) {
     return view.destinations.length > 0 || view.trapZone !== undefined ? '置く場所を選択してください' : undefined
@@ -921,7 +925,7 @@ function guideOf(view: PickBody, board: WirePerspective): string | undefined {
   if (cards) return '操作するカードを選択してください'
   if (view.deckPickable) return 'プランするには、山札を選択してください'
 
-  return board.turn.priority === board.viewer ? '選択できるカードがありません' : '相手の操作を待っています'
+  return waitingGuideOf(board, opponentChoosing) ?? '選択できるカードがありません'
 }
 
 /** 行き先とダイアログを組む。案内文は `pickView` が添える。 */
@@ -1253,4 +1257,16 @@ export function shownTitleOf(choice: WireChoice): string {
     default:
       return '候補から選ぶ'
   }
+}
+
+/**
+ * 相手を待っている間の、行える手の案内（対戦画面の仕様書の「相手を待っている間」）。待っていなければ `undefined`。
+ *
+ * 自分の効果で相手が選んでいる時は「相手の選択を待っています」、相手が優先権を持つ間は「相手の操作を待っています」。
+ * 相手が自分の手の途中で選んでいる時は、手を選んでいる時と同じ文にする。選びかけてやめたことを、文の違いから
+ * 分からないようにするためである。
+ */
+export function waitingGuideOf(board: WirePerspective, opponentChoosing: boolean): string | undefined {
+  if (board.turn.priority !== board.viewer) return '相手の操作を待っています'
+  return opponentChoosing ? '相手の選択を待っています' : undefined
 }

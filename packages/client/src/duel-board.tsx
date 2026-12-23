@@ -812,13 +812,45 @@ export function BoardGrid({ view, draws, picking, onOpenPile, keyboard, phone, s
   )
 }
 
+/** 「考え中」の後ろで動く 3 つの点。読み上げには文の「…」で足りるので、隠す。 */
+function ThinkingDots() {
+  return (
+    <span class="thinking-dots" aria-hidden="true">
+      <i />
+      <i />
+      <i />
+    </span>
+  )
+}
+
+/**
+ * スマートフォンで、相手を待っている間に手順の帯に表示する文（対戦画面の仕様書の「相手を待っている間」）。
+ * 「…」は、動く点で表示する。
+ *
+ * 手順の帯の場所に単独で表示する時は、「相手」の札に「考えています」を続ける。バトルかスマッシュ判定の帯の文に続ける時は、
+ * PC の枠と同じ「考え中」にする。幅 375px のスマッシュ判定の帯に「相手 考えています」を続けると、帯が画面の幅から
+ * はみ出すためである。帯の高さと配置は変更しない。
+ */
+function PhoneThinking({ withKind }: { readonly withKind: boolean }) {
+  return (
+    <span class="procedure__count procedure__thinking">
+      {withKind ? '考えています' : '考え中'}
+      <ThinkingDots />
+    </span>
+  )
+}
+
 /**
  * 進行中の手順の帯。バトルとスマッシュ判定が両方ある時は、後から始まったほう（`procedure`）だけを表示する。
  * どちらの帯にもカード名を含めない。名前が長いと、スマートフォンで帯が折り返してはみ出すためである。
+ *
+ * `thinking` は、スマートフォンで相手を待っている間の「考え中…」を表示するか。手順の帯が出ている時は、その文に続け、
+ * 出ていない時は、手順の帯の場所に「相手」の帯として表示する。PC では渡さない（プレイヤーの枠に表示する）。
  */
-export function Procedure({ battle, smashJudgments, procedure, onReturn }: Pick<BoardView, 'battle' | 'smashJudgments' | 'procedure'> & {
+export function Procedure({ battle, smashJudgments, procedure, onReturn, thinking = false }: Pick<BoardView, 'battle' | 'smashJudgments' | 'procedure'> & {
   /** 「盤面を見る」で拡大をやめている間だけ渡す。帯のどこを押しても、拡大に戻る。 */
   readonly onReturn?: (() => void) | undefined
+  readonly thinking?: boolean
 }) {
   if (procedure === 'バトル' && battle !== undefined) {
     return (
@@ -829,6 +861,7 @@ export function Procedure({ battle, smashJudgments, procedure, onReturn }: Pick<
           <span class="procedure__place">{`${battle.place}・`}</span>
           {battleStepLabel(battle.step)}
         </span>
+        {thinking && <PhoneThinking withKind={false} />}
         {onReturn !== undefined && (
           <button type="button" class="procedure__return">
             バトルに戻る
@@ -838,16 +871,42 @@ export function Procedure({ battle, smashJudgments, procedure, onReturn }: Pick<
     )
   }
   const judgment = smashJudgments.at(-1)
-  if (procedure !== 'スマッシュ判定' || judgment === undefined) return <div class="procedure" />
+  if (procedure !== 'スマッシュ判定' || judgment === undefined) {
+    return thinking ? (
+      <div class="procedure procedure--出ている procedure--考え中">
+        <span class="procedure__kind">相手</span>
+        <PhoneThinking withKind />
+      </div>
+    ) : (
+      <div class="procedure" />
+    )
+  }
 
   const { whose, step, round, repeats } = judgment
   return (
     <div class="procedure procedure--出ている procedure--スマッシュ判定">
       <span class="procedure__kind">スマッシュ</span>
+      {/*
+        「のダメージ」と、回復ステップの回復する量は、スマートフォンでは表示しない（`style.css`）。かなを全角の幅で
+        表示する字体では、「考え中」を続けると画面の幅に収まらない。回復ステップで残すのは、遊ぶ人が知りたい
+        めくる枚数のほうである。
+      */}
       <span>
-        {`${whose}のダメージ・${round === undefined ? step : `第${round}${step}`}`}
-        <b class="procedure__count">{round === undefined ? `${repeats * 1000} 回復 → ${repeats} 枚めくる` : `${round}／${repeats} 枚目`}</b>
+        {whose}
+        <span class="procedure__damage">のダメージ</span>
+        {`・${round === undefined ? step : `第${round}${step}`}`}
+        <b class="procedure__count">
+          {round === undefined ? (
+            <>
+              <span class="procedure__recovered">{`${repeats * 1000} 回復 → `}</span>
+              {`${repeats} 枚めくる`}
+            </>
+          ) : (
+            `${round}／${repeats} 枚目`
+          )}
+        </b>
       </span>
+      {thinking && <PhoneThinking withKind={false} />}
     </div>
   )
 }
@@ -878,20 +937,33 @@ function partnerOf(side: SideView): FaceUpCard | undefined {
  * `effect` は、ダメージを受けた時と回復した時の演出の途中の状態。数えている間の数値は、`act-motion.ts` が時計から計算
  * して設定するので、中身の無い別の要素にする。同じ要素の文字を書き換えると、数え終わった後に元の値が残る。
  */
-export function PlayerPanel({ side, name, picking, effect }: {
+export function PlayerPanel({ side, name, picking, effect, thinking = false }: {
   readonly side: SideView
   readonly name: string
   readonly picking: BoardPicking | undefined
   readonly effect?: PlayerEffect | undefined
+  /**
+   * 相手を待っている間の「考え中…」を、立ち絵の下の縁に重ね、枠をゆっくり光らせるか（PC。対戦画面の仕様書の
+   * 「相手を待っている間」）。重ねるだけで、枠の大きさは変化しない。
+   */
+  readonly thinking?: boolean
 }) {
   const tag = `${side.whose}・${side.player}`
   const partner = partnerOf(side)
+  const glow = effect?.glow === undefined ? '' : ` player--${effect.glow}`
 
   return (
-    <section class={`panel player player--${side.whose}${effect?.glow === undefined ? '' : ` player--${effect.glow}`}`} aria-label={tag}>
+    <section class={`panel player player--${side.whose}${glow}${thinking ? ' player--考え中' : ''}`} aria-label={tag}>
       <div class="player__portrait" aria-hidden="true">
         <Silhouette />
       </div>
+      {/* 立ち絵は円に切り抜いてあるので、その外に置いて、立ち絵の下の縁に重ねる（`style.css`）。 */}
+      {thinking && (
+        <span class="player__thinking">
+          考え中
+          <ThinkingDots />
+        </span>
+      )}
       <div class="player__body">
         <span class="player__whose">{tag}</span>
         <p class="player__name">{name}</p>

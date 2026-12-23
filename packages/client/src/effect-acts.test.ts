@@ -60,6 +60,20 @@ function resolving(before: WirePerspective, ...steps: readonly ((board: WirePers
   return { timeline: playing(before, [arrivalOf(before, ...boards)]), boards }
 }
 
+/**
+ * `step` の命令の行に、実行する前にスクエアにいたユニットの数を、支配者ごとに付ける（エンジンの `unitsOnSquares`。
+ * 総合ルール 第2部 第21章 8-2）。付けない盤面は、数を送らない古いサーバの盤面である。
+ */
+const counted =
+  (step: (board: WirePerspective) => WirePerspective) =>
+  (before: WirePerspective): WirePerspective => {
+    const after = step(before)
+    const units = before.squares.flat().filter((card) => card.card.type === 'ユニット')
+    const unitsOnSquares = { 先攻: units.filter((card) => card.controller === '先攻').length, 後攻: units.filter((card) => card.controller === '後攻').length }
+    const last = after.log.at(-1)!
+    return { ...after, log: [...after.log.slice(0, -1), { ...last, event: { ...last.event, unitsOnSquares } as typeof last.event }] }
+  }
+
 const bandsAt = (timeline: AnimationTimeline, now: number): readonly string[] => animationAt(timeline, now).bands.map(({ band }) => band.text)
 const actAt = (timeline: AnimationTimeline, now: number): string | undefined => animationAt(timeline, now).act?.act.kind
 const damageOf = (board: WirePerspective | undefined, id: string): number | undefined => board?.squares.flat().find((card) => card.id === id)?.damage
@@ -146,19 +160,206 @@ describe('1 体ずつか、まとめてか', () => {
       (b) => unitDamaged(b, ME, ENEMY_B.id, 1000),
     )
 
-    expect(bandsAt(timeline, 1000).at(-1)).toBe('敵エリアに1000ダメージ')
+    expect(bandsAt(timeline, 1000).at(-1)).toBe('敵エリアの敵2体に1000ダメージ')
     expect(animationAt(timeline, 1000).act?.act).toMatchObject({ result: { kind: 'ダメージ', hits: [{ card: ENEMY_A.id }, { card: ENEMY_B.id }] } })
     expect(actAt(timeline, 1900)).toBeUndefined()
   })
 
-  it('選ばずに及んだ時は、敵の全部でも一部でも「敵2体」と数で言い、両方に及んだ時は並べて言う', () => {
-    const all = resolving(duel(), play, (b) => unitDamaged(b, ME, ENEMY_A.id, 500), (b) => unitDamaged(b, ME, ENEMY_B.id, 500))
-    const some = resolving(duel(true), play, (b) => unitDamaged(b, ME, ENEMY_A.id, 500), (b) => unitDamaged(b, ME, ENEMY_B.id, 500))
-    const both = resolving(duel(true), play, (b) => unitDamaged(b, ME, ENEMY_A.id, 500), (b) => unitDamaged(b, ME, ENEMY_B.id, 500), (b) => unitDamaged(b, ME, OWN.id, 500))
+  describe('エリアを選んだ効果は、エリアの後に、及んだユニットを敵・味方の数で言う', () => {
+    it('破壊は「敵エリアの敵2体を破壊した」と言い、エリアそのものを破壊したようには言わない', () => {
+      const { timeline } = resolving(
+        duel(),
+        play,
+        (b) => effectChose(b, ME, { areaRow: 2 }),
+        (b) => unitDestroyed(b, ME, ENEMY_A.id),
+        (b) => unitDestroyed(b, ME, ENEMY_B.id),
+      )
 
-    expect(bandsAt(all.timeline, 1000).at(-1)).toBe('敵2体に500ダメージ')
+      expect(bandsAt(timeline, 1000).at(-1)).toBe('敵エリアの敵2体を破壊した')
+    })
+
+    // 総合ルール 第2部 第21章 8-2。数は盤面全体のスクエアにいたユニットの数なので、そのエリアの全員だったかは判断できない。
+    it('敵の全部に及んでも「敵全員」と言わない', () => {
+      const damage = (card: string) => counted((b) => unitDamaged(b, ME, card, 500))
+      const { timeline } = resolving(duel(), play, (b) => effectChose(b, ME, { areaRow: 2 }), damage(ENEMY_A.id), damage(ENEMY_B.id))
+
+      expect(bandsAt(timeline, 1000).at(-1)).toBe('敵エリアの敵2体に500ダメージ')
+    })
+
+    it('両方の側に及んだ時は「中央エリアの敵2体と味方1体」と並べ、両方の全部でも「全員」と言わない', () => {
+      // 中央エリア（1 行目）に、敵 2 体と自分のユニット 1 体を置く。
+      const board = duel()
+      const central = { ...board, squares: board.squares.map((cards, at) => (at === 3 ? [ENEMY_A] : at === 4 ? [OWN] : at === 5 ? [ENEMY_B] : [1, 6, 7].includes(at) ? [] : cards)) }
+      const { timeline } = resolving(
+        central,
+        play,
+        (b) => effectChose(b, ME, { areaRow: 1 }),
+        counted((b) => unitDamaged(b, ME, ENEMY_A.id, 1000)),
+        counted((b) => unitDamaged(b, ME, OWN.id, 1000)),
+        counted((b) => unitDamaged(b, ME, ENEMY_B.id, 1000)),
+      )
+
+      expect(bandsAt(timeline, 1000).at(-1)).toBe('中央エリアの敵2体と味方1体に1000ダメージ')
+    })
+  })
+
+  // 総合ルール 第2部 第21章 8-2。「敵」「味方」は、スクエアにいるユニットである。
+  it('選ばずに及んだ時は、その解決の時点で敵の全部なら「敵全員」、一部なら「敵2体」と言い、両方に及んだ時は並べて言う', () => {
+    const damage = (card: string) => counted((b) => unitDamaged(b, ME, card, 500))
+    const all = resolving(duel(), play, damage(ENEMY_A.id), damage(ENEMY_B.id))
+    const some = resolving(duel(true), play, damage(ENEMY_A.id), damage(ENEMY_B.id))
+    const allAndOwn = resolving(duel(), play, damage(ENEMY_A.id), damage(ENEMY_B.id), damage(OWN.id))
+    const someAndOwn = resolving(duel(true), play, damage(ENEMY_A.id), damage(ENEMY_B.id), damage(OWN.id))
+
+    expect(bandsAt(all.timeline, 1000).at(-1)).toBe('敵全員に500ダメージ')
     expect(bandsAt(some.timeline, 1000).at(-1)).toBe('敵2体に500ダメージ')
-    expect(bandsAt(both.timeline, 1000).at(-1)).toBe('敵2体と味方1体に500ダメージ')
+    expect(bandsAt(allAndOwn.timeline, 1000).at(-1)).toBe('全員に500ダメージ')
+    expect(bandsAt(someAndOwn.timeline, 1000).at(-1)).toBe('敵2体と味方全員に500ダメージ')
+  })
+
+  it('片方の全部と、もう片方の一部に及んだ時は「敵全員と味方1体」と並べる', () => {
+    const OWN_2 = unit('自分2', ME, 12)
+    const withTwoOwn = { ...duel(), squares: duel().squares.map((cards, at) => (at === 2 ? [OWN_2] : cards)) }
+    const damage = (card: string) => counted((b) => unitDamaged(b, ME, card, 500))
+    const { timeline } = resolving(withTwoOwn, play, damage(ENEMY_A.id), damage(ENEMY_B.id), damage(OWN.id))
+
+    expect(bandsAt(timeline, 1000).at(-1)).toBe('敵全員と味方1体に500ダメージ')
+  })
+
+  it('全部を破壊して場を離れても、解決の時点の数で「敵全員」と言う', () => {
+    const destroy = (card: string) => counted((b) => unitDestroyed(b, ME, card))
+    const { timeline } = resolving(duel(), play, destroy(ENEMY_A.id), destroy(ENEMY_B.id))
+
+    expect(bandsAt(timeline, 1000).at(-1)).toBe('敵全員を破壊した')
+  })
+
+  describe('「全員」の言い方（総合ルール 第2部 第21章 8-2）', () => {
+    const OWN_2 = unit('自分2', ME, 12)
+    /** 味方が 2 体、敵が 2 体いる盤面。 */
+    const twoEach = (): WirePerspective => ({ ...duel(), squares: duel().squares.map((cards, at) => (at === 2 ? [OWN_2] : cards)) })
+    const damage = (card: string, by: Player = ME) => counted((b) => unitDamaged(b, by, card, 500))
+    const turn = (card: string) => counted((b) => unitTurned(b, ME, card, 'フリーズ'))
+    const lift = (card: string) => counted((b) => statChanged(b, ME, card, 'bp', 1000))
+    const logOf = (boards: readonly WirePerspective[]) => logLines(boards.at(-1)!).map(({ text }) => text)
+
+    it('味方の全部だけに及んだ時は「味方全員」と言う', () => {
+      const { timeline, boards } = resolving(twoEach(), play, damage(OWN.id), damage(OWN_2.id))
+
+      expect(bandsAt(timeline, 1000).at(-1)).toBe('味方全員に500ダメージ')
+      expect(logOf(boards)[0]).toBe('味方全員に500ダメージ')
+    })
+
+    it('向きと継続効果でも、両方の全部に及んだ時は「全員」と言う', () => {
+      const turned = resolving(duel(), play, turn(ENEMY_A.id), turn(ENEMY_B.id), turn(OWN.id))
+      const lifted = resolving(duel(), play, lift(ENEMY_A.id), lift(ENEMY_B.id), lift(OWN.id))
+
+      expect(bandsAt(turned.timeline, 1000).at(-1)).toBe('全員をフリーズ')
+      expect(bandsAt(lifted.timeline, 1000).at(-1)).toBe('全員はターンの終わりまでBP+1000')
+    })
+
+    it('操作ログのまとめの行も、帯と同じ 4 つの言い方になる', () => {
+      const enemies = resolving(duel(), play, damage(ENEMY_A.id), damage(ENEMY_B.id))
+      const own = resolving(twoEach(), play, damage(OWN.id), damage(OWN_2.id))
+      const everyone = resolving(duel(), play, damage(ENEMY_A.id), damage(ENEMY_B.id), damage(OWN.id))
+      const mixed = resolving(twoEach(), play, damage(ENEMY_A.id), damage(ENEMY_B.id), damage(OWN.id))
+
+      expect([enemies, own, everyone, mixed].map(({ boards }) => logOf(boards)[0])).toEqual([
+        '敵全員に500ダメージ',
+        '味方全員に500ダメージ',
+        '全員に500ダメージ',
+        '敵全員と味方1体に500ダメージ',
+      ])
+    })
+
+    // 「敵を 2 体選び、それぞれに 5000 ダメージ」の効果で、相手が選んだのが、たまたま見る人の味方の全部だった時。1 体ずつ
+    // 選んだ効果なので、まとめた帯にせず、「味方全員」とも言わない。
+    it('1 体ずつ選んだ対象がたまたま味方の全部でも、まとめずに 1 体ずつ言う', () => {
+      const chose = (card: string) => (b: WirePerspective) => effectChose(b, RIVAL, { card })
+      const { timeline, boards } = resolving(
+        twoEach(),
+        (b) => effectBegun(b, RIVAL, undefined, '起動'),
+        chose(OWN.id),
+        chose(OWN_2.id),
+        damage(OWN.id, RIVAL),
+        damage(OWN_2.id, RIVAL),
+      )
+      const shown = [1000, 1900, 2800, 3700].flatMap((now) => bandsAt(timeline, now).slice(-1))
+
+      expect(shown).toContain('テスト・自分に500ダメージ')
+      expect(shown).toContain('テスト・自分2に500ダメージ')
+      expect(shown.join('\n')).not.toMatch(/全員|2体/)
+      expect(logOf(boards).join('\n')).not.toMatch(/全員|2体/)
+      expect(logOf(boards)).toEqual(expect.arrayContaining(['テスト・自分に500ダメージ', 'テスト・自分2に500ダメージ']))
+    })
+  })
+
+  describe('エネルギーの向き', () => {
+    const OWN_2 = unit('自分2', ME, 12)
+    const ENERGY_A = instance('エネルギーA', ME, { card: unitFace('テスト・エネルギーA') })
+    const ENERGY_B = instance('エネルギーB', ME, { card: unitFace('テスト・エネルギーB') })
+    /** 味方のユニットが 2 体、自分のエネルギーゾーンにエネルギーが 2 枚ある盤面。 */
+    const withEnergies = (): WirePerspective => {
+      const board = duel()
+      return {
+        ...board,
+        squares: board.squares.map((cards, at) => (at === 2 ? [OWN_2] : cards)),
+        zones: { ...board.zones, [ME]: { ...board.zones[ME], エネルギーゾーン: [ENERGY_A, ENERGY_B].map((card) => ({ kind: '見えている' as const, instance: card })) } },
+      }
+    }
+    /**
+     * 効果が、自分のエネルギー `card` をフリーズした盤面。エンジンは、エネルギーの行にスクエアの数を付けず、エネルギーだったことを
+     * 付ける（`energy`）。`old` なら、どちらも付けない古いサーバの行にする。
+     */
+    const energyFrozen = (card: string, old = false) => (b: WirePerspective) =>
+      withEvents(b, { kind: '命令を実行した', controller: ME, instruction: { kind: '向きを変える', card, orientation: 'フリーズ', ...(old ? {} : { energy: true as const }) } })
+    /** `board` のエネルギーゾーンのカードを、全部捨札へ動かした盤面。 */
+    const energiesDiscarded = (board: WirePerspective): WirePerspective => ({
+      ...board,
+      zones: { ...board.zones, [ME]: { ...board.zones[ME], エネルギーゾーン: [], 捨札: [...board.zones[ME].エネルギーゾーン, ...board.zones[ME].捨札] } },
+    })
+
+    // 総合ルール 第2部 第21章 8-2。「敵」「味方」はスクエアにいるユニットで、エネルギーは含まない。
+    it('味方のユニットと同じ数のエネルギーをまとめてフリーズしても「味方全員」と言わず、「自分のエネルギー2枚」と言う', () => {
+      const { timeline, boards } = resolving(withEnergies(), play, energyFrozen(ENERGY_A.id), energyFrozen(ENERGY_B.id))
+
+      expect(bandsAt(timeline, 1000).at(-1)).toBe('自分のエネルギー2枚をフリーズ')
+      expect(logLines(boards.at(-1)!).map(({ text }) => text)[0]).toBe('自分のエネルギー2枚をフリーズ')
+    })
+
+    it('相手の効果なら「相手のエネルギー2枚」と言う', () => {
+      const theirs = { ...withEnergies(), viewer: RIVAL }
+      const { timeline } = resolving(theirs, (b) => effectBegun(b, ME, undefined, '起動'), energyFrozen(ENERGY_A.id), energyFrozen(ENERGY_B.id))
+
+      expect(bandsAt(timeline, 1000).at(-1)).toBe('相手のエネルギー2枚をフリーズ')
+    })
+
+    it('フリーズしたエネルギーが後でエネルギーゾーンを離れても、過去の操作ログのまとめの行は変化しない', () => {
+      const { boards } = resolving(withEnergies(), play, energyFrozen(ENERGY_A.id), energyFrozen(ENERGY_B.id))
+      const lines = (board: WirePerspective) => logLines(board).map(({ text }) => text)
+
+      expect(lines(energiesDiscarded(boards.at(-1)!))).toEqual(lines(boards.at(-1)!))
+      expect(lines(energiesDiscarded(boards.at(-1)!))[0]).toBe('自分のエネルギー2枚をフリーズ')
+    })
+
+    it('エネルギーだったことが届かない時（古いサーバ）は、今の盤面のエネルギーゾーンで判断する', () => {
+      const { boards } = resolving(withEnergies(), play, energyFrozen(ENERGY_A.id, true), energyFrozen(ENERGY_B.id, true))
+
+      expect(logLines(boards.at(-1)!).map(({ text }) => text)[0]).toBe('自分のエネルギー2枚をフリーズ')
+    })
+
+    it('ユニットとエネルギーが続けて同じ向きになっても、別々の帯にまとめる', () => {
+      const turn = (card: string) => counted((b) => unitTurned(b, ME, card, 'フリーズ'))
+      const { timeline } = resolving(withEnergies(), play, turn(OWN.id), turn(OWN_2.id), energyFrozen(ENERGY_A.id), energyFrozen(ENERGY_B.id))
+
+      expect(bandsAt(timeline, 1000).at(-1)).toBe('味方全員をフリーズ')
+      expect(bandsAt(timeline, 1900).at(-1)).toBe('自分のエネルギー2枚をフリーズ')
+    })
+  })
+
+  it('解決の時点の数が届かない時（古いサーバ）は、全部に及んでも数で言う', () => {
+    const { timeline } = resolving(duel(), play, (b) => unitDamaged(b, ME, ENEMY_A.id, 500), (b) => unitDamaged(b, ME, ENEMY_B.id, 500))
+
+    expect(bandsAt(timeline, 1000).at(-1)).toBe('敵2体に500ダメージ')
   })
 
   it('相手の効果でも、敵・味方は見る人から見て言う', () => {
@@ -358,12 +559,21 @@ describe('操作ログと、見る人に届いていない情報（#95）', () =
     )
     // まとめの行を見出しにして、その下に 1 体ずつの行を、新しい行が上の順に並べる。
     const logged = logLines(boards.at(-1)!).map(({ text }) => text)
-    expect(logged.slice(0, 3)).toEqual(['敵エリアに1000ダメージ', 'テスト・敵Bに1000ダメージ', 'テスト・敵Aに1000ダメージ'])
+    expect(logged.slice(0, 3)).toEqual(['敵エリアの敵2体に1000ダメージ', 'テスト・敵Bに1000ダメージ', 'テスト・敵Aに1000ダメージ'])
     expect(logged).not.toContain('敵エリアを選択した')
     // 帯を見せた時に、まとめの行と 1 体ずつの行がそろって出力される。
     const shownLog = logLines(animationAt(timeline, 1000).board!).map(({ text }) => text)
     expect(shownLog.slice(0, 3)).toEqual(logged.slice(0, 3))
     expect(bandsAt(timeline, 1000).at(-1)).toBe(logged[0])
+  })
+
+  // 総合ルール 第2部 第21章 8-2
+  it('敵の全部に及んだ時は、操作ログのまとめの行も帯と同じ「敵全員」と言う', () => {
+    const damage = (card: string) => counted((b) => unitDamaged(b, ME, card, 1000))
+    const { boards } = resolving(duel(), play, damage(ENEMY_A.id), damage(ENEMY_B.id))
+    const logged = logLines(boards.at(-1)!).map(({ text }) => text)
+
+    expect(logged.slice(0, 3)).toEqual(['敵全員に1000ダメージ', 'テスト・敵Bに1000ダメージ', 'テスト・敵Aに1000ダメージ'])
   })
 
   it('1 本ずつの帯の文は、操作ログの効果の行と同じである', () => {
@@ -445,8 +655,8 @@ describe('結果の帯の分け方と、帯より先に進めない盤面', () =
       (b) => unitDamaged(b, ME, ENEMY_B.id, 1000),
     )
 
-    expect(bandsAt(timeline, 1000).at(-1)).toBe('味方エリアに500ダメージ')
-    expect(bandsAt(timeline, 1900).at(-1)).toBe('敵エリアに1000ダメージ')
+    expect(bandsAt(timeline, 1000).at(-1)).toBe('味方エリアの味方1体に500ダメージ')
+    expect(bandsAt(timeline, 1900).at(-1)).toBe('敵エリアの敵2体に1000ダメージ')
   })
 
   it('後で 1 体を選んでも、それより前に選ばずに及んだ効果のまとめ方は変化しない', () => {

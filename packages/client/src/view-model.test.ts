@@ -788,6 +788,16 @@ describe('プレイヤーの様子', () => {
     expect(view.priority).toBe('相手のターン・自分の優先権')
   })
 
+  // 対戦画面の仕様書の「相手を待っている間」
+  it('自分の効果で相手が選んでいる時は「相手が選択中」と言い、相手が優先権を持つ時は今のまま言う', () => {
+    const empty = emptyBoard('先攻')
+    const theirs = { ...empty, turn: { ...empty.turn, priority: '後攻' } } as const
+
+    expect(boardView(empty, false, true).priority).toBe('自分のターン・相手が選択中')
+    expect(boardView(empty, false, false).priority).toBe('自分のターン・自分の優先権')
+    expect(boardView(theirs, false, true).priority).toBe('自分のターン・相手の優先権')
+  })
+
   /** フェイズの一覧（ADR-0027）。済んだもの・今のもの・これからのものを見分けられる。 */
   it('フェイズの一覧で、済んだもの・今のものが分かる', () => {
     const empty = emptyBoard('先攻')

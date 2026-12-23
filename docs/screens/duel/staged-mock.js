@@ -1,5 +1,5 @@
 /*
- * 見本：フェイズの中の演出（仕様書の「効果の帯と結果の帯」から「捨札に置かれるユニット」まで）。
+ * 見本：フェイズの中の演出（仕様書の「効果の帯と結果の帯」から「相手を待っている間」まで）。
  *
  * index.html の本体のスクリプトの後に読み込む。見本は「表示切り替え」の一覧で選ぶ。選ぶとページを開き直すので、
  * 盤面はいつも同じ状態から始まる。URL で直接開く時は `?staged=<見本の名前>` を付ける。
@@ -18,6 +18,7 @@ const MS = {
   reveal: { move: 300, show: 800, toZone: 250, rest: 150, flip: 300 },
   battle: { zoom: 250, step: 600, quiet: 300, clash: 300, number: 800, none: 1000 },
   fall: { move: 500, step: 120, spread: 500, dim: 300 },
+  think: 500,
 }
 const SIZE = { card: () => (phone.matches ? 19 : 30), player: () => (phone.matches ? 30 : 46) }
 const TRAP_SCALE = () => (phone.matches ? 2 : 1.8)
@@ -467,12 +468,13 @@ function hideSteps() {
 }
 
 // ---- スマッシュ判定 ----
+// 帯の文にカード名を入れない。スマートフォンでは「のダメージ」を外して、「相手・第1希望ステップ」にする（`.procedure__damage`）。回復ステップは回復する量も外して「2 枚めくる」だけにする（`.procedure__recovered`）
 // `step` は 0 が回復ステップ、1 が希望ステップ、2 が確定ステップ、3 が終了
 function showJudgment({ whose, rounds }, step, round = 0) {
   if (step === 3) showProcedure()
   else showProcedure('スマッシュ', step === 0
-    ? `${whose}のダメージ・回復ステップ<b class="procedure__count">${rounds * 1000} 回復 → ${rounds} 枚めくる</b>`
-    : `${whose}のダメージ・第${round}${step === 1 ? '希望' : '確定'}ステップ<b class="procedure__count">${round}／${rounds} 枚目</b>`)
+    ? `${whose}<span class="procedure__damage">のダメージ</span>・回復ステップ<b class="procedure__count"><span class="procedure__recovered">${rounds * 1000} 回復 → </span>${rounds} 枚めくる</b>`
+    : `${whose}<span class="procedure__damage">のダメージ</span>・第${round}${step === 1 ? '希望' : '確定'}ステップ<b class="procedure__count">${round}／${rounds} 枚目</b>`)
   const steps = [
     { text: `回復ステップ<b class="phases__recover">${rounds * 1000} 回復</b>`, side: '横いっぱい' },
     ...Array.from({ length: rounds }, (_, index) => [{ text: `第${index + 1}希望ステップ` }, { text: `第${index + 1}確定ステップ`, side: '右' }]).flat(),
@@ -839,6 +841,49 @@ function chooseOnBoard({ guide, nodes, chosen }) {
   }
 }
 
+// ---- 相手を待っている間 ----
+const DOTS = '<span class="thinking-dots" aria-hidden="true"><i></i><i></i><i></i></span>'
+// turn はターンの持ち主、priority は優先権を持つ人。相手が優先権を持つ時は相手の操作を待ち、優先権の 1 行と案内は
+// これまでのまま。自分が優先権を持つ時は、自分の効果で相手が選んでいる。
+function opponentThinks(duration, { turn = '自分', priority = '自分' } = {}) {
+  return (time) => {
+    dismissBand(0)
+    const choosing = priority === '自分'
+    const said = choosing ? '相手の選択を待っています' : '相手の操作を待っています'
+    $('.controls__priority').textContent = `${turn}のターン・${choosing ? '相手が選択中' : '相手の優先権'}`
+    $('.controls__reason').textContent = $('.phone-priority').textContent = said
+    duel.classList.remove('duel--演出中')
+    duel.classList.add('duel--相手を待つ')
+    const before = strip.innerHTML
+    const inProcedure = strip.classList.contains('procedure--出ている')
+    const frame = player('相手')
+    const badge = make('span', 'player__thinking', `考え中${DOTS}`)
+    if (duration > MS.think) at(time + MS.think, () => {
+      if (phone.matches) {
+        // 手順の帯の文に続ける時は、PC の枠と同じ「考え中…」。帯が画面の幅に収まるようにする（スマッシュ判定の文が長い）
+        if (inProcedure) strip.append(make('span', 'procedure__count', `考え中${DOTS}`))
+        else showProcedure('相手', `考えています${DOTS}`)
+        return
+      }
+      const face = frame.querySelector('.player__portrait')
+      frame.classList.add('player--考え中')
+      badge.style.left = `${face.offsetLeft + face.offsetWidth / 2}px`
+      badge.style.top = `${face.offsetTop + face.offsetHeight}px`
+      frame.append(badge)
+      fade(badge, [{ opacity: 0 }, { opacity: 1 }], 250)
+    })
+    at(time + duration, () => {
+      badge.remove()
+      frame.classList.remove('player--考え中')
+      if (inProcedure) strip.innerHTML = before
+      else if (phone.matches) showProcedure()
+      duel.classList.remove('duel--相手を待つ')
+      duel.classList.add('duel--演出中')
+    })
+    return time + duration
+  }
+}
+
 // ---- 見本の盤面 ----
 const clearBattle = (...whose) => { for (const side of whose) $(`.mock-battle .card--${side}`)?.remove() }
 const setPlayerDamage = (whose, value) => { damageOf(whose).textContent = value }
@@ -1013,12 +1058,12 @@ const SCENES = {
       return effect('自分', '見本・竜の飛翔をプレイ！', nodes.map((node) => damaged(node, 5000)), { fallen: () => nodes })
     }],
     'effect-area': ['敵エリアにダメージ（まとめて）', () => clearBattle('相手', '自分'), () => {
-      const nodes = units('相手')
-      return effect('自分', '見本・竜の飛翔をプレイ！', [allDamaged('敵エリアに5000ダメージ', nodes, 5000)], { fallen: () => nodes })
+      const nodes = units('相手').filter((node) => node.closest('.square--敵エリア'))
+      return effect('自分', '見本・竜の飛翔をプレイ！', [allDamaged(`敵エリアの敵${nodes.length}体に5000ダメージ`, nodes, 5000)], { fallen: () => nodes })
     }],
     'effect-all': ['相手の効果で、味方全員にダメージ（中央エリアにもいる）', () => clearBattle('相手'), () => {
       const nodes = units('自分')
-      return effect('相手', '見本・竜の飛翔をプレイ！', [allDamaged(`味方${nodes.length}体に3000ダメージ`, nodes, 3000)], { fallen: () => nodes.filter((node) => Number(node.dataset.bp ?? cards[node.dataset.name].bp) <= 3000) })
+      return effect('相手', '見本・竜の飛翔をプレイ！', [allDamaged('味方全員に3000ダメージ', nodes, 3000)], { fallen: () => nodes.filter((node) => Number(node.dataset.bp ?? cards[node.dataset.name].bp) <= 3000) })
     }],
     'effect-long': ['長い文（スマートフォンでは 2 行に折り返す）', () => clearBattle('相手', '自分'), () => {
       const node = square('味方エリア', '中').querySelector('.card')
@@ -1035,7 +1080,7 @@ const SCENES = {
       const node = square('味方エリア', '中').querySelector('.card')
       return effect('自分', '見本・アクアシールドをプレイ！', [statChanged('見本・突撃兵はターンの終わりまでBP+2000、SP+500', [[node, 'bp', 2000, -1], [node, 'sp', 500, 1]])])
     }],
-    'stat-all': ['味方全員の BP が上がる', () => clearBattle('相手', '自分'), () => effect('自分', '見本・アクアシールドをプレイ！', [statChanged(`味方${units('自分').length}体はターンの終わりまでBP+1000`, units('自分').map((node) => [node, 'bp', 1000]))])],
+    'stat-all': ['味方全員の BP が上がる', () => clearBattle('相手', '自分'), () => effect('自分', '見本・アクアシールドをプレイ！', [statChanged('味方全員はターンの終わりまでBP+1000', units('自分').map((node) => [node, 'bp', 1000]))])],
     'stat-end': ['ターンの終わりに元へ戻る（拡大せず、一瞬で切り替える）', () => {
       clearBattle('相手', '自分')
       const node = square('味方エリア', '中').querySelector('.card')
@@ -1055,18 +1100,29 @@ const SCENES = {
     }],
     'fall-square': ['同じスクエアの 2 枚が倒れる', () => {}, () => {
       const nodes = [...$('.mock-battle').querySelectorAll('.card')]
-      return effect('相手', '見本・竜の飛翔をプレイ！', [allDamaged('中央エリアに5000ダメージ', nodes, 5000)], { fallen: () => nodes })
+      return effect('相手', '見本・竜の飛翔をプレイ！', [allDamaged('中央エリアの敵1体と味方1体に5000ダメージ', nodes, 5000)], { fallen: () => nodes })
     }],
     'fall-bp0': ['BP が 0 になる', () => {
       clearBattle('相手', '自分')
       for (const node of units('相手')) setStat(node, 'bp', 1000)
     }, () => {
       const nodes = units('相手')
-      return [...effect('自分', '見本・竜の飛翔をプレイ！', [statChanged(`敵${nodes.length}体はターンの終わりまでBP-1000`, nodes.map((node) => [node, 'bp', -1000]))]), (time) => {
+      return [...effect('自分', '見本・竜の飛翔をプレイ！', [statChanged('敵全員はターンの終わりまでBP-1000', nodes.map((node) => [node, 'bp', -1000]))]), (time) => {
         for (const node of nodes) blow(node, 'BP 0')
         return fall(nodes, time + MS.battle.number)
       }]
     }],
+  },
+  相手を待っている間: {
+    'think-choice': ['自分の効果で、相手が選ぶ（5 秒）', () => clearBattle('相手', '自分'), () => effect('自分', '見本・紅葉の効果、誘発！', [{ text: '相手が手札を捨てた：見本・メカナイト', act: () => {
+      $('.hand--相手 .card').remove()
+      refan('相手')
+      arrive('見本・メカナイト', '相手')
+    } }], { lead: [opponentThinks(5000)] })],
+    'think-turn': ['相手のターンに、相手の操作を待つ（5 秒）', () => clearBattle('相手', '自分'), () => [opponentThinks(5000, { turn: '相手', priority: '相手' }), ...effect('相手', '見本・竜の飛翔をプレイ！', [{ text: '山札をシャッフルした' }])]],
+    'think-battle': ['バトルの途中で、相手の操作を待つ（5 秒）', () => {}, () => fight(opponentThinks(5000, { priority: '相手' }), quiet(1), quiet(2), strike(3, both))],
+    'think-judge': ['相手のスマッシュ判定の途中で、相手の操作を待つ（5 秒）', () => clearBattle('相手', '自分'), () => [(time) => { showJudgment({ whose: '相手', rounds: 2 }, 1, 1); return time }, opponentThinks(5000, { priority: '相手' })]],
+    'think-short': ['すぐに終わる（0.4 秒。何も表示しない）', () => clearBattle('相手', '自分'), () => [opponentThinks(400, { turn: '相手', priority: '相手' }), ...effect('相手', '見本・竜の飛翔をプレイ！', [{ text: '山札をシャッフルした' }])]],
   },
 }
 

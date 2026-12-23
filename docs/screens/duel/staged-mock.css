@@ -1,6 +1,6 @@
 /*
  * 見本：フェイズの中の演出（仕様書の「演出」の、効果の帯と結果の帯・数値の変化・プレイヤーへのダメージ・スマッシュ判定・
- * バトル・捨札に置かれるユニット）。
+ * バトル・捨札に置かれるユニット・相手を待っている間）。
  * 動きは staged-mock.js が付ける。ここは、止まっている時の見た目だけを書く。
  */
 
@@ -352,6 +352,35 @@
 .mock-switch--演出だけ { inset: auto 0 0 auto; width: max-content; max-width: 100vw; transform: none; }
 .mock-switch--演出だけ > :not(.staged-choice) { display: none; }
 
+/* ---------- 相手を待っている間 ---------- */
+
+.thinking-dots { display: inline-flex; gap: 0.18em; margin-left: 0.35em; }
+.thinking-dots i { width: 0.26em; height: 0.26em; border-radius: 50%; background: currentColor; animation: staged-dot 1.2s ease-in-out infinite; }
+.thinking-dots i:nth-child(2) { animation-delay: 0.2s; }
+.thinking-dots i:nth-child(3) { animation-delay: 0.4s; }
+@keyframes staged-dot { 0%, 60%, 100% { opacity: 0.25; } 30% { opacity: 1; } }
+
+/* PC：立ち絵の下の縁に重ねる。枠の大きさは変更しない */
+.player--考え中 { position: relative; animation: staged-thinking 1.8s ease-in-out infinite; }
+@keyframes staged-thinking { 50% { box-shadow: 0 0 0 3px rgb(255 190 40 / 0.9), 0 0 16px 5px rgb(255 190 40 / 0.7); } }
+.player__thinking {
+  position: absolute;
+  z-index: 2;
+  translate: -50% -70%;
+  display: inline-flex;
+  align-items: baseline;
+  padding: 0.15rem 0.55rem;
+  border: 2px solid var(--opponent);
+  border-radius: 999px;
+  color: #b3121e;
+  background: #fff;
+  box-shadow: 0 2px 6px rgb(90 0 0 / 0.3);
+  font-size: 0.82rem;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
 /* ---------- スマートフォン ---------- */
 
 @media (max-width: 768px) {
@@ -380,5 +409,6 @@
 }
 
 /* 動きを減らす設定。`.duel--動きを減らす` は、端末の設定を変更せずに見るための、モックの切り替え */
-.duel--動きを減らす :is(.procedure--戻る, .square--戻る, .card--使える .card__face) { animation: none; }
+.duel--動きを減らす :is(.procedure--戻る, .square--戻る, .player--考え中, .thinking-dots i, .card--使える .card__face) { animation: none; }
 .duel--動きを減らす :is(.procedure--戻る, .square--戻る) { box-shadow: 0 0 20px 7px rgb(224 48 60 / 0.9); }
+.duel--動きを減らす .player--考え中 { box-shadow: 0 0 0 3px rgb(255 190 40 / 0.9), 0 0 16px 5px rgb(255 190 40 / 0.7); }

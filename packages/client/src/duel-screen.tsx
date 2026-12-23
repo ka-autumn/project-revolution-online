@@ -86,6 +86,11 @@ export interface DuelScreenProps {
   readonly act?: ShownAct | undefined
   readonly actedCards?: ReadonlyMap<TrackingId, ActedCard> | undefined
   readonly playerEffects?: ReadonlyMap<Player, PlayerEffect> | undefined
+  /**
+   * 相手を待っている間の「考え中」を表示するか（対戦画面の仕様書の「相手を待っている間」）。PC は相手のプレイヤーの枠、
+   * スマートフォンは手順の帯の場所に表示する。画面の中央には表示しない。
+   */
+  readonly opponentThinking?: boolean | undefined
   /** 操作ログのまとめの行の開閉（`duel-side.tsx` の `LogPanel`）。 */
   readonly logFold?: { readonly open: ReadonlySet<number>; readonly onToggle: (key: number) => void } | undefined
   /**
@@ -364,7 +369,13 @@ export function DuelScreen(props: DuelScreenProps) {
   const left = (
     <aside key="left" class="duel__left">
       {props.onSkipAnimation !== undefined && <SkipAnimationButton key="skip" onSkip={props.onSkipAnimation} keyHint={!phoneMode} />}
-      <PlayerPanel side={view.opponent} name={props.opponentName} picking={props.picking} effect={props.playerEffects?.get(view.opponent.player)} />
+      <PlayerPanel
+        side={view.opponent}
+        name={props.opponentName}
+        picking={props.picking}
+        effect={props.playerEffects?.get(view.opponent.player)}
+        thinking={!phoneMode && props.opponentThinking === true}
+      />
       <section class={sheet === '行える手' ? 'panel controls phone-sheet--open' : 'panel controls'} {...(sheet === '行える手' ? phoneSheetAttributes('行える手') : {})}>
         <p class="controls__turn">{view.turnNumber}</p>
         <p class="controls__priority">{view.priority}</p>
@@ -405,6 +416,7 @@ export function DuelScreen(props: DuelScreenProps) {
       smashJudgments={view.smashJudgments}
       procedure={ending ? undefined : view.procedure}
       onReturn={props.onReturnToBattle}
+      thinking={phoneMode && props.opponentThinking === true}
     />
   )
   const board = (

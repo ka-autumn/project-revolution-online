@@ -385,6 +385,7 @@ body {
 /* 演出の間は、行える手を表示せず、待つ文だけを表示する（モックではターンの境目・ドロー・フェイズの中の演出の時） */
 .actions__none--演出中 { display: none; }
 :is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal, .duel--演出中) .actions__none--演出中 { display: block; }
+.duel--相手を待つ .controls__list { display: none; }
 :is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal, .duel--演出中) .controls__list,
 :is(.show-skip, .show-turn-change, .show-draw, .show-draw-opponent, .show-deal, .duel--演出中) .controls__reason { display: none; }
 
@@ -2076,6 +2077,10 @@ body {
   .procedure { grid-area: proc; padding: 0 0.6rem; font-size: 0.7rem; }
   /* バトルの手順の帯は、ステップだけにする。場所は、拡大した枠と、光っているスクエアで分かる */
   .procedure__place { display: none; }
+  /* スマッシュ判定の手順の帯は、「のダメージ」を外す。かなが全角の幅の字体では、「考え中…」を続けると 375px に収まらない */
+  .procedure__damage { display: none; }
+  /* 回復ステップの帯は、回復する量を外して「2 枚めくる」だけにする。量はステップの一覧とダメージの数値で分かる */
+  .procedure__recovered { display: none; }
 
   /*
    * 盤面は PC の形のまま、画面の幅に合わせて縮める（縮める率は --board-zoom。モックでは JS が
@@ -2620,7 +2625,7 @@ body {
         <!-- まとめて対象になる効果の行（仕様書の「操作ログの効果の行」）。まとめの行を見出しにして、1 体ずつの行をその下に
              字下げして並べ、最初は折りたたむ。まとめの行を押すと開閉する -->
         <li class="log__item"><span class="log__text">ルールで捨札：見本・メカナイト、見本・霧島透</span></li>
-        <li class="log__item log__item--自分 log__item--まとめ"><button type="button" class="log__fold" aria-expanded="false" aria-controls="log-member-1 log-member-2"><span class="log__mark" aria-hidden="true"></span><span class="log__whose">自分</span><span class="log__text">敵エリアに5000ダメージ</span></button></li>
+        <li class="log__item log__item--自分 log__item--まとめ"><button type="button" class="log__fold" aria-expanded="false" aria-controls="log-member-1 log-member-2"><span class="log__mark" aria-hidden="true"></span><span class="log__whose">自分</span><span class="log__text">敵エリアの敵2体に5000ダメージ</span></button></li>
         <li class="log__item log__item--自分 log__item--1体" id="log-member-1" hidden><span class="log__whose">自分</span><span>見本・霧島透に5000ダメージ</span></li>
         <li class="log__item log__item--自分 log__item--1体" id="log-member-2" hidden><span class="log__whose">自分</span><span>見本・メカナイトに5000ダメージ</span></li>
         <li class="log__item log__item--自分"><span class="log__whose">自分</span><span>見本・光の祈り手をフリーズし、見本・竜の飛翔をプレイした</span></li>

@@ -1216,11 +1216,16 @@ function turnNumberLine(board: WirePerspective): string {
  * 「自分のターン・相手の優先権」のような 1 行。
  *
  * フェイズの名前は一覧（`phaseViews`）のほうに出るので、ここでは重ねて言わない。
+ *
+ * 自分が優先権を持っていて、自分の効果で相手が選んでいる時は「自分のターン・相手が選択中」と言う（対戦画面の仕様書の
+ * 「相手を待っている間」）。相手が優先権を持つ時は、相手が自分の手の途中で選んでいても、今のまま「相手の優先権」と
+ * 言う。選びかけてやめたことを、表示の違いから分からないようにするためである。
  */
-function priorityLine(board: WirePerspective): string {
+function priorityLine(board: WirePerspective, opponentChoosing: boolean): string {
   const whose = (player: Player): string => whoseOf(board, player)
+  const holding = board.turn.priority === board.viewer && opponentChoosing ? '相手が選択中' : `${whose(board.turn.priority)}の優先権`
 
-  return `${whose(board.turn.active)}のターン・${whose(board.turn.priority)}の優先権`
+  return `${whose(board.turn.active)}のターン・${holding}`
 }
 
 /**
@@ -2565,9 +2570,11 @@ function groupKeyOf(instruction: LoggedInstruction): string | undefined {
  *
  * - 1 体ずつか、まとめてかは、命令の前の選んだ行で決定する。対象のユニットを選んだ行（`選ぶ` の `card`）があれば、
  *   1 体ずつ選んだ効果なので、まとめない。
- * - エリアを選んだ行（`選ぶ` の `areaRow`）があれば「〈エリア〉に…」、無ければ、見る人から見た敵・味方ごとに、数で
- *   「敵3体」と言う。両方に及んだ時は「敵2体と味方2体」のように並べる。敵の全部に及んでも「全員」とは言わない。操作ログは
- *   今の盤面だけから行を組み立てるので、解決した時点に場にいた敵の数を取得できないためである。
+ * - 見る人から見た敵・味方ごとに、数で「敵3体」と言う。両方に及んだ時は「敵2体と味方2体」のように並べる。その解決の
+ *   時点で、その側のスクエアにいたユニットの全部に及んだ時は「敵全員」「味方全員」、両方の全部なら「全員」と言う。
+ *   エリアを選んだ行（`選ぶ` の `areaRow`）があれば、前にエリアを付けて「敵エリアの敵2体…」と言い、「全員」は言わない
+ *   （`groupSubject`）。
+ * - エネルギーの向きの変化は、ユニットと別にまとめ、「自分のエネルギー2枚をフリーズ」と言う（`groupedEnergyText`）。
  * - 同じユニットの BP と SP が続けて変化した時は、1 本にまとめる（「〈名前〉はターンの終わりまでBP+2000、SP+500」）。
  */
 function groupedBands(
@@ -2576,7 +2583,9 @@ function groupedBands(
   begins: number,
   lines: readonly ResolutionLine[],
 ): readonly EffectBandView[] {
-  const instructionAt = (at: number): { readonly instruction: LoggedInstruction; readonly controller: Player } | undefined => {
+  const instructionAt = (
+    at: number,
+  ): { readonly instruction: LoggedInstruction; readonly controller: Player; readonly unitsOnSquares?: Readonly<Record<Player, number>> } | undefined => {
     const event = fresh[at]?.event
     return event?.kind === '命令を実行した' ? event : undefined
   }
@@ -2598,6 +2607,19 @@ function groupedBands(
     }
   }
   const chosenBefore = (card: CardId, at: number): boolean => (firstChosen.get(card) ?? Number.POSITIVE_INFINITY) < at
+  const energiesNow = energyIdsIn(board)
+  /**
+   * 行の対象が、命令を実行した時点でエネルギーだったか。ログが持っていればそれを使う（`energy`）。ユニットを指した行は、
+   * スクエアにいたユニットの数（`unitsOnSquares`）を持つ。どちらも無いのは古いサーバのログなので、今の盤面のエネルギーゾーンで
+   * 判断する。今の盤面で判断すると、後でゾーンを離れたカードの、過去のまとめの行が変化してしまうためである。
+   */
+  const onEnergy = (line: ResolutionLine): boolean => {
+    const own = ownOf(line)
+    if (own === undefined || own.instruction.kind !== '向きを変える') return false
+    if (own.instruction.energy === true) return true
+    if (own.unitsOnSquares !== undefined) return false
+    return own.instruction.card !== undefined && energiesNow.has(own.instruction.card)
+  }
   const targetOf = (line: ResolutionLine): CardId | undefined => {
     const own = ownOf(line)?.instruction
     return own !== undefined && 'card' in own && typeof own.card === 'string' ? own.card : undefined
@@ -2606,12 +2628,14 @@ function groupedBands(
     const own = ownOf(line)
     const card = targetOf(line)
     const key = own === undefined ? undefined : groupKeyOf(own.instruction)
-    return key === undefined || card === undefined || chosenBefore(card, line.at) || line.events.length !== 1 ? undefined : `${key}／${own!.controller}`
+    if (key === undefined || card === undefined || chosenBefore(card, line.at) || line.events.length !== 1) return undefined
+    // エネルギーとユニットは、続けて同じ向きになっても別々にまとめる。言い方が違う（`groupedText`）。
+    return `${key}／${own!.controller}${onEnergy(line) ? '／エネルギー' : ''}`
   }
   /** 行が言う、選ぶ命令を除いた命令の数。選んだ行をまとめた行も、命令が 1 つなら 1 である。 */
   const ownCountOf = (line: ResolutionLine): number => line.events.filter((at) => instructionAt(at)?.instruction.kind !== '選ぶ').length
 
-  /** エリアを選んだ行の、選んだエリア。まとめた帯が「〈エリア〉に…」と言うので、その帯に含める。 */
+  /** エリアを選んだ行の、選んだエリア。まとめた帯が「〈エリア〉の敵2体…」と言うので、その帯に含める。 */
   const chosenAreaOf = (line: ResolutionLine): SquareIndex | undefined => {
     if (line.events.length !== 1) return undefined
     const own = instructionAt(line.events[0]!)?.instruction
@@ -2634,7 +2658,10 @@ function groupedBands(
     }
     const members = lines.slice(at + head, until)
     if (members.length >= 2 || (head === 1 && members.length === 1 && key !== undefined)) {
-      bands.push({ text: groupedText(board, ownOf(first!)!.instruction, members.map(targetOf) as CardId[], area), events: lines.slice(at, until).flatMap(({ events }) => events) })
+      const own = ownOf(first!)!
+      const cards = members.map(targetOf) as CardId[]
+      const text = onEnergy(first!) ? groupedEnergyText(board, own.instruction, own.controller, cards.length) : groupedText(board, own.instruction, cards, area, own.unitsOnSquares)
+      bands.push({ text, events: lines.slice(at, until).flatMap(({ events }) => events) })
       at = until
       continue
     }
@@ -2652,22 +2679,43 @@ function groupedBands(
 }
 
 /**
- * まとめた帯の、対象の言い方（「敵エリア」「敵3体」「敵2体と味方2体」）。敵か味方かは、カードの支配者で決定する。
- * 倒れて場を離れたユニットは、ログが名指ししているカード（`namedInLog`）から取得する。
+ * まとめた帯の、対象の言い方（「敵エリアの敵2体」「敵3体」「敵2体と味方2体」「敵全員」「敵全員と味方2体」「全員」）。敵か味方かは、
+ * カードの支配者で決定する。倒れて場を離れたユニットは、ログが名指ししているカード（`namedInLog`）から取得する。
+ *
+ * `unitsOnSquares` は、まとめた最初の命令を実行する前に、スクエアにいたユニットの数（`log.ts`）。その側の数と同じだけに
+ * 及んだなら「全員」と言う（総合ルール 第2部 第21章 8-2 の「敵」「味方」）。数が届かない時（古いサーバ）は、全部に
+ * 及んでも数で言う。
  */
-function groupSubject(board: WirePerspective, cards: readonly CardId[], area: SquareIndex | undefined): string {
-  if (area !== undefined) return areaLabel(board.viewer, area)
+function groupSubject(
+  board: WirePerspective,
+  cards: readonly CardId[],
+  area: SquareIndex | undefined,
+  unitsOnSquares: Readonly<Record<Player, number>> | undefined,
+): string {
   const known = namableInstances(board)
   const sides = (['敵', '味方'] as const).flatMap((side) => {
     const own = (controller: Player): boolean => (controller === board.viewer) === (side === '味方')
     const hit = cards.filter((card) => known.some((unit) => unit.id === card && own(unit.controller))).length
-    return hit === 0 ? [] : [`${side}${hit}体`]
+    // エリアを選んだ時は「全員」と言わない。`unitsOnSquares` は盤面全体の数なので、そのエリアの全員かどうかは判断できない。
+    const present = area !== undefined ? undefined : unitsOnSquares?.[side === '味方' ? board.viewer : PLAYERS.find((player) => player !== board.viewer)!]
+    return hit === 0 ? [] : [{ side, hit, all: hit === present }]
   })
-  return sides.length === 0 ? `${cards.length}体` : sides.join('と')
+  // エリアを選んだ時も、及んだユニットを言う。エリアの呼び名だけにすると、「敵エリアを破壊した」のようにエリアそのものに
+  // 起きたように読める。
+  const where = area !== undefined ? `${areaLabel(board.viewer, area)}の` : ''
+  if (sides.length === 0) return `${where}${cards.length}体`
+  if (sides.length === 2 && sides.every(({ all }) => all)) return '全員'
+  return where + sides.map(({ side, hit, all }) => (all ? `${side}全員` : `${side}${hit}体`)).join('と')
 }
 
-function groupedText(board: WirePerspective, instruction: LoggedInstruction, cards: readonly CardId[], area: SquareIndex | undefined): string {
-  const subject = groupSubject(board, cards, area)
+function groupedText(
+  board: WirePerspective,
+  instruction: LoggedInstruction,
+  cards: readonly CardId[],
+  area: SquareIndex | undefined,
+  unitsOnSquares: Readonly<Record<Player, number>> | undefined,
+): string {
+  const subject = groupSubject(board, cards, area, unitsOnSquares)
   switch (instruction.kind) {
     case 'ユニットにダメージを与える':
       return `${subject}に${instruction.amount}ダメージ`
@@ -2680,6 +2728,23 @@ function groupedText(board: WirePerspective, instruction: LoggedInstruction, car
     default:
       return subject
   }
+}
+
+/** 両方のエネルギーゾーンにある、表側が見えているカードの識別子。 */
+function energyIdsIn(board: WirePerspective): ReadonlySet<CardId> {
+  return new Set(
+    PLAYERS.flatMap((player) => board.zones[player].エネルギーゾーン.flatMap((card) => (card.kind === '見えている' ? [card.instance.id] : []))),
+  )
+}
+
+/**
+ * エネルギーの向きをまとめて変更した帯（「自分のエネルギー2枚をフリーズ」）。「敵」「味方」はスクエアのユニットを指す言葉
+ * （総合ルール 第2部 第21章 8-2）なので、エネルギーには使わず、誰のエネルギーかと枚数で言う。全部だったかは言わない。
+ * 効果が向きを変更できるのは支配者のエネルギーだけ（エンジンの `resolve.ts`）なので、命令の支配者のエネルギーである。
+ */
+function groupedEnergyText(board: WirePerspective, instruction: LoggedInstruction, controller: Player, count: number): string {
+  const subject = `${controller === board.viewer ? '自分' : '相手'}のエネルギー${count}枚`
+  return instruction.kind === '向きを変える' ? `${subject}を${instruction.orientation}` : subject
 }
 
 /** 同じユニットの BP と SP が、同じ期限で続けて変化した時の 1 本の帯。当たらなければ `undefined`。 */
@@ -2914,8 +2979,12 @@ export function roomListView(views: readonly RoomView[], tab: RoomTab, query: st
   return { counts, matched: matched.length, paged: pagedOf(matched, page, ROOMS_PER_PAGE) }
 }
 
-/** 届いた盤面を、画面に出す形にする。 */
-export function boardView(board: WirePerspective, choosing = false): BoardView {
+/**
+ * 届いた盤面を、画面に表示する形式にする。
+ *
+ * `opponentChoosing` は、サーバが、相手が選んでいると知らせているか（`盤面` の `opponentChoosing`、#134）。
+ */
+export function boardView(board: WirePerspective, choosing = false, opponentChoosing = false): BoardView {
   const opponent = board.viewer === '先攻' ? '後攻' : '先攻'
   const names = namesIn(board)
   const pending = pendingAbilitiesIn(board, names)
@@ -2923,7 +2992,7 @@ export function boardView(board: WirePerspective, choosing = false): BoardView {
   return {
     seat: board.viewer,
     turnNumber: turnNumberLine(board),
-    priority: priorityLine(board),
+    priority: priorityLine(board, opponentChoosing),
     phases: phaseViews(board.turn.phase),
     battle: battleView(board),
     smashJudgments: smashJudgmentViews(board, names),

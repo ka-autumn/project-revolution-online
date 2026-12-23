@@ -38,7 +38,7 @@ describe('操作ログ', () => {
 
 describe('操作ログのまとめの行（対戦画面の仕様書の「操作ログの効果の行」）', () => {
   const grouped = (key: number): readonly LogLine[] => [
-    { ...line('敵エリアに5000ダメージ'), fold: { key, role: 'まとめ', count: 2 } },
+    { ...line('敵エリアの敵2体に5000ダメージ'), fold: { key, role: 'まとめ', count: 2 } },
     { ...line('テスト・Bに5000ダメージ'), fold: { key, role: '1体', count: 2 } },
     { ...line('テスト・Aに5000ダメージ'), fold: { key, role: '1体', count: 2 } },
     line('テスト・Sをプレイした'),
@@ -54,7 +54,7 @@ describe('操作ログのまとめの行（対戦画面の仕様書の「操作�
 
   it('最初は閉じていて、まとめの行を押すと 1 体ずつの行を開閉し、開いているかを aria-expanded で伝える', () => {
     const { container, getByRole } = mounted(grouped(3))
-    const fold = getByRole('button', { name: /敵エリアに5000ダメージ/ })
+    const fold = getByRole('button', { name: /敵エリアの敵2体に5000ダメージ/ })
 
     expect(fold.getAttribute('aria-expanded')).toBe('false')
     expect(members(container).every((node) => node.hidden)).toBe(true)

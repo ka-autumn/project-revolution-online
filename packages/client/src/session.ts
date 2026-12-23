@@ -134,6 +134,11 @@ export type Stage =
        * 中身を見比べてはならない。長さで切る。
        */
       readonly fresh: readonly WireLoggedEvent[]
+      /**
+       * 最後に届いた盤面が、相手が選んでいることを知らせていたか（`盤面` の `opponentChoosing`、#134）。
+       * 古いサーバからは届かないので、無い時は偽として扱う。
+       */
+      readonly opponentChoosing?: boolean
     }
 
 /**
@@ -254,6 +259,19 @@ export function sessionAfterLinkChange(session: Session, link: Link): Session {
 }
 
 /**
+ * 席についた時の、相手の繋がり。
+ *
+ * 初めて席についた時は、相手も繋がっている（相手が来たから始まる）。同じ部屋の同じ席に入り直した時は、覚えている
+ * 値のままにする。自分が繋ぎ直すと、サーバが繋いだ時点で入り直させ（`席についた`）、今の繋がり（`相手の繋がり`）を送った
+ * 後に、画面が送った `部屋に入る` の返事として、もう一度 `席についた` が届く。サーバは変化していない繋がりを送り直さない
+ * （`serve.ts` の `tellLinks`）ので、ここで真に戻すと、相手が切れているのに繋がっていると読み違える。サーバは繋ぎ直す
+ * たびに今の繋がりを送る（覚えた値を接続ごとに消す）ので、覚えている値が古いまま残ることはない。
+ */
+function opponentConnectedOnSeating(stage: Stage, seated: Extract<ToClient, { kind: '席についた' }>): boolean {
+  return stage.kind === '打っている' && stage.room === seated.room && stage.seat === seated.seat ? stage.opponentConnected : true
+}
+
+/**
  * いま入っている部屋の合言葉。どこにもいなければ `undefined`（#175）。
  *
  * 繋ぎ直した時に入り直す先である（`connection.ts`）。部屋にいるかどうかは、いまどこに
@@ -340,7 +358,7 @@ export function applyMessage(session: Session, message: ToClient, fallbackOwnNam
           room: message.room,
           opponent: message.opponent,
           own: (message.own as string | undefined) ?? fallbackOwnName ?? '',
-          opponentConnected: true,
+          opponentConnected: opponentConnectedOnSeating(stage, message),
           seat: message.seat,
           board: undefined,
           actions: [],
@@ -365,6 +383,7 @@ export function applyMessage(session: Session, message: ToClient, fallbackOwnNam
           passOutcome: message.passOutcome,
           choice: undefined,
           fresh,
+          opponentChoosing: message.opponentChoosing === true,
         },
         refusal: undefined,
       }

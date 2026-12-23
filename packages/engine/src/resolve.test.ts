@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest'
 import { putInZone } from './duel.js'
 import {
   AREAS,
+  bpPlus,
+  createContinuousEffect,
   activateTrap,
   areaOf,
   cardsIn,
@@ -124,8 +126,8 @@ const chooseFirst: Chooser = (candidates) => candidates[0]
 /**
  * できごとの記録を除いた盤面（#95）。
  *
- * 「実行できない行動は実行されず、盤面は変わらない」ことを見るのに使う。**選んだことは
- * 記録に残る**（`log.ts`）ので、記録まで含めると同じにはならない。記録はルールの判断に
+ * 「実行できない行動は実行されず、盤面は変わらない」ことを見るのに使う。選んだことは
+ * 記録に残る（`log.ts`）ので、記録まで含めると同じにはならない。記録はルールの判断に
  * 使われないので、盤面が変わっていないことはこれで見てよい。
  */
 function withoutLog(state: DuelState): Omit<DuelState, 'log'> {
@@ -593,6 +595,61 @@ describe('ユニットへのダメージ', () => {
     expect(() =>
       resolveEffect(state, forge.effect, { controller: '先攻', via: VIA, chooser: chooseFirst }),
     ).toThrowError('効果に見せていないカードが対象にされた')
+  })
+})
+
+// 総合ルール 第2部 第21章 8-2。画面が「敵全員」と言えるかを、解決の時点の数で判断するため（ADR-0080）。
+describe('ユニットを指す命令の行は、実行する前にスクエアにいたユニットの数を持つ', () => {
+  const unitCounts = (state: DuelState) =>
+    state.log.flatMap(({ event }) =>
+      event.kind === '命令を実行した' ? [[event.instruction.kind, event.unitsOnSquares] as const] : [],
+    )
+
+  it('敵の全部を破壊する効果は、命令ごとに、その命令の前の数を持つ', () => {
+    const destroyAll = triggeredAbility('登場した時', function* (duel) {
+      for (const enemy of duel.enemies()) yield* destroy(enemy)
+    })
+    const state = boardOf([mySquare, mine()], [enemySquare, theirs('敵1')], [nextEnemySquare, theirs('敵2')])
+
+    const resolved = resolveEffect(state, destroyAll.effect, { controller: '先攻', via: VIA, chooser: chooseFirst })
+
+    expect(unitCounts(resolved)).toEqual([
+      ['破壊する', { 先攻: 1, 後攻: 2 }],
+      ['破壊する', { 先攻: 1, 後攻: 1 }],
+    ])
+  })
+
+  it('ダメージ・向き・継続効果の作成の行も持つ', () => {
+    const several = triggeredAbility('登場した時', function* (duel) {
+      const [enemy] = duel.enemies()
+      if (enemy === undefined) throw new Error('敵がいる盤面で試すこと')
+      yield* damageUnit(enemy, 500)
+      yield* freeze(enemy)
+      yield* createContinuousEffect('ターンの終わりまで', bpPlus(enemy, -500))
+    })
+    const state = boardOf([mySquare, mine()], [enemySquare, theirs('敵')])
+
+    const resolved = resolveEffect(state, several.effect, { controller: '先攻', via: VIA, chooser: chooseFirst })
+
+    expect(unitCounts(resolved)).toEqual([
+      ['ユニットにダメージを与える', { 先攻: 1, 後攻: 1 }],
+      ['向きを変える', { 先攻: 1, 後攻: 1 }],
+      ['継続効果を作成する', { 先攻: 1, 後攻: 1 }],
+    ])
+    // ユニットの向きの行は、エネルギーだったこと（`energy`）を持たない。
+    const turned = resolved.log.find(({ event }) => event.kind === '命令を実行した' && event.instruction.kind === '向きを変える')?.event
+    expect(turned?.kind === '命令を実行した' ? turned.instruction : undefined).not.toHaveProperty('energy')
+  })
+
+  it('ユニットを指さない命令の行には付かない', () => {
+    const burn = triggeredAbility('登場した時', function* () {
+      yield* damagePlayer('後攻', 500)
+    })
+    const state = boardOf([mySquare, mine()], [enemySquare, theirs('敵')])
+
+    const resolved = resolveEffect(state, burn.effect, { controller: '先攻', via: VIA, chooser: chooseFirst })
+
+    expect(unitCounts(resolved)).toEqual([['プレイヤーにダメージを与える', undefined]])
   })
 })
 
@@ -1352,6 +1409,18 @@ describe('効果によるエネルギーの向きの変更', () => {
     expect(resolved.damage['先攻']).toBe(500)
   })
 
+  // 総合ルール 第2部 第21章 8-2。スクエアにいたユニットの数は、ユニットを指す命令にだけ付ける（ADR-0080）。エネルギーに
+  // 付けると、画面がエネルギーの向きの変化を「味方全員」と言ってしまう。
+  it('エネルギーの向きを変更した行は、スクエアにいたユニットの数を持たない', () => {
+    const resolved = resolve(withEnergies('リリース', 'リリース'), freezeAnEnergy)
+
+    const turned = resolved.log.flatMap(({ event }) => (event.kind === '命令を実行した' && event.instruction.kind === '向きを変える' ? [event] : []))
+    expect(turned).toHaveLength(1)
+    expect(turned[0]).not.toHaveProperty('unitsOnSquares')
+    // 後でゾーンを離れても、画面がエネルギーの行と分かるように、実行した時点でエネルギーだったことを持つ。
+    expect(turned[0]?.instruction).toMatchObject({ kind: '向きを変える', energy: true })
+  })
+
   it('フリーズ状態のエネルギーをリリースする', () => {
     const resolved = resolve(withEnergies('フリーズ', 'フリーズ'), function* (duel) {
       const energy = yield* choose(duel.energyZone())
@@ -1435,13 +1504,14 @@ describe('効果によるエネルギーの向きの変更', () => {
     expect(withoutLog(resolved)).toEqual(withoutLog(state))
   })
 
-  it('向きを変えたことは、これまでと同じ形でログに残る', () => {
+  it('向きを変えたことは、ユニットの向きと同じ形に、エネルギーだったことを加えてログに残る', () => {
     const resolved = resolve(withEnergies('リリース'), freezeAnEnergy)
 
     expect(executedInstructions(resolved)).toContainEqual({
       kind: '向きを変える',
       card: '先攻のエネルギー0',
       orientation: 'フリーズ',
+      energy: true,
     })
   })
 
