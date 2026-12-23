@@ -83,17 +83,34 @@ export function cardRevealed(board: WirePerspective, card: WireCardInstance, tra
   }
 }
 
+/**
+ * 裏返した盤面のログの形式。`新しいサーバ` は、ステップの見出しの後に裏返した行（#467）が続く。`古いサーバ` は
+ * 見出しだけ。`知らない種類` は、見出しの後に、この画面が知らない種類のできごとが続く。古い画面が新しいサーバから
+ * 裏返した行を受け取った時と同じ形式になる。
+ */
+export type FlippedLog = '新しいサーバ' | '古いサーバ' | '知らない種類'
+
 /** 今の判定で、表向きに置いたカードを裏返した盤面（同 第3部 第20章 1）。 */
-export function cardFlipped(board: WirePerspective): WirePerspective {
+export function cardFlipped(board: WirePerspective, shape: FlippedLog = '新しいサーバ'): WirePerspective {
   const judgment = board.smashJudgments.at(-1)!
   const { player, faceUp, round } = judgment
+  const flipping = board.zones[player].スマッシュゾーン.find((card) => card.kind === '見えている' && card.instance.id === faceUp)
   const cards = board.zones[player].スマッシュゾーン.map((card) =>
-    card.kind === '見えている' && card.instance.id === faceUp ? facedown(card.trackingId!) : card,
+    card === flipping && card.kind === '見えている' ? facedown(card.trackingId!) : card,
   )
+  const name = flipping?.kind === '見えている' ? flipping.instance.card.name : undefined
+  // 待機中の判定が表向きに置いたカードは、まだスマッシュではない（総合ルール 第2部 第21章 7-2。エンジンの `smashesOf`）。
+  const waiting = board.smashJudgments.slice(0, -1).map((each) => each.faceUp)
+  const smashes = cards.filter((card) => card.kind !== '見えている' || !waiting.includes(card.instance.id)).length
+  const confirmed = {
+    新しいサーバ: [{ kind: '確定ステップで裏返した', player, name, smashes } as const],
+    古いサーバ: [],
+    知らない種類: [{ kind: 'この画面が知らないできごと', player } as unknown as WireDuelEvent],
+  }[shape]
 
   return {
     ...withSmashZone(board, player, cards),
-    log: loggedIn(board, [{ kind: 'スマッシュ判定のステップが変わった', player, step: '確定ステップ', round }]),
+    log: loggedIn(board, [{ kind: 'スマッシュ判定のステップが変わった', player, step: '確定ステップ', round }, ...confirmed]),
     smashJudgments: [...board.smashJudgments.slice(0, -1), { ...judgment, step: '確定ステップ', faceUp: undefined }],
   }
 }

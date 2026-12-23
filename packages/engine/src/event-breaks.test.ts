@@ -146,7 +146,7 @@ describe('フェイズの中の途中の盤面: スマッシュと判定', () =>
     const hopeStep = passUntil(smashed().state, ({ smashJudgments }) => smashJudgments[0]?.step === '希望ステップ')
     const confirm = passUntil(hopeStep.state, ({ smashJudgments }) => smashJudgments[0]?.step === '確定ステップ')
 
-    expect(lastKinds(confirm.eventBreaks)).toEqual(['スマッシュ判定のステップが変わった'])
+    expect(lastKinds(confirm.eventBreaks)).toEqual(['確定ステップで裏返した'])
     expect(confirm.eventBreaks[0]?.smashJudgments[0]?.faceUp).toBeUndefined()
     expect(confirm.eventBreaks[0]?.log).toEqual(confirm.state.log)
   })
@@ -391,7 +391,7 @@ describe('フェイズの中の途中の盤面: 自動対戦', () => {
         'ダメージを受けた',
         'ダメージを回復した',
         '希望ステップでめくった',
-        'スマッシュ判定のステップが変わった',
+        '確定ステップで裏返した',
         '能力を解決した',
         '命令を実行した',
         'バトルダメージを与えた',

@@ -159,7 +159,8 @@ export function rangesOf(
     } else if (event.kind === '希望ステップでめくった') {
       cut('めくる', eventAt(at - 1)?.kind === 'スマッシュ判定のステップが変わった' ? at - 1 : at, at + 1)
     } else if (event.kind === 'スマッシュ判定のステップが変わった' && event.step === '確定ステップ') {
-      cut('裏返す', at, at + 1)
+      // 裏返した行（#467）は、裏返した盤面と一緒に書き留めてある。古いサーバからは届かない。
+      cut('裏返す', at, next?.kind === '確定ステップで裏返した' ? at + 2 : at + 1)
     } else if (event.kind === 'スマッシュ判定が終わった') {
       cut('判定の終了', at, next?.kind === 'スマッシュ判定が戻った' ? at + 2 : at + 1)
     } else if (beginsEffect(event)) {

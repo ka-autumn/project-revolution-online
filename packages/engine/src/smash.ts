@@ -1,6 +1,6 @@
 import { hopeOf } from './card.js'
 import { satisfiesLevel } from './cost.js'
-import { cardsIn, recoverDamage, topOfLibrary, withEventBreak } from './duel.js'
+import { cardsIn, recoverDamage, smashesOf, topOfLibrary, withEventBreak } from './duel.js'
 import type { BankedAbility, CardId, CardInstance, DuelState } from './duel.js'
 import { record } from './log.js'
 import { PLAYERS } from './player.js'
@@ -225,14 +225,34 @@ function beginStep(state: DuelState, judgment: SmashJudgment, chooser: Chooser):
     case '希望ステップ':
       return beginHopeStep(begun, judgment, chooser)
     case '確定ステップ':
-      // 表向きで置かれているカードを裏返す。裏向きになったカードはスマッシュとして扱われる
-      // （総合ルール 第3部 第20章 1）。
-      {
-        const flipped = withJudgment(begun, { ...judgment, faceUp: undefined })
-        // 裏返すカードが無ければ、盤面は変化しないので書き留めない。
-        return judgment.faceUp === undefined ? flipped : withEventBreak(flipped)
-      }
+      return beginConfirmationStep(begun, judgment)
   }
+}
+
+/**
+ * 確定ステップの始めの処理（総合ルール 第3部 第20章 1）。
+ *
+ * 表向きで置かれているカードを裏返す。裏向きになったカードはスマッシュとして扱われる。
+ *
+ * 裏返したこと、または裏返すカードが無かったことを積む（#467）。どちらの場合も積むのは、
+ * スマッシュが確定するのがこのステップであり、増えなかったこともログを読んで分かるように
+ * するためである。表向きのカードが希望の効果でスマッシュゾーンを離れていれば、裏返すカードは
+ * 無い。`faceUp` は離れた後も残っている（`SmashJudgment.faceUp`）ので、スマッシュゾーンに
+ * あるかを確認する。
+ */
+function beginConfirmationStep(state: DuelState, judgment: SmashJudgment): DuelState {
+  const { player } = judgment
+  const flipped = withJudgment(state, { ...judgment, faceUp: undefined })
+  const card = cardsIn(state, player, 'スマッシュゾーン').find((each) => each.id === judgment.faceUp)
+  const recorded = record(flipped, {
+    kind: '確定ステップで裏返した',
+    player,
+    name: card?.card.name,
+    smashes: smashesOf(flipped, player).length,
+  })
+  // 書き留めるのは、積んだ後である。裏返した盤面に、その行も含まれる。表向きのカードを覚えて
+  // いなければ、盤面は変化しないので書き留めない。
+  return judgment.faceUp === undefined ? recorded : withEventBreak(recorded)
 }
 
 /**

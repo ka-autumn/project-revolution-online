@@ -1591,6 +1591,16 @@ export function logLines(board: WirePerspective, choosing = false): readonly Log
       // 裏返された後も名前を持ち続ける（`log.ts` の `DuelEvent`）ので、盤面から引き直さない。
       case '希望ステップでめくった':
         return { whose: whose(event.player), text: `${event.name}を希望ステップでめくった` }
+      // スマッシュが確定するのはここである（総合ルール 第3部 第20章 1、#467）。数は、裏返した後のそのプレイヤーの
+      // スマッシュの数。裏返すカードが無かった時も、増えなかったことが分かるように 1 行を出力する。
+      case '確定ステップで裏返した':
+        return {
+          whose: whose(event.player),
+          text:
+            event.name === undefined
+              ? `裏返すカードは無かった。スマッシュは${event.smashes}のまま`
+              : `${event.name}を裏返した。スマッシュが${event.smashes}になった`,
+        }
       // 手順とステップの区切り（#133）。誰のものかは文の中で言う。 区切りの行は
       // どちらのプレイヤーのものでもない（`separator`）ので、色や見出しには載らない。
       // バトルに持ち主はいないが、スマッシュ判定はダメージを受けたプレイヤーのものであり、
