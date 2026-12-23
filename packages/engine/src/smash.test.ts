@@ -65,6 +65,9 @@ const hopeful = defineUnit({
   ],
 })
 
+/** 盤面を組み立てる時に、既にスマッシュとして置いておくカード（`withSmashes`）。 */
+const alreadySmashed = defineUnit({ name: 'テスト・前からあるスマッシュ', level: 1, colors: ['赤'], bp: 1000, sp: 1000 })
+
 /** 先攻から見た中央エリアと敵エリアのスクエア。 */
 const centerSquare: Square = { row: 1, column: 1 }
 const anotherCenterSquare: Square = { row: 1, column: 0 }
@@ -601,12 +604,16 @@ describe('確定ステップ', () => {
     return state.log.flatMap(({ event }) => (event.kind === '確定ステップで裏返した' ? [event] : []))
   }
 
+  /** 確定ステップで裏返すカード。既にあるスマッシュ（`alreadySmashed`）や山札の残りと名前で区別する。 */
+  const firstFlipped = defineUnit({ name: 'テスト・1枚目に裏返す', level: 1, colors: ['赤'], bp: 1000, sp: 1000 })
+  const secondFlipped = defineUnit({ name: 'テスト・2枚目に裏返す', level: 1, colors: ['赤'], bp: 1000, sp: 1000 })
+
   // 総合ルール 第3部 第20章 1。スマッシュが確定するのはここなので、ログを読んで分かるようにする。
   it('裏返したカードの名前と、裏返した後のスマッシュの数が残る', () => {
-    const confirmed = endStep(endStep(withSmashes(smashedFromCenter(), 3)))
+    const confirmed = endStep(endStep(withSmashes(smashedFromCenter(sp1000, [firstFlipped]), 3)))
 
     expect(confirmations(confirmed)).toEqual([
-      { kind: '確定ステップで裏返した', player: '後攻', name: vanilla.name, smashes: 4 },
+      { kind: '確定ステップで裏返した', player: '後攻', name: firstFlipped.name, smashes: 4 },
     ])
   })
 
@@ -640,25 +647,32 @@ describe('確定ステップ', () => {
     ])
   })
 
-  // 総合ルール 第3部 第17章 3・第20章 1。確定ステップごとに 1 件ずつ残る。
+  // 総合ルール 第3部 第17章 3・第3部 第20章 1。確定ステップごとに 1 件ずつ、そのステップで裏返したカードの名前と、
+  // その時点の数で残る。
   it('繰り返す判定では、確定ステップごとに 1 件ずつ残る', () => {
-    let current = withSmashes(smashedFromEnemyArea(sp1500), 2)
-    while (current.smashJudgments.length > 0) current = endStep(current)
+    const smashed = withSmashes(smashedFromEnemyArea(sp1500, [firstFlipped, secondFlipped]), 2)
+    const first = { kind: '確定ステップで裏返した', player: '後攻', name: firstFlipped.name, smashes: 3 } as const
+    const second = { kind: '確定ステップで裏返した', player: '後攻', name: secondFlipped.name, smashes: 4 } as const
 
-    expect(confirmations(current)).toEqual([
-      { kind: '確定ステップで裏返した', player: '後攻', name: vanilla.name, smashes: 3 },
-      { kind: '確定ステップで裏返した', player: '後攻', name: vanilla.name, smashes: 4 },
-    ])
+    // 回復ステップ → 第１希望ステップ → 第１確定ステップ
+    const firstConfirmed = endStep(endStep(smashed))
+    expect(stepOf(firstConfirmed)).toBe('確定ステップ')
+    expect(confirmations(firstConfirmed)).toEqual([first])
+
+    // → 第２希望ステップ → 第２確定ステップ
+    const secondConfirmed = endStep(endStep(firstConfirmed))
+    expect(stepOf(secondConfirmed)).toBe('確定ステップ')
+    expect(confirmations(secondConfirmed)).toEqual([first, second])
   })
 
-  /** 後攻のスマッシュゾーンにカードを `count` 枚置いた盤面。 */
+  /** 後攻のスマッシュゾーンにカードを `count` 枚置いた盤面。裏返すカードと名前で区別できるよう、別のカードにする。 */
   function withSmashes(state: DuelState, count: number): DuelState {
     return putInZone(
       state,
       '後攻',
       'スマッシュゾーン',
       Array.from({ length: count }, (_, index) =>
-        instantiate({ id: `後攻のスマッシュ${index}`, card: vanilla, owner: '後攻' }),
+        instantiate({ id: `後攻のスマッシュ${index}`, card: alreadySmashed, owner: '後攻' }),
       ),
     )
   }
