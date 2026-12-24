@@ -52,7 +52,7 @@ const OWN_AREA = 0
 const CENTER = 1
 const ENEMY_AREA = 2
 
-/** 移動できないユニット。移動の手と比べずに、効果を使うかどうかだけを見るために、ムーブアイコンを持たせない。 */
+/** 移動できないユニット。移動の手と比べずに、効果を使うかどうかだけを確認するために、ムーブアイコンを持たせない。 */
 function unit(name: string, bp: number, sp: number): Card {
   return defineUnit({ name: `テスト・${name}`, level: 0, bp, sp, moveIcon: [] })
 }
