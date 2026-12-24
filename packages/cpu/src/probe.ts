@@ -1,8 +1,10 @@
-import { UNTARGETED_MAY_ACTIONS, ZONE_PLACE_SPECS } from '@revolution/engine'
+import { UNTARGETED_MAY_ACTIONS, ZONE_PLACE_SPECS, defineTrap } from '@revolution/engine'
 import type {
+  Card,
   CardId,
   CardInTrapZone,
   CardInZone,
+  DuelPerspective,
   DuelView,
   EffectStep,
   GrantableAbility,
@@ -71,18 +73,50 @@ type Run =
       readonly mayDecline: boolean
       readonly picker: '支配者' | '相手'
     }
+  // 見えていないことで続きが分かれる所。誰も選ばないので、分かれた先それぞれの見込みを持つ。答えの並びには、
+  // 分かれた先の番号を入れて回し直す。
+  | { readonly kind: '見込み'; readonly chances: readonly number[] }
   | { readonly kind: '回せない' }
 
 /** 1 回に回す命令の上限。終わらない効果で止まらないようにする。 */
 const MAX_STEPS = 200
 
 /**
+ * 相手がトラップゾーンに伏せたカードが、本物のトラップである見込み（ADR-0086）。
+ *
+ * トラップ以外のカードも、トラップとしてトラップゾーンに置ける（総合ルール 第2部 第20章 3-5）。伏せて
+ * あるのは本物のトラップであることが多い、という開発者の経験から決定した値で、測った値ではない。伏せて
+ * あるカードそのものは参照しない。
+ */
+const REAL_TRAP_CHANCE = 0.8
+
+/** 見えていないカードを、本物のトラップだったものとして効果に返す時の表記。種別のほかは中身を持たない。 */
+const UNSEEN_TRAP: Card = defineTrap({ name: '', level: 0, triggerIcon: { kind: 'プラン' } })
+
+/** トラップゾーンのそのカードが、射影した盤面で見えていれば、その表記。見えていなければ `undefined`。 */
+function seenInTrapZone(perspective: DuelPerspective, card: CardInTrapZone): Card | undefined {
+  for (const each of perspective.zones[card.player]['トラップゾーン']) {
+    if (each.kind === '見えている' && each.instance.id === card.id) return each.instance.card
+  }
+  return undefined
+}
+
+/**
  * 答えの並びを決定して、効果を 1 回回す。
  *
  * 並びを使い切って、さらに選ぶことがあれば、そこで止めて候補を返す。`複数を選ぶ` は前から順に
  * 選ぶ。山札を読む命令には、空の山札を返す（山札の中身は見えない）。
+ *
+ * トラップゾーンのカードを捨札に置く命令には、エンジンと同じに、置いた後の表記を返す（`effect.ts` の
+ * `discardTrapZoneCard`）。返すのは、射影した盤面で見えているカードの表記だけである。自分が伏せたカードが
+ * これに当たる。見えていないカードは、本物のトラップだった場合とそうでなかった場合の 2 通りに分けて回す。
+ * 捨札に置いたカードは、効果に見せる捨札には追加しない（空回しは盤面を変更しない）。
  */
-function runScripted(start: () => EffectStep<void>, script: readonly ScriptStep[], controller: Player): Run {
+function runScripted(
+  start: () => EffectStep<void>,
+  script: readonly ScriptStep[],
+  { controller, perspective }: Pick<Budget, 'controller' | 'perspective'>,
+): Run {
   const instructions: Instruction[] = []
   let used = 0
   try {
@@ -140,6 +174,20 @@ function runScripted(start: () => EffectStep<void>, script: readonly ScriptStep[
         case '自分の山札を読む':
           reply = []
           break
+        case 'トラップゾーンのカードを捨札に置く': {
+          instructions.push(instruction)
+          const seen = seenInTrapZone(perspective, instruction.card)
+          if (seen !== undefined) {
+            reply = seen
+            break
+          }
+          if (used >= script.length) return { kind: '見込み', chances: [REAL_TRAP_CHANCE, 1 - REAL_TRAP_CHANCE] }
+
+          // 分かれた先の 0 番は本物のトラップだった場合。それ以外は、今までと同じに、何も返さずに進む。
+          reply = script[used] === 0 ? UNSEEN_TRAP : undefined
+          used += 1
+          break
+        }
         default:
           instructions.push(instruction)
       }
@@ -158,6 +206,8 @@ interface Budget {
   remaining: number
   /** 空回しをする能力の支配者。引くなどの動きを、誰のものとして点数にするかを決定する。 */
   readonly controller: Player
+  /** 効果に見せている、射影した盤面。命令に返す値を、見えているものから作成する。 */
+  readonly perspective: DuelPerspective
 }
 
 /** その選択で選べる答え。 */
@@ -186,9 +236,23 @@ function best(
   if (budget.remaining <= 0) return undefined
   budget.remaining -= 1
 
-  const run = runScripted(start, script, budget.controller)
+  const run = runScripted(start, script, budget)
   if (run.kind === '回せない') return undefined
   if (run.kind === '終わった') return { score: score(run.instructions), instructions: run.instructions }
+
+  // 見えていないことで分かれる所は、誰も選ばないので、分かれた先の点数を見込みで均す。命令の並びは、見込みが
+  // いちばん大きい先のものを返す。
+  if (run.kind === '見込み') {
+    let expected = 0
+    let likeliest: { readonly chance: number; readonly scored: Scored } | undefined = undefined
+    for (const [index, chance] of run.chances.entries()) {
+      const each = best(start, [...script, index], score, budget)
+      if (each === undefined) return undefined
+      expected += chance * each.score
+      if (likeliest === undefined || chance > likeliest.chance) likeliest = { chance, scored: each }
+    }
+    return likeliest === undefined ? undefined : { score: expected, instructions: likeliest.scored.instructions }
+  }
 
   let found: Scored | undefined = undefined
   for (const step of stepsOf(run)) {
@@ -203,7 +267,11 @@ function best(
 /** 効果を回して、支配者から見た損得の点数と、その時の命令の並びを返す。回せなければ `undefined`。 */
 export function probeEffectRun(setting: ProbeSetting, start: (view: DuelView) => EffectStep<void>): Scored | undefined {
   const view = viewFrom(setting)
-  return best(() => start(view), [], (instructions) => scoreInstructions(setting, instructions), { remaining: BUDGET, controller: setting.controller })
+  return best(() => start(view), [], (instructions) => scoreInstructions(setting, instructions), {
+    remaining: BUDGET,
+    controller: setting.controller,
+    perspective: setting.perspective,
+  })
 }
 
 /** 効果を回して、支配者から見た損得の点数を返す。回せなければ `undefined`。 */
@@ -227,14 +295,22 @@ export function probeChoice(
   const view = viewFrom(setting)
   const begin = (): EffectStep<void> => start(view)
   const score = (instructions: readonly Instruction[]): number => scoreInstructions(setting, instructions)
-  const budget: Budget = { remaining: BUDGET, controller: setting.controller }
+  const budget: Budget = { remaining: BUDGET, controller: setting.controller, perspective: setting.perspective }
   const wanted = [...keys].sort().join('|')
 
   const search = (script: readonly ScriptStep[]): ReturnType<typeof probeChoice> => {
     if (budget.remaining <= 0) return undefined
     budget.remaining -= 1
 
-    const run = runScripted(begin, script, budget.controller)
+    const run = runScripted(begin, script, budget)
+    // いま聞かれている選択は、見えていないことで分かれた先にあることがある。分かれた先を順に探す。
+    if (run.kind === '見込み') {
+      for (const index of run.chances.keys()) {
+        const found = search([...script, index])
+        if (found !== undefined) return found
+      }
+      return undefined
+    }
     if (run.kind !== '選ぶ') return undefined
 
     const probeKeys = run.candidates.map(keyOfProbe)
