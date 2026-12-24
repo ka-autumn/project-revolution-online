@@ -1,0 +1,314 @@
+import { describe, expect, it } from 'vitest'
+import {
+  BATTLE_SPACE,
+  applyWithAnswers,
+  areaOf,
+  bpPlus,
+  choose,
+  createContinuousEffect,
+  defineStrategy,
+  defineUnit,
+  emptyDuelState,
+  indexOfSquare,
+  instantiate,
+  legalActions,
+  perspectiveOf,
+  placeOnSquare,
+  putOnSquare,
+  randomFromSeed,
+} from '@revolution/engine'
+import type {
+  Card,
+  CardInstance,
+  ChoiceAnswer,
+  DuelState,
+  DuelView,
+  LegalAction,
+  Phase,
+  Player,
+  PlayerZone,
+  Square,
+  WireCandidate,
+} from '@revolution/engine'
+import { actionViewOf, choiceViewOf } from './player.js'
+import { probeEffect } from './probe.js'
+import { scoredCpu } from './scored-cpu.js'
+
+/**
+ * 効果でユニットを置いた先のバトルを、CPU が見積もって手を選ぶか（ADR-0086、#386）。
+ *
+ * 盤面は架空のカードで組み立てる（ADR-0002）。CPU に渡すのは、組み立てた完全な盤面から
+ * `actionViewOf`・`choiceViewOf` を通した射影だけである（ADR-0060）。
+ */
+
+const PASS = { kind: '優先権を放棄する' } as const
+
+/** 先攻から見た、行（row）の呼び名。先攻の味方エリアは 0 行、敵エリアは 2 行である（`board.ts` の `areaOf`）。 */
+const OWN_AREA = 0
+const CENTER = 1
+const ENEMY_AREA = 2
+
+/** 移動できないユニット。移動の手と比べずに、効果を使うかどうかだけを見るために、ムーブアイコンを持たせない。 */
+function unit(name: string, bp: number, sp: number): Card {
+  return defineUnit({ name: `テスト・${name}`, level: 0, bp, sp, moveIcon: [] })
+}
+
+function at(row: number, column: number): Square {
+  return { row, column } as Square
+}
+
+function withZone(state: DuelState, player: Player, zone: PlayerZone, cards: readonly CardInstance[]): DuelState {
+  return {
+    ...state,
+    zones: { ...state.zones, [player]: { ...state.zones[player], [zone]: [...state.zones[player][zone], ...cards] } },
+  }
+}
+
+/** 先攻のターンの、そのフェイズで先攻が優先権を持っている盤面。両方の山札にカードを置いておく。 */
+function sceneAt(phase: Phase): DuelState {
+  const library = (player: Player): readonly CardInstance[] =>
+    Array.from({ length: 20 }, (_, index) => instantiate({ id: `${player}-山札${index}`, card: unit('山札', 0, 0), owner: player }))
+  const state = withZone(withZone(emptyDuelState(), '先攻', '山札', library('先攻')), '後攻', '山札', library('後攻'))
+  return { ...state, turn: { ...state.turn, number: 3, active: '先攻', priority: '先攻', phase, passedBy: undefined } }
+}
+
+function onSquare(state: DuelState, square: Square, id: string, card: Card, owner: Player): DuelState {
+  return putOnSquare(state, square, instantiate({ id, card, owner }))
+}
+
+function inHand(state: DuelState, id: string, card: Card): DuelState {
+  return withZone(state, '先攻', '手札', [instantiate({ id, card, owner: '先攻' })])
+}
+
+function picked(state: DuelState): LegalAction | undefined {
+  return scoredCpu.pickAction(actionViewOf(state, state.turn.priority), randomFromSeed(1))?.action
+}
+
+/** その手を選び、効果が選ばせる所に CPU が答えた候補を、答えた順に返す。 */
+function chosenBy(state: DuelState, action: LegalAction, seed = 1): readonly (WireCandidate | undefined)[] {
+  const answers: ChoiceAnswer[] = []
+  const chosen: (WireCandidate | undefined)[] = []
+  for (;;) {
+    const progress = applyWithAnswers(state, action, answers)
+    if (progress.kind !== '選んでほしい') return chosen
+
+    const { answer } = scoredCpu.answer(choiceViewOf(progress.board, progress.choice), randomFromSeed(seed))
+    chosen.push(typeof answer === 'number' ? progress.choice.candidates[answer] : undefined)
+    answers.push(answer)
+  }
+}
+
+function play(state: DuelState, id: string): LegalAction {
+  const action = legalActions(state).find((each) => each.kind === 'カードをプレイする' && each.declaration.card === id)
+  if (action === undefined) throw new Error(`${id} をプレイできるはずだった`)
+  return action
+}
+
+/** 支配者の味方エリアのうち、自分のユニットがいないスクエア。相手のユニットがいるスクエアは含む。 */
+function homeSquaresWithoutAllies(duel: DuelView): readonly Square[] {
+  const taken = duel.allies().map((ally) => indexOfSquare(ally.square))
+  return BATTLE_SPACE.filter((square) => areaOf(duel.controller, square) === '味方エリア' && !taken.includes(indexOfSquare(square)))
+}
+
+/** 敵がいて、自分のユニットがいないスクエア。 */
+function squaresWithEnemiesOnly(duel: DuelView): readonly Square[] {
+  const taken = duel.allies().map((ally) => indexOfSquare(ally.square))
+  const withEnemy = duel.enemies().map((enemy) => indexOfSquare(enemy.square))
+  return BATTLE_SPACE.filter((square) => withEnemy.includes(indexOfSquare(square)) && !taken.includes(indexOfSquare(square)))
+}
+
+/** 「自分の捨札にあるユニットを 1 枚選び、味方エリアにリリースして置く」。 */
+const fromDiscardPile = defineStrategy({
+  name: 'テスト・捨札から味方エリアに置く',
+  level: 0,
+  effect: function* (duel) {
+    const target = yield* choose(duel.discardPile().filter((each) => each.card.type === 'ユニット'))
+    if (target === undefined) return
+
+    const square = yield* choose(homeSquaresWithoutAllies(duel))
+    if (square !== undefined) yield* placeOnSquare(target, square, 'リリースして置く')
+  },
+})
+
+/** 「自分のプランゾーンにあるユニットを、味方エリアにリリースして置く」。 */
+const fromPlanZone = defineStrategy({
+  name: 'テスト・プランゾーンから味方エリアに置く',
+  level: 0,
+  effect: function* (duel) {
+    const [plan] = duel.planZone()
+    if (plan === undefined || plan.card.type !== 'ユニット') return
+
+    const square = yield* choose(homeSquaresWithoutAllies(duel))
+    if (square !== undefined) yield* placeOnSquare(plan, square, 'リリースして置く')
+  },
+})
+
+/** 「味方を 1 枚選び、敵のいるスクエアに向きを変えずに置く」。 */
+const ontoEnemy = defineStrategy({
+  name: 'テスト・味方を敵のいるスクエアに置く',
+  level: 0,
+  effect: function* (duel) {
+    const ally = yield* choose(duel.allies())
+    if (ally === undefined) return
+
+    const square = yield* choose(squaresWithEnemiesOnly(duel))
+    if (square !== undefined) yield* placeOnSquare(ally, square, '向きを変えずに置く')
+  },
+})
+
+/**
+ * 置いた先に敵がいれば、バトルが発生する（総合ルール 第3部 第11章 1）。お互いに、その時点の BP と同じ
+ * ダメージを与え（同 第13章 1、第15章 1）、BP と同じかそれ以上のダメージを受けたユニットは捨札に置かれる
+ * （同 第4部 第14章 4-6）。
+ */
+describe('スクエアの外から味方エリアに置く効果', () => {
+  const strong = unit('強い', 4000, 1000)
+  const weak = unit('弱い', 2000, 1000)
+
+  function withDiscardPile(state: DuelState, cards: readonly (readonly [string, Card])[]): DuelState {
+    return withZone(state, '先攻', '捨札', cards.map(([id, card]) => instantiate({ id, card, owner: '先攻' })))
+  }
+
+  it('味方エリアにいる敵に勝てるユニットが捨札にあれば、効果を使い、その敵のいるスクエアに置く', () => {
+    let state = inHand(sceneAt('メインフェイズ'), 's', fromDiscardPile)
+    state = withDiscardPile(state, [['p', strong], ['q', weak]])
+    state = onSquare(state, at(OWN_AREA, 0), 'x', unit('入り込んだ敵', 3000, 1000), '後攻')
+
+    expect(picked(state)).toEqual(play(state, 's'))
+    for (let seed = 0; seed < 20; seed += 1) {
+      expect(chosenBy(state, play(state, 's'), seed)).toEqual([
+        { kind: '見えている', card: 'p' },
+        { kind: 'スクエア', square: at(OWN_AREA, 0) },
+      ])
+    }
+  })
+
+  it('勝てるユニットが無ければ、敵のいるスクエアを避けて、空いたスクエアに置く', () => {
+    let state = inHand(sceneAt('メインフェイズ'), 's', fromDiscardPile)
+    state = withDiscardPile(state, [['q', weak]])
+    state = onSquare(state, at(OWN_AREA, 0), 'x', unit('入り込んだ敵', 3000, 1000), '後攻')
+
+    expect(picked(state)).toEqual(play(state, 's'))
+    for (let seed = 0; seed < 20; seed += 1) {
+      // 捨札のユニットは 1 枚だけなので、選ばせるのは置き先だけである。
+      const [square] = chosenBy(state, play(state, 's'), seed)
+      expect(square?.kind).toBe('スクエア')
+      expect(square).not.toEqual({ kind: 'スクエア', square: at(OWN_AREA, 0) })
+    }
+  })
+
+  it('置けるスクエアのどこでもバトルに負け、ほかの得も無ければ、効果を使わない', () => {
+    let state = inHand(sceneAt('メインフェイズ'), 's', fromDiscardPile)
+    state = withDiscardPile(state, [['q', weak]])
+    for (const column of [0, 1, 2]) {
+      state = onSquare(state, at(OWN_AREA, column), `x${column}`, unit('入り込んだ敵', 5000, 1000), '後攻')
+    }
+
+    expect(legalActions(state)).toContainEqual(play(state, 's'))
+    expect(picked(state)).toEqual(PASS)
+  })
+
+  it('プランゾーンのユニットが、味方エリアにいる敵に勝てれば、効果を使い、その敵のいるスクエアに置く', () => {
+    let state = inHand(sceneAt('メインフェイズ'), 's', fromPlanZone)
+    state = withZone(state, '先攻', 'プランゾーン', [instantiate({ id: 'plan', card: strong, owner: '先攻' })])
+    state = onSquare(state, at(OWN_AREA, 2), 'x', unit('入り込んだ敵', 3000, 1000), '後攻')
+
+    expect(picked(state)).toEqual(play(state, 's'))
+    for (let seed = 0; seed < 20; seed += 1) {
+      expect(chosenBy(state, play(state, 's'), seed)).toEqual([{ kind: 'スクエア', square: at(OWN_AREA, 2) }])
+    }
+  })
+
+  it('プランゾーンのユニットが、置けるスクエアのどこでもバトルに負けるなら、効果を使わない', () => {
+    let state = inHand(sceneAt('メインフェイズ'), 's', fromPlanZone)
+    state = withZone(state, '先攻', 'プランゾーン', [instantiate({ id: 'plan', card: weak, owner: '先攻' })])
+    for (const column of [0, 1, 2]) {
+      state = onSquare(state, at(OWN_AREA, column), `x${column}`, unit('入り込んだ敵', 5000, 1000), '後攻')
+    }
+
+    expect(legalActions(state)).toContainEqual(play(state, 's'))
+    expect(picked(state)).not.toEqual(play(state, 's'))
+  })
+})
+
+describe('スクエアにいる味方を、敵のいるスクエアに置く効果', () => {
+  it('バトルに勝てる味方がいれば、効果を使い、勝てる味方を敵のいるスクエアに置く', () => {
+    let state = inHand(sceneAt('メインフェイズ'), 's', ontoEnemy)
+    state = onSquare(state, at(OWN_AREA, 0), 'a', unit('勝てる味方', 5000, 1000), '先攻')
+    state = onSquare(state, at(OWN_AREA, 1), 'b', unit('負ける味方', 1000, 1000), '先攻')
+    state = onSquare(state, at(CENTER, 2), 'x', unit('敵', 3000, 1000), '後攻')
+
+    expect(picked(state)).toEqual(play(state, 's'))
+    for (let seed = 0; seed < 20; seed += 1) {
+      // 敵のいるスクエアは 1 つだけなので、選ばせるのは置く味方だけである。
+      expect(chosenBy(state, play(state, 's'), seed)).toEqual([{ kind: '見えている', card: 'a' }])
+    }
+  })
+
+  it('勝てる敵と負ける敵がいれば、勝てる敵のいるスクエアに置く', () => {
+    let state = inHand(sceneAt('メインフェイズ'), 's', ontoEnemy)
+    state = onSquare(state, at(OWN_AREA, 0), 'a', unit('味方', 4000, 1000), '先攻')
+    state = onSquare(state, at(CENTER, 1), 'big', unit('強い敵', 6000, 1000), '後攻')
+    state = onSquare(state, at(ENEMY_AREA, 2), 'small', unit('弱い敵', 3000, 1000), '後攻')
+
+    expect(picked(state)).toEqual(play(state, 's'))
+    for (let seed = 0; seed < 20; seed += 1) {
+      // 味方は 1 枚だけなので、選ばせるのは置き先だけである。
+      expect(chosenBy(state, play(state, 's'), seed)).toEqual([{ kind: 'スクエア', square: at(ENEMY_AREA, 2) }])
+    }
+  })
+
+  it('どの味方を置いてもバトルに負けるなら、効果を使わない', () => {
+    let state = inHand(sceneAt('メインフェイズ'), 's', ontoEnemy)
+    state = onSquare(state, at(OWN_AREA, 0), 'a', unit('負ける味方', 2000, 1000), '先攻')
+    state = onSquare(state, at(CENTER, 2), 'x', unit('敵', 5000, 1000), '後攻')
+
+    expect(legalActions(state)).toContainEqual(play(state, 's'))
+    expect(picked(state)).toEqual(PASS)
+  })
+
+  // 置いた先のバトルは、効果を解決し終えた後に発生する。同じ効果が先に上げたＢＰで、バトルを見積もる。
+  it('同じ効果がＢＰを上げてから置くなら、上げた後のＢＰでバトルを見積もる', () => {
+    const raisingThenPlacing = defineStrategy({
+      name: 'テスト・ＢＰを上げてから敵のいるスクエアに置く',
+      level: 0,
+      effect: function* (duel) {
+        const ally = yield* choose(duel.allies())
+        if (ally === undefined) return
+
+        yield* createContinuousEffect('ターンの終わりまで', bpPlus(ally, 4000))
+        const square = yield* choose(squaresWithEnemiesOnly(duel))
+        if (square !== undefined) yield* placeOnSquare(ally, square, '向きを変えずに置く')
+      },
+    })
+    let state = inHand(sceneAt('メインフェイズ'), 's', raisingThenPlacing)
+    state = onSquare(state, at(OWN_AREA, 0), 'a', unit('上げれば勝てる味方', 2000, 1000), '先攻')
+    state = onSquare(state, at(CENTER, 2), 'x', unit('敵', 5000, 1000), '後攻')
+
+    expect(picked(state)).toEqual(play(state, 's'))
+  })
+})
+
+describe('相手が支配者の効果', () => {
+  // 空回しの点数は、効果の支配者から見た損得である（ADR-0062）。相手の効果が相手のユニットを置く時は、
+  // 相手から見たバトルの損得を出す。
+  it('相手のユニットが置かれた先のバトルは、相手から見た損得で見積もる', () => {
+    const placing = (id: string) =>
+      function* (duel: DuelView) {
+        const target = duel.discardPile().find((each) => each.id === id)
+        if (target !== undefined) yield* placeOnSquare(target, at(ENEMY_AREA, 0), 'リリースして置く')
+      }
+    let state = withZone(sceneAt('メインフェイズ'), '後攻', '捨札', [
+      instantiate({ id: 'winner', card: unit('勝つユニット', 5000, 1000), owner: '後攻' }),
+      instantiate({ id: 'loser', card: unit('負けるユニット', 1000, 1000), owner: '後攻' }),
+    ])
+    // 先攻の敵エリア（後攻の味方エリア）に、先攻のユニットがいる。
+    state = onSquare(state, at(ENEMY_AREA, 0), 'mine', unit('先攻のユニット', 3000, 1000), '先攻')
+    const setting = { perspective: perspectiveOf(state, '先攻'), controller: '後攻' } as const
+
+    const winning = probeEffect(setting, placing('winner'))
+    const losing = probeEffect(setting, placing('loser'))
+    expect(winning).toBeGreaterThan(0)
+    expect(losing).toBeLessThan(0)
+  })
+})

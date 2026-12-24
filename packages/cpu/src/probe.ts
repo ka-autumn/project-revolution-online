@@ -12,9 +12,11 @@ import type {
   UnitOnSquare,
   WireCandidate,
 } from '@revolution/engine'
+import { arrivalScore } from './arrival.js'
+import type { Arrival, Viewpoint } from './arrival.js'
 import { hiddenId, viewFrom } from './effect-view.js'
 import type { ProbeSetting } from './effect-view.js'
-import { seenBasePoints, unitBasePoints } from './forecast.js'
+import { fighterOf, fighterOfCard, positionBasePoints, seenBasePoints, unitBasePoints } from './forecast.js'
 import { unitsOf } from './sight.js'
 import type { SeenUnit } from './sight.js'
 
@@ -286,6 +288,7 @@ export function scoreInstructions(
 
   const damage = new Map<CardId, number>()
   const bpChange = new Map<CardId, number>()
+  const placements: Placement[] = []
   let total = 0
 
   const remove = (id: CardId, ratio: number): void => {
@@ -347,11 +350,11 @@ export function scoreInstructions(
       case '相手の手札を見て選ぶ':
         total += CARD_GAIN
         break
-      case 'スクエアへ置く': {
-        const card = instruction.card.card
-        if (!units.has(instruction.card.id) && card.type === 'ユニット') total += unitBasePoints(card.bp, card.sp) * 0.8
+      // 置いた先のバトルは、効果を解決し終えた後に発生する（総合ルール 第3部 第11章 1）。同じ効果が後から与える
+      // ダメージやＢＰの変更も反映できるように、命令を並べ終えてから見積もる。
+      case 'スクエアへ置く':
+        placements.push(instruction)
         break
-      }
       case '継続効果を作成する': {
         const unit = units.get(instruction.target)
         if (unit === undefined) break
@@ -379,7 +382,80 @@ export function scoreInstructions(
         break
     }
   }
+
+  // 命令を並べ終えた時点の、スクエアにいるユニット。倒されたユニットを除き、ダメージとＢＰの変更を反映する。
+  const settled = new Map<CardId, SeenUnit>()
+  for (const unit of units.values()) {
+    if (gone.has(unit.id)) continue
+    settled.set(unit.id, { ...unit, bp: unit.bp + (bpChange.get(unit.id) ?? 0), damage: unit.damage + (damage.get(unit.id) ?? 0) })
+  }
+  for (const placement of placements) {
+    if (units.has(placement.card.id) && !settled.has(placement.card.id)) continue
+    total += scorePlacement(setting, settled, placement)
+  }
   return total
+}
+
+type Placement = Extract<Instruction, { kind: 'スクエアへ置く' }>
+
+/** 効果でスクエアの外から置いたユニットの基礎点のうち、ユニットが 1 枚増えたことの得として見込む割合。 */
+const NEW_UNIT_RATIO = 0.8
+
+/**
+ * ユニットをスクエアへ置く命令の点数。支配者から見た損得で返し、置いた後の場所を `settled` に反映する。
+ *
+ * 置いた先の損得は、プレイ・移動と同じ見積もりで出す（`arrival.ts` の `arrivalScore`、ADR-0086）。置いた先に
+ * 敵がいれば、バトルの予測で、倒せる敵・失うユニット・勝って残る場所の基礎点を出す。これに、スクエアの外
+ * から置いたユニットなら 1 枚増えたことの得を足し、スクエアにいたユニットなら元のスクエアにいたことの
+ * 基礎点を引く。
+ *
+ * 損得は、置かれたユニットの支配者から見て出し、効果の支配者から見た向きに直す。スクエアの外から置く
+ * ユニットは、効果の支配者のものとして扱う。
+ */
+function scorePlacement(setting: ProbeSetting, settled: Map<CardId, SeenUnit>, placement: Placement): number {
+  const { card } = placement.card
+  if (card.type !== 'ユニット') return 0
+
+  const { perspective } = setting
+  const id = placement.card.id
+  const standing = settled.get(id)
+  const controller = standing?.controller ?? setting.controller
+  const bp = standing?.bp ?? card.bp
+  const sp = standing?.sp ?? card.sp
+  const fighter = standing === undefined ? fighterOfCard(card) : fighterOf(standing)
+  const viewpoint: Viewpoint = {
+    perspective,
+    me: controller,
+    units: [...settled.values()].filter((unit) => unit.id !== id),
+  }
+  const arrival: Arrival = {
+    card,
+    bp,
+    sp,
+    fighter,
+    from: standing === undefined ? { card: id, energyUsed: 0 } : { unit: id, energyUsed: 0 },
+    played: false,
+  }
+
+  const entering = arrivalScore(viewpoint, arrival, placement.square)
+  const value =
+    standing === undefined
+      ? entering + unitBasePoints(bp, sp) * NEW_UNIT_RATIO
+      : entering - positionBasePoints(perspective, controller, standing.square, { card, bp, sp, fighter })
+
+  settled.set(id, {
+    id,
+    card,
+    square: placement.square,
+    controller,
+    bp,
+    sp,
+    moveIcon: standing?.moveIcon ?? card.moveIcon,
+    grantedKeywords: standing?.grantedKeywords ?? [],
+    damage: standing?.damage ?? 0,
+    released: placement.orientation === '変えない' ? (standing?.released ?? true) : placement.orientation === 'リリース',
+  })
+  return (controller === setting.controller ? 1 : -1) * value
 }
 
 /** カードをゾーンへ置く命令の点数。 */
