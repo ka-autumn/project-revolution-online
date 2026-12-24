@@ -5,16 +5,19 @@ import type {
   CardInZone,
   DuelView,
   EffectStep,
+  GrantableAbility,
+  GrantedTriggeredAbility,
   Instruction,
+  MoveDirection,
   Player,
   PlayerZone,
   SmashCard,
   UnitOnSquare,
   WireCandidate,
 } from '@revolution/engine'
-import { arrivalScore } from './arrival.js'
+import { arrivalScore, winningMoveGain } from './arrival.js'
 import type { Arrival, Viewpoint } from './arrival.js'
-import { hiddenId, viewFrom } from './effect-view.js'
+import { hiddenId, onSquare, viewFrom } from './effect-view.js'
 import type { ProbeSetting } from './effect-view.js'
 import { fighterOf, fighterOfCard, positionBasePoints, seenBasePoints, unitBasePoints } from './forecast.js'
 import { unitsOf } from './sight.js'
@@ -289,6 +292,8 @@ export function scoreInstructions(
   const damage = new Map<CardId, number>()
   const bpChange = new Map<CardId, number>()
   const placements: Placement[] = []
+  const grants: WinningGrant[] = []
+  const moveIcons = new Map<CardId, readonly MoveDirection[]>()
   let total = 0
 
   const remove = (id: CardId, ratio: number): void => {
@@ -368,9 +373,13 @@ export function scoreInstructions(
         } else if (change.kind === 'ＳＰの変更') {
           total += side * change.amount * 0.5
         } else if (change.kind === '移動方向の変更') {
-          // 移動方向の置き換えは 0 点にする。能力の付与と合わせて 1 枚につき固定の点数に収める（ADR-0071）。
+          // 移動方向の置き換えそのものは 0 点にする（ADR-0071）。同じ効果が与えた能力が誘発しそうかを見積もる時に、
+          // 変更後の向きで、攻め込めるかを判定する。
+          moveIcons.set(unit.id, change.directions)
+        } else if (triggersOnWinning(change.ability) && setting.nested !== true) {
+          grants.push({ target: unit.id, ability: change.ability })
         } else {
-          total += side * 200
+          total += side * GRANT_POINTS
         }
         break
       }
@@ -393,6 +402,61 @@ export function scoreInstructions(
     if (units.has(placement.card.id) && !settled.has(placement.card.id)) continue
     total += scorePlacement(setting, settled, placement)
   }
+  return total + scoreWinningGrants(setting, settled, grants, moveIcons)
+}
+
+/** 能力を与える効果の、与えたカード 1 枚につき付ける点数。誘発しそうかを見積もらない能力に使う（ADR-0071）。 */
+const GRANT_POINTS = 200
+
+/** 「バトルに勝った時」に誘発する能力を、スクエアにいるユニットに与えること。 */
+interface WinningGrant {
+  readonly target: CardId
+  readonly ability: GrantedTriggeredAbility
+}
+
+/** 与える能力が、「バトルに勝った時」に誘発する能力か。 */
+function triggersOnWinning(ability: GrantableAbility): ability is GrantedTriggeredAbility {
+  return ability.kind === '誘発型能力' && ability.event === 'バトルに勝った時'
+}
+
+/**
+ * 「バトルに勝った時」に誘発する能力を与える効果の点数（ADR-0086）。支配者から見た損得で返す。
+ *
+ * 能力を与えられたユニットが、このターンのうちに移動して攻め込み、バトルに勝てる時だけ、与えた能力の効果を
+ * 空回しした点数を足す（`arrival.ts` の `winningMoveGain`）。勝てるバトルを起こせないユニットの分は 0 点で、
+ * どのユニットも起こせなければ、効果は空振りとして 0 点になる。攻め込めるかは、同じ効果が置き換えた後の
+ * 移動方向で判定する。
+ *
+ * 攻め込む移動の得も足す。足さなければ、移動の手のほうが点数が高くなり、CPU は先に攻め込んで、能力を
+ * 与えるカードを使う時には勝てるバトルが残っていない。横へ移動して場所を空ける手が、空けた後のプレイの
+ * 点数を含めるのと同じ考え方である（`scored-cpu.ts` の `moveScore`）。足すのは、プレイヤーごとに、いちばん
+ * 得な移動 1 回分だけにする。
+ */
+function scoreWinningGrants(
+  setting: ProbeSetting,
+  settled: ReadonlyMap<CardId, SeenUnit>,
+  grants: readonly WinningGrant[],
+  moveIcons: ReadonlyMap<CardId, readonly MoveDirection[]>,
+): number {
+  const { perspective } = setting
+  const units = [...settled.values()]
+  const sideOfPlayer = (player: Player): number => (player === setting.controller ? 1 : -1)
+
+  let total = 0
+  const followUps = new Map<Player, number>()
+  for (const { target, ability } of grants) {
+    const unit = settled.get(target)
+    if (unit === undefined) continue
+
+    const me = unit.controller
+    const gain = winningMoveGain({ perspective, me, units }, { ...unit, moveIcon: moveIcons.get(target) ?? unit.moveIcon })
+    if (gain === undefined) continue
+
+    const worth = probeEffect({ perspective, controller: me, self: onSquare(unit), nested: true }, ability.effect) ?? 0
+    total += sideOfPlayer(me) * worth
+    followUps.set(me, Math.max(followUps.get(me) ?? 0, gain))
+  }
+  for (const [player, gain] of followUps) total += sideOfPlayer(player) * gain
   return total
 }
 

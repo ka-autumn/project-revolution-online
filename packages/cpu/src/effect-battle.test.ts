@@ -6,9 +6,12 @@ import {
   bpPlus,
   choose,
   createContinuousEffect,
+  damagePlayer,
   defineStrategy,
   defineUnit,
   emptyDuelState,
+  grantedTriggeredAbility,
+  granting,
   indexOfSquare,
   instantiate,
   legalActions,
@@ -16,6 +19,7 @@ import {
   placeOnSquare,
   putOnSquare,
   randomFromSeed,
+  replacingMoveDirection,
 } from '@revolution/engine'
 import type {
   Card,
@@ -286,6 +290,109 @@ describe('スクエアにいる味方を、敵のいるスクエアに置く効�
     state = onSquare(state, at(CENTER, 2), 'x', unit('敵', 5000, 1000), '後攻')
 
     expect(picked(state)).toEqual(play(state, 's'))
+  })
+})
+
+/**
+ * バトル終了ステップの開始時に、自分だけがそのスクエアに残っていれば、バトルの勝者になる（総合ルール 第3部
+ * 第16章 1-1）。ユニットを移動できるのは、自分のメインフェイズである（同 第3部 第8章 2-5）。
+ */
+describe('「バトルに勝った時」に誘発する能力を与える効果', () => {
+  const damagingWhenWinning = grantedTriggeredAbility('このカードがバトルに勝った時、相手に1000ダメージ！', 'バトルに勝った時', function* (duel) {
+    yield* damagePlayer(duel.opponent, 1000)
+  })
+
+  /** 「ターンの終わりまで、味方全員に『このカードがバトルに勝った時、相手に 1000 ダメージ！』を与え、移動方向を↑にする」。 */
+  const rallying = defineStrategy({
+    name: 'テスト・勝った時に誘発する能力を与える',
+    level: 0,
+    effect: function* (duel) {
+      const allies = duel.allies()
+      yield* createContinuousEffect(
+        'ターンの終わりまで',
+        ...allies.map((ally) => granting(ally, damagingWhenWinning)),
+        ...allies.map((ally) => replacingMoveDirection(ally, ['上'])),
+      )
+    },
+  })
+
+  const forward = (name: string, bp: number): Card => defineUnit({ name: `テスト・${name}`, level: 0, bp, sp: 1000, moveIcon: ['上'] })
+
+  it('前にいる敵にバトルで勝てる味方がいれば、攻め込む前に効果を使う', () => {
+    let state = inHand(sceneAt('メインフェイズ'), 's', rallying)
+    state = onSquare(state, at(OWN_AREA, 0), 'a', forward('勝てる味方', 4000), '先攻')
+    state = onSquare(state, at(CENTER, 0), 'y', unit('前の敵', 3000, 1000), '後攻')
+
+    // 効果を使わなくても、攻め込む移動は選べる。
+    expect(legalActions(state)).toContainEqual({ kind: 'ユニットを移動する', unit: 'a', destination: at(CENTER, 0) })
+    expect(picked(state)).toEqual(play(state, 's'))
+
+    // 効果を使った後に、相手が放棄して優先権が戻れば、能力を与えられた味方で攻め込む。
+    const used = applyWithAnswers(state, play(state, 's'), [])
+    if (used.kind !== '進んだ') throw new Error('この効果は選ばせない')
+    const next: DuelState = { ...used.state, turn: { ...used.state.turn, priority: '先攻' } }
+    expect(picked(next)).toEqual({ kind: 'ユニットを移動する', unit: 'a', destination: at(CENTER, 0) })
+  })
+
+  it('ムーブアイコンを持たない味方も、置き換えた後の移動方向で攻め込めるなら、効果を使う', () => {
+    let state = inHand(sceneAt('メインフェイズ'), 's', rallying)
+    state = onSquare(state, at(OWN_AREA, 0), 'a', unit('動けなかった味方', 4000, 1000), '先攻')
+    state = onSquare(state, at(CENTER, 0), 'y', unit('前の敵', 3000, 1000), '後攻')
+
+    expect(picked(state)).toEqual(play(state, 's'))
+  })
+
+  it('味方の前に敵がいなければ、効果を使わない', () => {
+    let state = inHand(sceneAt('メインフェイズ'), 's', rallying)
+    state = onSquare(state, at(OWN_AREA, 0), 'a', unit('味方', 4000, 1000), '先攻')
+    state = onSquare(state, at(CENTER, 2), 'y', unit('別のラインの敵', 3000, 1000), '後攻')
+
+    expect(legalActions(state)).toContainEqual(play(state, 's'))
+    expect(picked(state)).toEqual(PASS)
+  })
+
+  it('前にいる敵にバトルで勝てなければ、効果を使わない', () => {
+    let state = inHand(sceneAt('メインフェイズ'), 's', rallying)
+    state = onSquare(state, at(OWN_AREA, 0), 'a', unit('負ける味方', 2000, 1000), '先攻')
+    state = onSquare(state, at(CENTER, 0), 'y', unit('前の敵', 5000, 1000), '後攻')
+
+    expect(picked(state)).toEqual(PASS)
+  })
+
+  it('相打ちになるだけなら、バトルに勝たないので、効果を使わない', () => {
+    let state = inHand(sceneAt('メインフェイズ'), 's', rallying)
+    state = onSquare(state, at(OWN_AREA, 0), 'a', unit('相打ちの味方', 3000, 1000), '先攻')
+    state = onSquare(state, at(CENTER, 0), 'y', unit('前の敵', 3000, 1000), '後攻')
+
+    expect(picked(state)).toEqual(PASS)
+  })
+
+  it('勝てる味方がフリーズ状態で移動できなければ、効果を使わない', () => {
+    let state = inHand(sceneAt('メインフェイズ'), 's', rallying)
+    state = putOnSquare(state, at(OWN_AREA, 0), instantiate({ id: 'a', card: unit('フリーズ状態の味方', 4000, 1000), owner: '先攻', orientation: 'フリーズ' }))
+    state = onSquare(state, at(CENTER, 0), 'y', unit('前の敵', 3000, 1000), '後攻')
+
+    expect(picked(state)).toEqual(PASS)
+  })
+
+  // 点数は、与えた能力の効果を空回しして出す。勝てるバトルを起こせる味方が多いほど、点数が高い。
+  it('勝てるバトルを起こせる味方の分だけ、与えた能力の効果を点数にする', () => {
+    let one = onSquare(sceneAt('メインフェイズ'), at(OWN_AREA, 0), 'a', unit('勝てる味方', 4000, 1000), '先攻')
+    one = onSquare(one, at(CENTER, 0), 'y', unit('前の敵', 3000, 1000), '後攻')
+    one = onSquare(one, at(OWN_AREA, 2), 'b', unit('前に敵がいない味方', 4000, 1000), '先攻')
+    // 2 枚目の味方の前にも、勝てる敵がいる。敵の大きさは 1 枚目の前の敵より小さくして、攻め込む移動の得の
+    // 大きいほうが変化しないようにする。
+    const two = onSquare(one, at(CENTER, 2), 'z', unit('前の小さい敵', 1000, 0), '後攻')
+
+    const settingOf = (state: DuelState) => ({ perspective: perspectiveOf(state, '先攻'), controller: '先攻' }) as const
+    const single = probeEffect(settingOf(one), rallying.effect) ?? NaN
+    const double = probeEffect(settingOf(two), rallying.effect) ?? NaN
+    const once = probeEffect(settingOf(one), damagingWhenWinning.effect) ?? NaN
+
+    expect(once).toBeGreaterThan(0)
+    expect(single).toBeGreaterThan(0)
+    // 与えた能力の効果（相手に 1000 ダメージ）1 回分だけ、点数が高い。
+    expect(double - single).toBeCloseTo(once)
   })
 })
 

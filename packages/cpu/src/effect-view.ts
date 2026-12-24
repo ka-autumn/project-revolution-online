@@ -34,6 +34,13 @@ export interface ProbeSetting {
   readonly self?: UnitOnSquare
   /** まだ盤面にいないが、いるものとして見せるユニット（これから登場させるユニット）。 */
   readonly arriving?: SeenUnit
+  /**
+   * 与えられた能力の効果を見積もるための空回しか。
+   *
+   * 「バトルに勝った時」に誘発する能力を与える効果は、与えた能力の効果をもう一度空回しして点数にする
+   * （`probe.ts` の `scoreWinningGrants`）。その中でさらに能力を与える効果が出てきても、空回しを重ねない。
+   */
+  readonly nested?: boolean
 }
 
 /** 見えていないカードに付ける、空回しの中だけの識別子。通信の「見えていない」候補の位置と同じ組み立て。 */

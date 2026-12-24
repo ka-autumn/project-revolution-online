@@ -185,3 +185,42 @@ export function moveGain(viewpoint: Viewpoint, unit: SeenUnit, destination: Squa
   const leaving = positionBasePoints(perspective, me, unit.square, { card: unit.card, bp: unit.bp, sp: unit.sp, fighter })
   return arrivalScore(viewpoint, arrival, destination) - leaving - MOVE_COST
 }
+
+/**
+ * そのユニットが、このターンのうちに移動して攻め込み、バトルに勝てるなら、その移動の得。勝てる移動が
+ * 複数あれば、得がいちばん大きいもの。勝てる移動が無ければ `undefined`。
+ *
+ * 「バトルに勝った時」に誘発する能力を与える効果が、空振りにならないかを判定するのに使う（ADR-0086）。
+ * 参照するのは 1 回の移動先までである。バトルの勝者になるのは、バトル終了ステップの開始時に、自分だけが
+ * そのスクエアに残っている時で、相打ちは引き分けである（総合ルール 第3部 第16章 1-1）。
+ *
+ * ユニットを移動できるのは、自分のメインフェイズだけである（同 第3部 第8章 2-5）。フリーズ状態のユニット、
+ * 移動を妨げる常在型能力で動けないユニット（ADR-0068）、移動の追加コストを支払えないユニット（同 第4部
+ * 第6章 2-2・2-3）は、攻め込めないものとして扱う。追加コストは、この見積もりを呼んだ効果のカードをプレイ
+ * するのに 1 枚フリーズした残りで支払えなければならない。
+ */
+export function winningMoveGain(viewpoint: Viewpoint, unit: SeenUnit): number | undefined {
+  const { perspective, me } = viewpoint
+  if (perspective.turn.active !== me || perspective.turn.phase !== 'メインフェイズ') return undefined
+  if (!unit.released) return undefined
+
+  const energyLeft = releasedEnergyOf(perspective, me).length - 1
+  let best: number | undefined = undefined
+  for (const direction of unit.moveIcon) {
+    const reached = squareInDirection(me, unit.square, direction)
+    if (reached === undefined) continue
+
+    const enemy = viewpoint.units.find((each) => each.controller !== me && sameSquare(each.square, reached))
+    if (enemy === undefined) continue
+    if (movePrevented(perspective, unit, reached, true)) continue
+
+    const cost = moveCostOf(perspective, unit, reached)
+    if (cost > 0 && cost > energyLeft) continue
+
+    const battle = forecastBattle(fighterOf(unit), fighterOf(enemy))
+    if (!battle.attackerSurvives || battle.defenderSurvives) continue
+
+    best = Math.max(best ?? -Infinity, moveGain(viewpoint, unit, reached))
+  }
+  return best
+}
