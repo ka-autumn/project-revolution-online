@@ -1,0 +1,187 @@
+import { moveCostingAbilitiesOf, squareInDirection } from '@revolution/engine'
+import type { Card, CardId, CardInstance, DuelPerspective, Player, Square, UnitCard } from '@revolution/engine'
+import { movePrevented, onSquare, viewFrom } from './effect-view.js'
+import {
+  fighterOf,
+  fighterOfCard,
+  forecastBattle,
+  positionBasePoints,
+  seenBasePoints,
+  smashDamageFrom,
+  unitBasePoints,
+} from './forecast.js'
+import type { Fighter } from './forecast.js'
+import { areaFor, levelSatisfied, releasedEnergyOf, sameSquare, unitsOf, visibleIn } from './sight.js'
+import type { SeenUnit } from './sight.js'
+
+/**
+ * ユニットがスクエアに入る時の損得の見積もり（ADR-0060 の段階 2、#366）。
+ *
+ * 手札からプレイする時、移動する時、効果で置く時の 3 つが、同じ見積もりを使う（ADR-0086）。入った先に
+ * 敵がいればバトルになる（総合ルール 第3部 第11章 1）ので、バトルの予測（`forecast.ts`）で損得を出す。
+ */
+
+/** 選ばない手の点数。 */
+export const NEVER = -Infinity
+/** 負けるバトルの後に、続けて倒しきれる時に見込む割合。 */
+const FOLLOW_UP_RATIO = 0.8
+/** ユニットを移動するたびに引く点数。行ったり来たりしないようにする。 */
+const MOVE_COST = 20
+
+/** 見積もりをする立場。誰から見た損得かと、その時にスクエアにいるユニット。 */
+export interface Viewpoint {
+  readonly perspective: DuelPerspective
+  readonly me: Player
+  readonly units: readonly SeenUnit[]
+}
+
+/** 攻め込む先にいる敵を倒した時の、上乗せの点数。味方エリアの敵は、次に＋500 でスマッシュしてくる。 */
+export function threatOf(me: Player, enemy: SeenUnit): number {
+  const opponent = enemy.controller
+  return smashDamageFrom(opponent, enemy.square, enemy.sp) * (areaFor(me, enemy.square) === '味方エリア' ? 1 : 0.5)
+}
+
+/**
+ * そのユニットをその移動先へ移動する時に、追加コストとしてフリーズするエネルギーの枚数
+ * （総合ルール 第4部 第6章 2-2・2-3）。見積もれなければ `Infinity`（移動できないものとして扱う）。
+ *
+ * 追加コストを課す能力は、スクエアにいるユニットが持つ（`move.ts` の `payMoveCosts` と同じ取得方法）。
+ */
+export function moveCostOf(perspective: DuelPerspective, unit: SeenUnit, destination: Square): number {
+  const occasion = { kind: '移動' as const, unit: onSquare(unit), destination }
+  let total = 0
+  for (const source of unitsOf(perspective)) {
+    for (const ability of moveCostingAbilitiesOf(source.card)) {
+      try {
+        const view = viewFrom({ perspective, controller: source.controller, self: onSquare(source) })
+        total += ability.moveCost(view, occasion)?.energiesFrozen ?? 0
+      } catch {
+        return Infinity
+      }
+    }
+  }
+  return total
+}
+
+/** プレイするためのコストを、残りのリリース状態のエネルギーで支払えるか（総合ルール 第1部 第2章 3-2・3-4）。 */
+function payableBy(card: Card, released: readonly CardInstance[], energyLeft: number): boolean {
+  if (card.level === 0) return true
+  if (energyLeft <= 0) return false
+  return card.colors.length === 0 || released.some((energy) => energy.card.colors.some((color) => card.colors.includes(color)))
+}
+
+/**
+ * 負けるバトルの後に、同じターンのうちに倒しきれるか。
+ *
+ * 手札のユニットを、残りのリリース状態のエネルギーでプレイするか（相手の敵エリアにはプレイ
+ * できない、総合ルール 第2部 第20章 1-3）、すでにいる味方ユニットを移動して攻め込む。移動に追加
+ * コストがあれば、それも残りのエネルギーで支払えなければならない（同 第4部 第6章 2-2・2-3）。移動を
+ * 妨げる常在型能力で動けない味方は、移動して倒すものとして見込まない（ADR-0068）。
+ * レベル 0 のカードは、エネルギーをフリーズせずにプレイできる（同 第1部 第2章 3-4）。プランで
+ * めくれるカードは見込まない。
+ */
+function canFinish(
+  viewpoint: Viewpoint,
+  enemy: SeenUnit,
+  damage: number,
+  exclude: { readonly card?: CardId; readonly unit?: CardId; readonly energyUsed: number },
+): boolean {
+  const { perspective, me } = viewpoint
+  const target: Fighter = { ...fighterOf(enemy), damage }
+
+  const released = releasedEnergyOf(perspective, me)
+  const energyLeft = released.length - exclude.energyUsed
+  if (areaFor(me, enemy.square) !== '敵エリア') {
+    const byPlay = visibleIn(perspective, me, '手札').some(
+      (each) =>
+        each.id !== exclude.card &&
+        each.card.type === 'ユニット' &&
+        levelSatisfied(perspective, me, each.card) &&
+        payableBy(each.card, released, energyLeft) &&
+        !forecastBattle(fighterOfCard(each.card), target).defenderSurvives,
+    )
+    if (byPlay) return true
+  }
+
+  return viewpoint.units.some(
+    (unit) =>
+      unit.controller === me &&
+      unit.released &&
+      unit.id !== exclude.unit &&
+      unit.moveIcon.some((direction) => {
+        const reached = squareInDirection(me, unit.square, direction)
+        return reached !== undefined && sameSquare(reached, enemy.square)
+      }) &&
+      // 移動を妨げる常在型能力で動けない味方は、追い打ちにならない（ADR-0068）。
+      !movePrevented(perspective, unit, enemy.square, true) &&
+      moveCostOf(perspective, unit, enemy.square) <= energyLeft &&
+      !forecastBattle(fighterOf(unit), target).defenderSurvives,
+  )
+}
+
+/** これから入るユニット。 */
+export interface Arrival {
+  readonly card: UnitCard
+  readonly bp: number
+  readonly sp: number
+  readonly fighter: Fighter
+  /** 手札から出すならそのカード、移動するならそのユニット。 */
+  readonly from: { readonly card?: CardId; readonly unit?: CardId; readonly energyUsed: number }
+  /** プレイして入るか。中央エリアにプレイしたユニットは、そこに残らない。 */
+  readonly played: boolean
+}
+
+/**
+ * ユニットがそのスクエアに入る手の点数。プレイも移動も同じ。
+ *
+ * 敵がいればバトルになる（総合ルール 第3部 第11章 1）。倒せる敵の基礎点から、失う味方の基礎点を
+ * 引く。相打ちも、得になれば選ぶ。勝って残るなら、そのスクエアにいることの基礎点を足す。敵がいなければ、そのスクエアにいることの基礎点だけである。
+ *
+ * 負けるバトルでも、同じターンのうちに続けて倒しきれる見込みがあれば選ぶ（`canFinish`）。BP で負ける
+ * ユニットのいるスクエアにも、この時だけはユニットを出す。#366 の完了条件「BP で負けるユニットのいる
+ * スクエアには、ユニットを出さない」の例外として、開発者と決定した。
+ *
+ * 中央エリアにプレイしたユニットは、バトルが発生しなければすぐに、発生すればバトルの終了時に、
+ * 捨札に置かれる（総合ルール 第2部 第20章 1-5）。中央エリアへのプレイは、敵を倒すためにユニットを
+ * 手放す手である。
+ */
+export function arrivalScore(viewpoint: Viewpoint, arrival: Arrival, square: Square): number {
+  const { perspective, me } = viewpoint
+  const enemy = viewpoint.units.find((unit) => unit.controller !== me && sameSquare(unit.square, square))
+  const staying = {
+    card: arrival.card,
+    bp: arrival.bp,
+    sp: arrival.sp,
+    fighter: arrival.fighter,
+    ...(arrival.from.unit === undefined ? {} : { moving: arrival.from.unit }),
+  }
+  const discarded = arrival.played && areaFor(me, square) === '中央エリア'
+  if (enemy === undefined) return discarded ? NEVER : positionBasePoints(perspective, me, square, staying)
+
+  const forecast = forecastBattle(arrival.fighter, fighterOf(enemy))
+  const own = unitBasePoints(arrival.bp, arrival.sp)
+  const loss = forecast.attackerSurvives && !discarded ? 0 : own
+
+  if (!forecast.defenderSurvives) {
+    const stay = forecast.attackerSurvives && !discarded ? positionBasePoints(perspective, me, square, staying) : 0
+    return seenBasePoints(enemy) + threatOf(me, enemy) - loss + stay
+  }
+
+  const finish = canFinish(viewpoint, enemy, forecast.defenderDamage, arrival.from)
+    ? (seenBasePoints(enemy) + threatOf(me, enemy)) * FOLLOW_UP_RATIO
+    : 0
+  return finish - loss
+}
+
+/**
+ * スクエアにいるユニットを移動した時の得。移動先に入る点数から、いまいるスクエアにいることの基礎点と、
+ * 移動するたびに引く点数を引く。
+ */
+export function moveGain(viewpoint: Viewpoint, unit: SeenUnit, destination: Square): number {
+  const { perspective, me } = viewpoint
+  const fighter = fighterOf(unit)
+  const energyUsed = moveCostOf(perspective, unit, destination)
+  const arrival: Arrival = { card: unit.card, bp: unit.bp, sp: unit.sp, fighter, from: { unit: unit.id, energyUsed }, played: false }
+  const leaving = positionBasePoints(perspective, me, unit.square, { card: unit.card, bp: unit.bp, sp: unit.sp, fighter })
+  return arrivalScore(viewpoint, arrival, destination) - leaving - MOVE_COST
+}

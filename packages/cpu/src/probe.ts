@@ -1,23 +1,21 @@
-import { UNTARGETED_MAY_ACTIONS, ZONE_PLACE_SPECS, hasKeyword, movePreventingAbilitiesOf } from '@revolution/engine'
+import { UNTARGETED_MAY_ACTIONS, ZONE_PLACE_SPECS } from '@revolution/engine'
 import type {
   CardId,
-  CardInDiscardPile,
   CardInTrapZone,
   CardInZone,
-  DuelPerspective,
   DuelView,
   EffectStep,
-  EnergyInZone,
   Instruction,
   Player,
   PlayerZone,
-  Square,
   SmashCard,
   UnitOnSquare,
   WireCandidate,
 } from '@revolution/engine'
+import { hiddenId, viewFrom } from './effect-view.js'
+import type { ProbeSetting } from './effect-view.js'
 import { seenBasePoints, unitBasePoints } from './forecast.js'
-import { countIn, opponentOf, smashCountOf, unitsOf, visibleIn } from './sight.js'
+import { unitsOf } from './sight.js'
 import type { SeenUnit } from './sight.js'
 
 /**
@@ -27,114 +25,8 @@ import type { SeenUnit } from './sight.js'
  * （`DuelView`）を作成して効果を回し、出てきた命令の並びに点数を付ける。盤面は変更しない。
  * 選択は、答えの並び（`script`）を決定して回し直すことで、答えごとの命令の並びを比べる。
  *
- * 見せるのは射影した盤面にあるものだけである。支配者が相手なら、相手の手札は空として見せる。
+ * 効果に見せる問い合わせの作成は `effect-view.ts` にある。
  */
-
-/** 効果に見せる盤面を作成する時の設定。 */
-export interface ProbeSetting {
-  readonly perspective: DuelPerspective
-  /** 能力の支配者。 */
-  readonly controller: Player
-  /** 発生源のユニット。スクエアにいなければ渡さない。 */
-  readonly self?: UnitOnSquare
-  /** まだ盤面にいないが、いるものとして見せるユニット（これから登場させるユニット）。 */
-  readonly arriving?: SeenUnit
-}
-
-/** 見えていないカードに付ける、空回しの中だけの識別子。通信の「見えていない」候補の位置と同じ組み立て。 */
-function hiddenId(player: Player, zone: PlayerZone, index: number): CardId {
-  return `hidden:${player}:${zone}:${index}`
-}
-
-function onSquareOf(unit: SeenUnit): UnitOnSquare {
-  // 継続効果を適用した後の BP を見せる。効果が書かれた BP を参照して判定するテキストもあるが、
-  // 損得の見積もりにはこちらが近い。
-  return { id: unit.id, square: unit.square, card: { ...unit.card, bp: unit.bp, sp: unit.sp, moveIcon: unit.moveIcon }, controller: unit.controller }
-}
-
-/**
- * そのユニットのその移動を、移動を妨げる常在型能力が妨げているか（ADR-0068）。
- *
- * エンジンの `moveUnit` が行う判定を、射影した盤面で再現する。見積もりのための空回しなので、
- * 能力が射影した盤面で見えないものを参照しようとして例外になることがある。その時の戻り値は `onError`
- * で指定する。動けるものと見込むと危険を大きく見積もり、動けないものと見込むと期待を小さく見積もる。
- */
-export function movePrevented(
-  perspective: DuelPerspective,
-  mover: SeenUnit,
-  destination: Square,
-  onError: boolean,
-): boolean {
-  const occasion = { kind: '移動' as const, unit: onSquareOf(mover), destination }
-  return unitsOf(perspective).some((source) =>
-    movePreventingAbilitiesOf(source.card).some((ability) => {
-      try {
-        return ability.preventsMove(
-          viewFrom({ perspective, controller: source.controller, self: onSquareOf(source) }),
-          occasion,
-        )
-      } catch {
-        return onError
-      }
-    }),
-  )
-}
-
-/** 射影した盤面から、効果に見せる問い合わせを作成する。 */
-export function viewFrom(setting: ProbeSetting): DuelView {
-  const { perspective, controller } = setting
-  const opponent = opponentOf(controller)
-  const seen = [...unitsOf(perspective), ...(setting.arriving === undefined ? [] : [setting.arriving])]
-  const units = seen.map(onSquareOf)
-  const own = (zone: PlayerZone): readonly CardInZone[] =>
-    visibleIn(perspective, controller, zone).map((instance) => ({ id: instance.id, zone, card: instance.card }))
-
-  return {
-    controller,
-    opponent,
-    self: () => setting.self,
-    allies: () => units.filter((unit) => unit.controller === controller),
-    enemies: () => units.filter((unit) => unit.controller !== controller),
-    hand: () => (controller === perspective.viewer ? own('手札') : []),
-    handCount: (player) => countIn(perspective, player, '手札'),
-    movesThisTurn: (unit) => perspective.movedThisTurn.filter((each) => each === unit.id).length,
-    discardPile: () => own('捨札') as readonly CardInDiscardPile[],
-    planZone: () => own('プランゾーン'),
-    energyCount: (player) => countIn(perspective, player, 'エネルギーゾーン'),
-    energyZone: () =>
-      visibleIn(perspective, controller, 'エネルギーゾーン').map(
-        (instance): EnergyInZone => ({
-          id: instance.id,
-          zone: 'エネルギーゾーン',
-          card: instance.card,
-          orientation: instance.orientation,
-        }),
-      ),
-    smashCount: (player) => smashCountOf(perspective, player),
-    smashZone: () =>
-      perspective.zones[controller]['スマッシュゾーン'].map(
-        (card, index): SmashCard => ({
-          id: card.kind === '見えている' ? card.instance.id : hiddenId(controller, 'スマッシュゾーン', index),
-          zone: 'スマッシュゾーン',
-        }),
-      ),
-    trapZone: () =>
-      [controller, opponent].flatMap((player) =>
-        perspective.zones[player]['トラップゾーン'].map(
-          (card, index): CardInTrapZone => ({
-            id: card.kind === '見えている' ? card.instance.id : hiddenId(player, 'トラップゾーン', index),
-            zone: 'トラップゾーン',
-            player,
-          }),
-        ),
-      ),
-    // 書かれた能力に、継続効果や常在型能力が与えたキーワード能力を追加して尋ねる。与えられた分は、視点が持つ、
-    // 継続効果を適用した後のデータ（`DuelPerspective.effective`）にある。
-    hasKeyword: (unit, keyword) =>
-      hasKeyword(unit.card, keyword) ||
-      seen.some((each) => each.id === unit.id && each.grantedKeywords.some((granted) => granted === keyword)),
-  }
-}
 
 /** 候補を見分けるための文字列。通信の候補（`WireCandidate`）と、効果が並べた候補を同じ文字列にする。 */
 export function keyOfWire(candidate: WireCandidate): string | undefined {

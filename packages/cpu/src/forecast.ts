@@ -2,7 +2,7 @@ import { BATTLE_SPACE, squareInDirection, squaresBeside } from '@revolution/engi
 import type { Card, CardId, DuelPerspective, Player, Square, UnitCard, WireCardFace } from '@revolution/engine'
 import { areaFor, countIn, opponentOf, pepOf, sameSquare, trustOf, unitsOf } from './sight.js'
 import type { SeenUnit } from './sight.js'
-import { movePrevented } from './probe.js'
+import { movePrevented } from './effect-view.js'
 
 /**
  * バトルの勝ち負けと、ユニットの基礎点の見積もり（ADR-0060 の段階 2、#366）。
