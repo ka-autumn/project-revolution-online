@@ -377,7 +377,7 @@ function goodInHand(context: Context, card: Card): boolean {
 
   if (card.type === 'ユニット') return unitBasePoints(card.bp, card.sp) >= GOOD_CARD
   if (card.type === 'トラップ') return false
-  const effect = probeEffect({ perspective, controller: me }, card.effect)
+  const effect = probeEffect({ perspective, controller: me, unpaidEnergy: playCostOf(card) }, card.effect)
   return (effect ?? 0) >= GOOD_CARD / 2
 }
 

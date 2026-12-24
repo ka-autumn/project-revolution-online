@@ -94,8 +94,8 @@ const REAL_TRAP_CHANCE = 0.8
  * 見えていないカードを捨札に置いた時に、効果に返す仮の表記。本物のトラップだった場合と、そうでなかった場合。
  *
  * エンジンは、トラップ以外のカードを置いた時にも、そのカードの表記を返す。何も返さないのは、命令が実行
- * されなかった時だけである。種別のほかは中身を持たない（レベル 0・無色）。レベルや色で続きが分かれる効果は、
- * その分だけ見積もりが偏る。
+ * されなかった時だけである。種別のほかは中身を持たない（レベル 0・無色）。本物でなかった場合の種別は、
+ * ユニットに固定する。レベルや色、トラップ以外のどの種別かで続きが分かれる効果は、その分だけ見積もりが偏る。
  */
 const UNSEEN_TRAP: Card = defineTrap({ name: '', level: 0, triggerIcon: { kind: 'プラン' } })
 const UNSEEN_NON_TRAP: Card = defineUnit({ name: '', level: 0, bp: 0, sp: 0 })
@@ -530,7 +530,8 @@ function grantedWorth(perspective: DuelPerspective, unit: SeenUnit, ability: Gra
   const byUnit = byAbility.get(ability) ?? new Map<string, number>()
   byAbility.set(ability, byUnit)
 
-  const key = `${unit.id}@${unit.square.row},${unit.square.column}`
+  // 同じ効果の答えによって、与えられるユニットの支配者や場所が違うことがあるので、どちらも見分ける。
+  const key = `${unit.controller}:${unit.id}@${unit.square.row},${unit.square.column}`
   const known = byUnit.get(key)
   if (known !== undefined) return known
 
