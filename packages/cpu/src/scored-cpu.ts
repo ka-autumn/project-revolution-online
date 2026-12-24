@@ -126,6 +126,14 @@ function keepBasePoints(card: Card): number {
 // ユニットのプレイと移動
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * そのカードをプレイする・発動する時に、フリーズするエネルギーの枚数（総合ルール 第2部 第20章 1-3・2-3・3-10）。
+ * レベル 0 のカードは、エネルギーをフリーズしない（同 第1部 第2章 3-4）。
+ */
+function playCostOf(card: Card): number {
+  return card.level === 0 ? 0 : 1
+}
+
 /** 登場した時に誘発する能力の損得。登場させたものとして効果を回す。 */
 function appearanceScore(context: Context, card: UnitCard, square: Square, id: CardId): number {
   const arriving: SeenUnit = {
@@ -145,6 +153,7 @@ function appearanceScore(context: Context, card: UnitCard, square: Square, id: C
     controller: context.me,
     self: onSquare(arriving),
     arriving,
+    unpaidEnergy: playCostOf(card),
   }
 
   return card.abilities.reduce((sum, ability) => {
@@ -164,7 +173,7 @@ function playScore(context: Context, id: CardId, square: Square | undefined): nu
       bp: card.bp,
       sp: card.sp,
       fighter: fighterOfCard(card),
-      from: { card: id, energyUsed: card.level === 0 ? 0 : 1 },
+      from: { card: id, energyUsed: playCostOf(card) },
       played: true,
     }
     return arrivalScore(context, arrival, square) + appearanceScore(context, card, square, id) - ENERGY_USE
@@ -172,7 +181,7 @@ function playScore(context: Context, id: CardId, square: Square | undefined): nu
 
   if (card.type === 'トラップ') return NEVER
 
-  const effect = probeEffect({ perspective: context.perspective, controller: context.me }, card.effect)
+  const effect = probeEffect({ perspective: context.perspective, controller: context.me, unpaidEnergy: playCostOf(card) }, card.effect)
   return effect === undefined ? NEVER : effect - ENERGY_USE - keepBasePoints(card) * 0.2
 }
 
@@ -290,7 +299,7 @@ function trapScore(context: Context, id: CardId): number {
   const scores = context.perspective.trapConditionsMet
     .filter((met) => met.trap === id)
     .flatMap((met) => {
-      const score = probeEffect({ perspective: context.perspective, controller: context.me }, (view) =>
+      const score = probeEffect({ perspective: context.perspective, controller: context.me, unpaidEnergy: playCostOf(card) }, (view) =>
         effect(view, met.occasion),
       )
       return score === undefined ? [] : [score]
@@ -304,7 +313,10 @@ function activationScore(context: Context, id: CardId, index: number): number {
   const ability = unit === undefined ? undefined : activatedAbilitiesOf(unit.card)[index]
   if (unit === undefined || ability === undefined) return NEVER
 
-  const score = probeEffect({ perspective: context.perspective, controller: context.me, self: onSquare(unit) }, ability.effect)
+  const score = probeEffect(
+    { perspective: context.perspective, controller: context.me, self: onSquare(unit), unpaidEnergy: ability.cost.energiesOfOwnColor },
+    ability.effect,
+  )
   return score === undefined ? NEVER : score - ABILITY_COST
 }
 

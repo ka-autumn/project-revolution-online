@@ -1,4 +1,4 @@
-import { UNTARGETED_MAY_ACTIONS, ZONE_PLACE_SPECS, defineTrap } from '@revolution/engine'
+import { UNTARGETED_MAY_ACTIONS, ZONE_PLACE_SPECS, defineTrap, defineUnit } from '@revolution/engine'
 import type {
   Card,
   CardId,
@@ -17,7 +17,7 @@ import type {
   UnitOnSquare,
   WireCandidate,
 } from '@revolution/engine'
-import { arrivalScore, winningMoveGain } from './arrival.js'
+import { arrivalScore, winningAdvances } from './arrival.js'
 import type { Arrival, Viewpoint } from './arrival.js'
 import { hiddenId, onSquare, viewFrom } from './effect-view.js'
 import type { ProbeSetting } from './effect-view.js'
@@ -90,8 +90,15 @@ const MAX_STEPS = 200
  */
 const REAL_TRAP_CHANCE = 0.8
 
-/** 見えていないカードを、本物のトラップだったものとして効果に返す時の表記。種別のほかは中身を持たない。 */
+/**
+ * 見えていないカードを捨札に置いた時に、効果に返す仮の表記。本物のトラップだった場合と、そうでなかった場合。
+ *
+ * エンジンは、トラップ以外のカードを置いた時にも、そのカードの表記を返す。何も返さないのは、命令が実行
+ * されなかった時だけである。種別のほかは中身を持たない（レベル 0・無色）。レベルや色で続きが分かれる効果は、
+ * その分だけ見積もりが偏る。
+ */
 const UNSEEN_TRAP: Card = defineTrap({ name: '', level: 0, triggerIcon: { kind: 'プラン' } })
+const UNSEEN_NON_TRAP: Card = defineUnit({ name: '', level: 0, bp: 0, sp: 0 })
 
 /** トラップゾーンのそのカードが、射影した盤面で見えていれば、その表記。見えていなければ `undefined`。 */
 function seenInTrapZone(perspective: DuelPerspective, card: CardInTrapZone): Card | undefined {
@@ -183,8 +190,8 @@ function runScripted(
           }
           if (used >= script.length) return { kind: '見込み', chances: [REAL_TRAP_CHANCE, 1 - REAL_TRAP_CHANCE] }
 
-          // 分かれた先の 0 番は本物のトラップだった場合。それ以外は、今までと同じに、何も返さずに進む。
-          reply = script[used] === 0 ? UNSEEN_TRAP : undefined
+          // 分かれた先の 0 番は、本物のトラップだった場合である。
+          reply = script[used] === 0 ? UNSEEN_TRAP : UNSEEN_NON_TRAP
           used += 1
           break
         }
@@ -367,6 +374,8 @@ export function scoreInstructions(
 
   const damage = new Map<CardId, number>()
   const bpChange = new Map<CardId, number>()
+  const spChange = new Map<CardId, number>()
+  const released = new Map<CardId, boolean>()
   const placements: Placement[] = []
   const grants: WinningGrant[] = []
   const moveIcons = new Map<CardId, readonly MoveDirection[]>()
@@ -404,6 +413,7 @@ export function scoreInstructions(
         if (unit !== undefined) {
           // 敵をフリーズすれば動けなくなり、味方をリリースすれば動ける。
           total += sideOf(setting, unit.controller) * (freezing ? 150 : -100)
+          released.set(unit.id, !freezing)
         } else {
           // エネルギーをリリースすれば、もう 1 枚プレイできる。
           total += freezing ? -80 : 150
@@ -447,6 +457,7 @@ export function scoreInstructions(
           if (unit.bp + changed <= unit.damage + (damage.get(unit.id) ?? 0)) remove(unit.id, 1)
           else total += side * change.amount * BP_CHANGE_WEIGHT
         } else if (change.kind === 'ＳＰの変更') {
+          spChange.set(unit.id, (spChange.get(unit.id) ?? 0) + change.amount)
           total += side * change.amount * 0.5
         } else if (change.kind === '移動方向の変更') {
           // 移動方向の置き換えそのものは 0 点にする（ADR-0071）。同じ効果が与えた能力が誘発しそうかを見積もる時に、
@@ -468,11 +479,18 @@ export function scoreInstructions(
     }
   }
 
-  // 命令を並べ終えた時点の、スクエアにいるユニット。倒されたユニットを除き、ダメージとＢＰの変更を反映する。
+  // 命令を並べ終えた時点の、スクエアにいるユニット。倒されたユニットを除き、ダメージ、ＢＰ・ＳＰの変更、向きの
+  // 変更を反映する。置いた先のバトルの結果は反映しない。バトルで倒れるユニットも、残っているものとして扱う。
   const settled = new Map<CardId, SeenUnit>()
   for (const unit of units.values()) {
     if (gone.has(unit.id)) continue
-    settled.set(unit.id, { ...unit, bp: unit.bp + (bpChange.get(unit.id) ?? 0), damage: unit.damage + (damage.get(unit.id) ?? 0) })
+    settled.set(unit.id, {
+      ...unit,
+      bp: unit.bp + (bpChange.get(unit.id) ?? 0),
+      sp: unit.sp + (spChange.get(unit.id) ?? 0),
+      damage: unit.damage + (damage.get(unit.id) ?? 0),
+      released: released.get(unit.id) ?? unit.released,
+    })
   }
   for (const placement of placements) {
     if (units.has(placement.card.id) && !settled.has(placement.card.id)) continue
@@ -496,12 +514,41 @@ function triggersOnWinning(ability: GrantableAbility): ability is GrantedTrigger
 }
 
 /**
+ * 与えた能力の効果を空回しした点数の覚え書き。射影した盤面ごとに、能力・与えられたユニット・その場所で
+ * 覚える。
+ *
+ * 与える効果が選ばせる所を持つと、答えの組み合わせの数だけ点数を付け直す（`best`）。そのたびに、与えた能力の
+ * 効果を空回しし直すと、空回しの回数が掛け算で増える。与えた能力の効果の点数は、射影した盤面と、与えられた
+ * ユニットで決まり、与える効果の答えには左右されないので、1 回だけ空回しして使い回す。
+ */
+const grantedWorths = new WeakMap<DuelPerspective, Map<GrantedTriggeredAbility, Map<string, number>>>()
+
+/** 与えた能力の効果を、与えられたユニットの支配者から見た点数にする。 */
+function grantedWorth(perspective: DuelPerspective, unit: SeenUnit, ability: GrantedTriggeredAbility): number {
+  const byAbility = grantedWorths.get(perspective) ?? new Map<GrantedTriggeredAbility, Map<string, number>>()
+  grantedWorths.set(perspective, byAbility)
+  const byUnit = byAbility.get(ability) ?? new Map<string, number>()
+  byAbility.set(ability, byUnit)
+
+  const key = `${unit.id}@${unit.square.row},${unit.square.column}`
+  const known = byUnit.get(key)
+  if (known !== undefined) return known
+
+  const worth = probeEffect({ perspective, controller: unit.controller, self: onSquare(unit), nested: true }, ability.effect) ?? 0
+  byUnit.set(key, worth)
+  return worth
+}
+
+/**
  * 「バトルに勝った時」に誘発する能力を与える効果の点数（ADR-0086）。支配者から見た損得で返す。
  *
  * 能力を与えられたユニットが、このターンのうちに移動して攻め込み、バトルに勝てる時だけ、与えた能力の効果を
- * 空回しした点数を足す（`arrival.ts` の `winningMoveGain`）。勝てるバトルを起こせないユニットの分は 0 点で、
+ * 空回しした点数を足す（`arrival.ts` の `winningAdvances`）。勝てるバトルを起こせないユニットの分は 0 点で、
  * どのユニットも起こせなければ、効果は空振りとして 0 点になる。攻め込めるかは、同じ効果が置き換えた後の
  * 移動方向で判定する。
+ *
+ * 1 体の敵に勝てるのは 1 枚だけなので、敵 1 体につき、攻め込むユニットを 1 枚だけ見込む。得の大きい移動から
+ * 順に、まだ見込んでいないユニットと敵の組を割り当てる。
  *
  * 攻め込む移動の得も足す。足さなければ、移動の手のほうが点数が高くなり、CPU は先に攻め込んで、能力を
  * 与えるカードを使う時には勝てるバトルが残っていない。横へ移動して場所を空ける手が、空けた後のプレイの
@@ -518,18 +565,32 @@ function scoreWinningGrants(
   const units = [...settled.values()]
   const sideOfPlayer = (player: Player): number => (player === setting.controller ? 1 : -1)
 
-  let total = 0
-  const followUps = new Map<Player, number>()
-  for (const { target, ability } of grants) {
+  // 能力を与えられたユニットごとの、勝てる移動。1 枚に能力を 2 つ与えても、移動は 1 枚分である。
+  const targets = [...new Set(grants.map((grant) => grant.target))]
+  const advances = targets.flatMap((target) => {
     const unit = settled.get(target)
-    if (unit === undefined) continue
+    if (unit === undefined) return []
+
+    const moving = { ...unit, moveIcon: moveIcons.get(target) ?? unit.moveIcon }
+    const energyUsed = unit.controller === setting.controller ? (setting.unpaidEnergy ?? 0) : 0
+    return winningAdvances({ perspective, me: unit.controller, units }, moving, energyUsed).map((advance) => ({ unit, ...advance }))
+  })
+  // 並べ替えは安定なので、同じ得の移動は、命令に出てきた順のままになる。
+  advances.sort((left, right) => right.gain - left.gain)
+
+  let total = 0
+  const advancing = new Set<CardId>()
+  const beaten = new Set<CardId>()
+  const followUps = new Map<Player, number>()
+  for (const { unit, enemy, gain } of advances) {
+    if (advancing.has(unit.id) || beaten.has(enemy)) continue
+    advancing.add(unit.id)
+    beaten.add(enemy)
 
     const me = unit.controller
-    const gain = winningMoveGain({ perspective, me, units }, { ...unit, moveIcon: moveIcons.get(target) ?? unit.moveIcon })
-    if (gain === undefined) continue
-
-    const worth = probeEffect({ perspective, controller: me, self: onSquare(unit), nested: true }, ability.effect) ?? 0
-    total += sideOfPlayer(me) * worth
+    for (const grant of grants) {
+      if (grant.target === unit.id) total += sideOfPlayer(me) * grantedWorth(perspective, unit, grant.ability)
+    }
     followUps.set(me, Math.max(followUps.get(me) ?? 0, gain))
   }
   for (const [player, gain] of followUps) total += sideOfPlayer(player) * gain
@@ -545,21 +606,21 @@ const NEW_UNIT_RATIO = 0.8
  * ユニットをスクエアへ置く命令の点数。支配者から見た損得で返し、置いた後の場所を `settled` に反映する。
  *
  * 置いた先の損得は、プレイ・移動と同じ見積もりで出す（`arrival.ts` の `arrivalScore`、ADR-0086）。置いた先に
- * 敵がいれば、バトルの予測で、倒せる敵・失うユニット・勝って残る場所の基礎点を出す。これに、スクエアの外
- * から置いたユニットなら 1 枚増えたことの得を足し、スクエアにいたユニットなら元のスクエアにいたことの
+ * 敵がいれば、バトルの予測で、倒せる敵・失うユニット・勝って残る場所の基礎点を出す。これに、自分のユニットが
+ * 1 枚増えるなら、増えたことの得を足し、スクエアにいた自分のユニットを置き直すなら、元のスクエアにいたことの
  * 基礎点を引く。
  *
- * 損得は、置かれたユニットの支配者から見て出し、効果の支配者から見た向きに直す。スクエアの外から置く
- * ユニットは、効果の支配者のものとして扱う。
+ * 置いたユニットの支配者は、効果の支配者になる（engine の `resolve.ts`）。スクエアにいた相手のユニットを
+ * 置けば、相手はそのユニットを失い、自分のユニットが 1 枚増える。
  */
 function scorePlacement(setting: ProbeSetting, settled: Map<CardId, SeenUnit>, placement: Placement): number {
   const { card } = placement.card
   if (card.type !== 'ユニット') return 0
 
-  const { perspective } = setting
+  const { perspective, controller } = setting
   const id = placement.card.id
   const standing = settled.get(id)
-  const controller = standing?.controller ?? setting.controller
+  const own = standing?.controller === controller ? standing : undefined
   const bp = standing?.bp ?? card.bp
   const sp = standing?.sp ?? card.sp
   const fighter = standing === undefined ? fighterOfCard(card) : fighterOf(standing)
@@ -568,20 +629,21 @@ function scorePlacement(setting: ProbeSetting, settled: Map<CardId, SeenUnit>, p
     me: controller,
     units: [...settled.values()].filter((unit) => unit.id !== id),
   }
+  const energyUsed = setting.unpaidEnergy ?? 0
   const arrival: Arrival = {
     card,
     bp,
     sp,
     fighter,
-    from: standing === undefined ? { card: id, energyUsed: 0 } : { unit: id, energyUsed: 0 },
+    from: own === undefined ? { card: id, energyUsed } : { unit: id, energyUsed },
     played: false,
   }
 
   const entering = arrivalScore(viewpoint, arrival, placement.square)
   const value =
-    standing === undefined
-      ? entering + unitBasePoints(bp, sp) * NEW_UNIT_RATIO
-      : entering - positionBasePoints(perspective, controller, standing.square, { card, bp, sp, fighter })
+    own === undefined
+      ? entering + unitBasePoints(bp, sp) * NEW_UNIT_RATIO + (standing === undefined ? 0 : seenBasePoints(standing))
+      : entering - positionBasePoints(perspective, controller, own.square, { card, bp, sp, fighter })
 
   settled.set(id, {
     id,
@@ -595,7 +657,7 @@ function scorePlacement(setting: ProbeSetting, settled: Map<CardId, SeenUnit>, p
     damage: standing?.damage ?? 0,
     released: placement.orientation === '変えない' ? (standing?.released ?? true) : placement.orientation === 'リリース',
   })
-  return (controller === setting.controller ? 1 : -1) * value
+  return value
 }
 
 /** カードをゾーンへ置く命令の点数。 */

@@ -35,6 +35,14 @@ export interface Viewpoint {
   readonly units: readonly SeenUnit[]
 }
 
+/**
+ * いまが、その立場のプレイヤーのメインフェイズか。カードをプレイできるのも、ユニットを移動できるのも、
+ * 自分のメインフェイズだけである（総合ルール 第3部 第8章 2-1・2-5）。
+ */
+function inOwnMainPhase({ perspective, me }: Viewpoint): boolean {
+  return perspective.turn.active === me && perspective.turn.phase === 'メインフェイズ'
+}
+
 /** 攻め込む先にいる敵を倒した時の、上乗せの点数。味方エリアの敵は、次に＋500 でスマッシュしてくる。 */
 export function threatOf(me: Player, enemy: SeenUnit): number {
   const opponent = enemy.controller
@@ -79,6 +87,9 @@ function payableBy(card: Card, released: readonly CardInstance[], energyLeft: nu
  * 妨げる常在型能力で動けない味方は、移動して倒すものとして見込まない（ADR-0068）。
  * レベル 0 のカードは、エネルギーをフリーズせずにプレイできる（同 第1部 第2章 3-4）。プランで
  * めくれるカードは見込まない。
+ *
+ * どちらも、自分のメインフェイズにしか行えない（`inOwnMainPhase`）。相手のターンに発動するトラップの効果で
+ * ユニットを置く時などは、追い打ちを見込まない。
  */
 function canFinish(
   viewpoint: Viewpoint,
@@ -87,6 +98,8 @@ function canFinish(
   exclude: { readonly card?: CardId; readonly unit?: CardId; readonly energyUsed: number },
 ): boolean {
   const { perspective, me } = viewpoint
+  if (!inOwnMainPhase(viewpoint)) return false
+
   const target: Fighter = { ...fighterOf(enemy), damage }
 
   const released = releasedEnergyOf(perspective, me)
@@ -186,9 +199,16 @@ export function moveGain(viewpoint: Viewpoint, unit: SeenUnit, destination: Squa
   return arrivalScore(viewpoint, arrival, destination) - leaving - MOVE_COST
 }
 
+/** 移動して攻め込み、バトルに勝てる移動 1 つ。 */
+export interface WinningAdvance {
+  /** 攻め込む先にいる敵。 */
+  readonly enemy: CardId
+  /** その移動の得（`moveGain`）。 */
+  readonly gain: number
+}
+
 /**
- * そのユニットが、このターンのうちに移動して攻め込み、バトルに勝てるなら、その移動の得。勝てる移動が
- * 複数あれば、得がいちばん大きいもの。勝てる移動が無ければ `undefined`。
+ * そのユニットが、このターンのうちに移動して攻め込み、バトルに勝てる移動を、すべて返す。
  *
  * 「バトルに勝った時」に誘発する能力を与える効果が、空振りにならないかを判定するのに使う（ADR-0086）。
  * 参照するのは 1 回の移動先までである。バトルの勝者になるのは、バトル終了ステップの開始時に、自分だけが
@@ -196,31 +216,26 @@ export function moveGain(viewpoint: Viewpoint, unit: SeenUnit, destination: Squa
  *
  * ユニットを移動できるのは、自分のメインフェイズだけである（同 第3部 第8章 2-5）。フリーズ状態のユニット、
  * 移動を妨げる常在型能力で動けないユニット（ADR-0068）、移動の追加コストを支払えないユニット（同 第4部
- * 第6章 2-2・2-3）は、攻め込めないものとして扱う。追加コストは、この見積もりを呼んだ効果のカードをプレイ
- * するのに 1 枚フリーズした残りで支払えなければならない。
+ * 第6章 2-2・2-3）は、攻め込めないものとして扱う。`energyUsed` は、移動の前に支払うエネルギーの枚数で、
+ * 追加コストは、その残りで支払えなければならない。
  */
-export function winningMoveGain(viewpoint: Viewpoint, unit: SeenUnit): number | undefined {
+export function winningAdvances(viewpoint: Viewpoint, unit: SeenUnit, energyUsed: number): readonly WinningAdvance[] {
   const { perspective, me } = viewpoint
-  if (perspective.turn.active !== me || perspective.turn.phase !== 'メインフェイズ') return undefined
-  if (!unit.released) return undefined
+  if (!inOwnMainPhase(viewpoint) || !unit.released) return []
 
-  const energyLeft = releasedEnergyOf(perspective, me).length - 1
-  let best: number | undefined = undefined
-  for (const direction of unit.moveIcon) {
+  const energyLeft = releasedEnergyOf(perspective, me).length - energyUsed
+  return unit.moveIcon.flatMap((direction): WinningAdvance[] => {
     const reached = squareInDirection(me, unit.square, direction)
-    if (reached === undefined) continue
+    if (reached === undefined) return []
 
     const enemy = viewpoint.units.find((each) => each.controller !== me && sameSquare(each.square, reached))
-    if (enemy === undefined) continue
-    if (movePrevented(perspective, unit, reached, true)) continue
-
-    const cost = moveCostOf(perspective, unit, reached)
-    if (cost > 0 && cost > energyLeft) continue
+    if (enemy === undefined) return []
+    if (movePrevented(perspective, unit, reached, true)) return []
+    if (moveCostOf(perspective, unit, reached) > energyLeft) return []
 
     const battle = forecastBattle(fighterOf(unit), fighterOf(enemy))
-    if (!battle.attackerSurvives || battle.defenderSurvives) continue
+    if (!battle.attackerSurvives || battle.defenderSurvives) return []
 
-    best = Math.max(best ?? -Infinity, moveGain(viewpoint, unit, reached))
-  }
-  return best
+    return [{ enemy: enemy.id, gain: moveGain(viewpoint, unit, reached) }]
+  })
 }

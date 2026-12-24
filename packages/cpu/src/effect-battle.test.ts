@@ -9,6 +9,7 @@ import {
   damagePlayer,
   defineStrategy,
   defineUnit,
+  destroy,
   emptyDuelState,
   grantedTriggeredAbility,
   granting,
@@ -19,6 +20,7 @@ import {
   placeOnSquare,
   putOnSquare,
   randomFromSeed,
+  release,
   replacingMoveDirection,
 } from '@revolution/engine'
 import type {
@@ -393,6 +395,135 @@ describe('「バトルに勝った時」に誘発する能力を与える効果'
     expect(single).toBeGreaterThan(0)
     // 与えた能力の効果（相手に 1000 ダメージ）1 回分だけ、点数が高い。
     expect(double - single).toBeCloseTo(once)
+  })
+})
+
+describe('「バトルに勝った時」に誘発する能力を与える効果（見込む範囲）', () => {
+  let started = 0
+  const counted = grantedTriggeredAbility('このカードがバトルに勝った時、相手に1000ダメージ！', 'バトルに勝った時', function* (duel) {
+    started += 1
+    yield* damagePlayer(duel.opponent, 1000)
+  })
+  /** 味方全員に能力を与えるだけで、移動方向は変更しない。 */
+  const grantingToAll = function* (duel: DuelView) {
+    yield* createContinuousEffect('ターンの終わりまで', ...duel.allies().map((ally) => granting(ally, counted)))
+  }
+  const settingOf = (state: DuelState) => ({ perspective: perspectiveOf(state, '先攻'), controller: '先攻' }) as const
+  const mover = (name: string, bp: number, moveIcon: readonly ('上' | '右')[]): Card =>
+    defineUnit({ name: `テスト・${name}`, level: 0, bp, sp: 1000, moveIcon })
+
+  // 1 体の敵に勝てるのは 1 枚だけである。同じ敵に攻め込める味方が 2 枚いても、能力が誘発するのは 1 回と見込む。
+  it('同じ敵に攻め込める味方が 2 枚いても、与えた能力の効果は 1 回分だけ点数にする', () => {
+    let one = onSquare(sceneAt('メインフェイズ'), at(OWN_AREA, 1), 'a', mover('下から攻め込む味方', 5000, ['上']), '先攻')
+    one = onSquare(one, at(CENTER, 1), 'x', unit('敵', 3000, 1000), '後攻')
+    // 2 枚目は、同じ敵に横から攻め込める。攻め込む移動の得は、1 枚目より小さい（ＢＰが低く、残る基礎点が小さい）。
+    const two = onSquare(one, at(CENTER, 0), 'b', mover('横から攻め込む味方', 4000, ['右']), '先攻')
+
+    const single = probeEffect(settingOf(one), grantingToAll) ?? NaN
+    const double = probeEffect(settingOf(two), grantingToAll) ?? NaN
+    expect(single).toBeGreaterThan(0)
+    expect(double).toBeCloseTo(single)
+  })
+
+  // 与える効果が選ばせる所を持つと、答えの組み合わせの数だけ点数を付け直す。与えた能力の効果は、そのたびに
+  // 空回しし直さない。
+  it('与える効果が何通りに分かれても、与えた能力の効果を空回しするのは、与えられたユニットごとに 1 回だけ', () => {
+    const choosingThenGranting = function* (duel: DuelView) {
+      // 点数に関わらない選択を 2 回はさむ。答えの組み合わせは 9 通りになる。
+      yield* choose(duel.enemies())
+      yield* choose(duel.enemies())
+      yield* createContinuousEffect('ターンの終わりまで', ...duel.allies().map((ally) => granting(ally, counted)))
+    }
+    let state = sceneAt('メインフェイズ')
+    for (const column of [0, 1, 2]) {
+      state = onSquare(state, at(OWN_AREA, column), `a${column}`, mover('味方', 5000, ['上']), '先攻')
+      state = onSquare(state, at(CENTER, column), `x${column}`, unit('敵', 3000, 1000), '後攻')
+    }
+
+    started = 0
+    expect(probeEffect(settingOf(state), choosingThenGranting)).toBeGreaterThan(0)
+    expect(started).toBe(3)
+  })
+
+  // 味方をリリースする効果が先にあれば、リリースした後の向きで、攻め込めるかを判定する。
+  it('同じ効果がリリースした味方は、攻め込めるものとして見込む', () => {
+    const releasingThenGranting = function* (duel: DuelView) {
+      for (const ally of duel.allies()) yield* release(ally)
+      yield* createContinuousEffect('ターンの終わりまで', ...duel.allies().map((ally) => granting(ally, counted)))
+    }
+    let state = putOnSquare(sceneAt('メインフェイズ'), at(OWN_AREA, 0), instantiate({ id: 'a', card: mover('フリーズ状態の味方', 5000, ['上']), owner: '先攻', orientation: 'フリーズ' }))
+    state = onSquare(state, at(CENTER, 0), 'x', unit('敵', 3000, 1000), '後攻')
+
+    const withGrant = probeEffect(settingOf(state), releasingThenGranting) ?? NaN
+    const releaseOnly = probeEffect(settingOf(state), function* (duel) {
+      for (const ally of duel.allies()) yield* release(ally)
+    }) ?? NaN
+    expect(withGrant).toBeGreaterThan(releaseOnly)
+  })
+})
+
+/**
+ * カードをプレイできるのも、ユニットを移動できるのも、自分のメインフェイズだけである（総合ルール 第3部
+ * 第8章 2-1・2-5）。プレイする時は、エネルギーを 1 枚フリーズする（同 第2部 第20章 2-3）。
+ */
+describe('負けるバトルの後の追い打ちを、効果で置く時に見込む条件', () => {
+  /** 「自分の捨札にあるユニットを 1 枚選び、味方エリアにリリースして置く」のレベル 1 の形。 */
+  const costly = defineStrategy({ name: 'テスト・捨札から味方エリアに置く（レベル 1）', level: 1, effect: fromDiscardPile.effect })
+  const followUp = defineUnit({ name: 'テスト・追い打ちのユニット', level: 1, bp: 2500, sp: 0, moveIcon: [] })
+
+  /** 捨札の弱いユニットを、入り込んだ敵のいるスクエアに置けば負けるが、手札のユニットで追い打ちすれば倒しきれる盤面。 */
+  function scene(energy: number): DuelState {
+    let state = inHand(inHand(sceneAt('メインフェイズ'), 's', costly), 'f', followUp)
+    state = withZone(state, '先攻', '捨札', [instantiate({ id: 'q', card: unit('弱い', 2000, 1000), owner: '先攻' })])
+    state = withZone(state, '先攻', 'エネルギーゾーン', Array.from({ length: energy }, (_, index) => instantiate({ id: `エネ${index}`, card: unit('エネ', 0, 0), owner: '先攻' })))
+    for (const column of [0, 1, 2]) {
+      state = onSquare(state, at(OWN_AREA, column), `x${column}`, unit('入り込んだ敵', 4000, 1000), '後攻')
+    }
+    return state
+  }
+
+  it('効果のカードと追い打ちの両方を支払えるエネルギーがあれば、負けるバトルでも効果を使う', () => {
+    expect(picked(scene(2))).toEqual(play(scene(2), 's'))
+  })
+
+  it('効果のカードを支払うと追い打ちを支払えないなら、効果を使わない', () => {
+    const state = scene(1)
+
+    expect(legalActions(state)).toContainEqual(play(state, 's'))
+    expect(picked(state)).not.toEqual(play(state, 's'))
+  })
+
+  // 相手のターンに発動するトラップの効果などである。手札のユニットをプレイして追い打ちすることはできない。
+  it('自分のメインフェイズでなければ、手札に追い打ちできるユニットがあっても、負けるバトルに置く効果は得にならない', () => {
+    const own = scene(2)
+    const theirs: DuelState = { ...own, turn: { ...own.turn, active: '後攻' } }
+    const placing = function* (duel: DuelView) {
+      const [target] = duel.discardPile()
+      if (target !== undefined) yield* placeOnSquare(target, at(OWN_AREA, 0), 'リリースして置く')
+    }
+    const settingOf = (state: DuelState) => ({ perspective: perspectiveOf(state, '先攻'), controller: '先攻' }) as const
+
+    expect(probeEffect(settingOf(own), placing)).toBeGreaterThan(0)
+    expect(probeEffect(settingOf(theirs), placing)).toBeLessThan(0)
+  })
+})
+
+describe('スクエアにいる相手のユニットを置く効果', () => {
+  // 効果で置いたユニットの支配者は、効果の支配者になる。相手はそのユニットを失い、自分のユニットが 1 枚増える。
+  it('置いたユニットは自分のものになるので、そのユニットを破壊するより得として点数にする', () => {
+    const taking = function* (duel: DuelView) {
+      const [enemy] = duel.enemies()
+      if (enemy !== undefined) yield* placeOnSquare(enemy, at(OWN_AREA, 0), 'リリースして置く')
+    }
+    const destroying = function* (duel: DuelView) {
+      const [enemy] = duel.enemies()
+      if (enemy !== undefined) yield* destroy(enemy)
+    }
+    const state = onSquare(sceneAt('メインフェイズ'), at(ENEMY_AREA, 0), 'x', unit('敵', 3000, 1000), '後攻')
+    const setting = { perspective: perspectiveOf(state, '先攻'), controller: '先攻' } as const
+
+    expect(probeEffect(setting, destroying)).toBeGreaterThan(0)
+    expect(probeEffect(setting, taking) ?? NaN).toBeGreaterThan(probeEffect(setting, destroying) ?? NaN)
   })
 })
 

@@ -7,6 +7,7 @@ import {
   defineTrap,
   defineUnit,
   discardTrapZoneCard,
+  drawCards,
   emptyDuelState,
   instantiate,
   legalActions,
@@ -15,7 +16,7 @@ import {
   putOnSquare,
   randomFromSeed,
 } from '@revolution/engine'
-import type { Card, CardInstance, DuelState, LegalAction, Player, PlayerZone, Square } from '@revolution/engine'
+import type { Card, CardInstance, DuelState, DuelView, Player, PlayerZone, Square } from '@revolution/engine'
 import { actionViewOf, choiceViewOf } from './player.js'
 import { probeEffect, probeEffectRun } from './probe.js'
 import { scoredCpu } from './scored-cpu.js'
@@ -116,6 +117,30 @@ describe('捨札に置いたトラップゾーンのカードが、本物のト�
     expect(withTarget - withoutTarget).toBeLessThan(whole)
   })
 
+  // エンジンは、トラップ以外のカードを置いた時にも、その表記を効果に返す。何も返さないのは、命令が実行
+  // されなかった時だけである。本物でなかった場合の続きも、見込みの分だけ点数に入る。
+  it('本物のトラップでなかった時に続きがある効果は、相手が伏せたカードなら、その続きも見込みの分だけ足す', () => {
+    const drawingOnBluff = function* (duel: DuelView) {
+      const [trap] = duel.trapZone()
+      if (trap === undefined) return
+
+      const discarded = yield* discardTrapZoneCard(trap)
+      if (discarded !== undefined && discarded.type !== 'トラップ') yield* drawCards(duel.controller, 1)
+    }
+    const discardingOnly = function* (duel: DuelView) {
+      const [trap] = duel.trapZone()
+      if (trap !== undefined) yield* discardTrapZoneCard(trap)
+    }
+    const setting = settingOf(setBy(plain, '後攻', realTrap))
+    const drawing = probeEffect(settingOf(plain), function* (duel) {
+      yield* drawCards(duel.controller, 1)
+    }) ?? NaN
+
+    const extra = (probeEffect(setting, drawingOnBluff) ?? NaN) - (probeEffect(setting, discardingOnly) ?? NaN)
+    expect(extra).toBeGreaterThan(0)
+    expect(extra).toBeLessThan(drawing)
+  })
+
   it('相手が伏せたカードが本物のトラップでも、そうでなくても、点数は同じ', () => {
     const real = probeEffect(settingOf(setBy(withOwnDiscarded, '後攻', realTrap)), disarming.effect)
     const bluff = probeEffect(settingOf(setBy(withOwnDiscarded, '後攻', filler)), disarming.effect)
@@ -142,8 +167,14 @@ describe('捨札に置いたトラップゾーンのカードが、本物のト�
 describe('相手の見えない情報だけが異なる 2 つの盤面', () => {
   const strong = unit('強い', 5000, 1000)
   const weak = unit('弱い', 2000, 1000)
+  const still = defineUnit({ name: 'テスト・動けないユニット', level: 0, bp: 3000, sp: 1000, moveIcon: [] })
 
-  /** 相手の手札・山札の並び・相手が伏せたカードを渡して、それ以外は同じ盤面を作成する。 */
+  /**
+   * 相手の手札・山札の並び・相手が伏せたカードを渡して、それ以外は同じ盤面を作成する。
+   *
+   * 先攻が選べる得な手は、手札のストラテジーを使うことだけにしてある。自分と相手の両方がトラップゾーンに
+   * カードを伏せているので、使えば、どちらを捨札に置くかを選ぶことになる。
+   */
   function board(hidden: {
     readonly hand: readonly Card[]
     readonly library: readonly Card[]
@@ -152,61 +183,51 @@ describe('相手の見えない情報だけが異なる 2 つの盤面', () => {
     let state = scene({ 先攻: Array.from({ length: 20 }, () => filler), 後攻: hidden.library })
     state = withZone(state, '後攻', '手札', hidden.hand.map((card, index) => instantiate({ id: `相手の手札${index}`, card, owner: '後攻' })))
     state = withZone(state, '後攻', 'トラップゾーン', [instantiate({ id: '相手が伏せたカード', card: hidden.set, owner: '後攻' })])
-    state = withZone(state, '先攻', '手札', [
-      instantiate({ id: 's', card: disarming, owner: '先攻' }),
-      instantiate({ id: 'h', card: weak, owner: '先攻' }),
-    ])
+    state = withZone(state, '先攻', 'トラップゾーン', [instantiate({ id: '自分が伏せたカード', card: realTrap, owner: '先攻' })])
+    state = withZone(state, '先攻', '手札', [instantiate({ id: 's', card: disarming, owner: '先攻' })])
     state = withZone(state, '先攻', '捨札', [instantiate({ id: '捨札のトラップ', card: anotherTrap, owner: '先攻' })])
-    state = putOnSquare(state, at(0, 0), instantiate({ id: 'a', card: strong, owner: '先攻' }))
-    state = putOnSquare(state, at(1, 0), instantiate({ id: 'y', card: unit('前の敵', 3000, 1000), owner: '後攻' }))
-    return putOnSquare(state, at(0, 2), instantiate({ id: 'x', card: unit('入り込んだ敵', 3000, 1000), owner: '後攻' }))
+    state = putOnSquare(state, at(0, 0), instantiate({ id: 'a', card: still, owner: '先攻' }))
+    return putOnSquare(state, at(2, 2), instantiate({ id: 'x', card: still, owner: '後攻' }))
   }
 
   const one = board({ hand: [strong, strong], library: [...Array.from({ length: 10 }, () => strong), ...Array.from({ length: 10 }, () => weak)], set: realTrap })
   const other = board({ hand: [weak, realTrap], library: [...Array.from({ length: 10 }, () => weak), ...Array.from({ length: 10 }, () => strong)], set: weak })
 
-  /** 優先権を放棄するまでに CPU が選ぶ手と答えを、順に並べる。打った後は、相手が放棄して優先権が戻ったものとする。 */
-  function line(start: DuelState, seed: number): readonly unknown[] {
-    const taken: unknown[] = []
-    let state = start
-    let random = randomFromSeed(seed)
-    for (let step = 0; step < 12; step += 1) {
-      const picked = scoredCpu.pickAction(actionViewOf(state, '先攻'), random)
-      if (picked === undefined) break
-      random = picked.random
-      taken.push(picked.action)
-      if (picked.action.kind === '優先権を放棄する') break
-
-      const answers: (number | '選ばない')[] = []
-      for (;;) {
-        const progress = applyWithAnswers(state, picked.action as LegalAction, answers)
-        if (progress.kind === '進んだ') {
-          state = { ...progress.state, turn: { ...progress.state.turn, priority: '先攻' } }
-          break
-        }
-        const answered = scoredCpu.answer(choiceViewOf(progress.board, progress.choice), random)
-        random = answered.random
-        answers.push(answered.answer)
-        taken.push(answered.answer)
-      }
-      if (state.turn.phase !== 'メインフェイズ' || state.turn.active !== '先攻') break
-    }
-    return taken
+  /** その盤面で、手札のストラテジーを使った時に聞かれる、どのトラップを捨札に置くかの選択。 */
+  function asked(state: DuelState) {
+    const play = legalActions(state).find((action) => action.kind === 'カードをプレイする')
+    if (play === undefined) throw new Error('ストラテジーをプレイできるはずだった')
+    const progress = applyWithAnswers(state, play, [])
+    if (progress.kind !== '選んでほしい') throw new Error('トラップを選ばせるはずだった')
+    return { play, view: choiceViewOf(progress.board, progress.choice) }
   }
 
-  it('見えている部分は同じである', () => {
-    const visible = (state: DuelState) => {
-      const perspective = perspectiveOf(state, '先攻')
-      return { squares: perspective.squares, own: perspective.zones['先攻'], opponent: perspective.zones['後攻'] }
-    }
-    expect(visible(one)).toEqual(visible(other))
+  it('CPU に渡すものは同じである', () => {
+    expect(actionViewOf(one, '先攻')).toEqual(actionViewOf(other, '先攻'))
+    expect(asked(one).view).toEqual(asked(other).view)
   })
 
-  it('CPU は、同じ手と同じ答えを、同じ順に選ぶ', () => {
+  it('CPU は、どちらの盤面でも、手札のストラテジーを使う手を選ぶ', () => {
     for (let seed = 0; seed < 10; seed += 1) {
-      const first = line(one, seed)
-      expect(first.length).toBeGreaterThan(1)
-      expect(first).toEqual(line(other, seed))
+      const first = scoredCpu.pickAction(actionViewOf(one, '先攻'), randomFromSeed(seed))?.action
+      const second = scoredCpu.pickAction(actionViewOf(other, '先攻'), randomFromSeed(seed))?.action
+
+      expect(first).toEqual(asked(one).play)
+      expect(second).toEqual(first)
+    }
+  })
+
+  // 相手が伏せたカードを捨札に置くと、その中身が公開される。比べるのは、公開される前に選ぶ答えまでである。
+  it('CPU は、どちらの盤面でも、相手が伏せたカードを捨札に置くと答える', () => {
+    for (let seed = 0; seed < 10; seed += 1) {
+      const first = scoredCpu.answer(asked(one).view, randomFromSeed(seed)).answer
+      const second = scoredCpu.answer(asked(other).view, randomFromSeed(seed)).answer
+
+      expect(typeof first === 'number' ? asked(one).view.choice.candidates[first] : undefined).toMatchObject({
+        kind: '見えていない',
+        at: { player: '後攻', zone: 'トラップゾーン' },
+      })
+      expect(second).toEqual(first)
     }
   })
 })
