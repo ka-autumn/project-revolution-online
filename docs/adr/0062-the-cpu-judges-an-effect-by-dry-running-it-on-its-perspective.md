@@ -1,5 +1,7 @@
 # CPU は、効果を射影の盤面で空回しして損得を判定する
 
+**ADR-0086 で、効果でユニットを置いた先のバトルを点数に含め、命令に返す値を 1 つ追加した。**
+
 決定日: 2026-11-03。開発者と決定した（#366）。
 
 ## 背景
@@ -48,3 +50,4 @@ ADR-0060 の段階 2 で、CPU は場面ごとに手へ点数を付けて選ぶ�
 - 空回し: `packages/cpu` の `probe.ts`。問い合わせの作成が `viewFrom`、損得の見積もりが `probeEffect`、効果の対象の候補ごとの点数が `probeChoice`、命令の並びの点数が `scoreInstructions`
 - デッキの中身: `player.ts` の `ownDeckOf`。`ActionView`・`ChoiceView` の `deck`
 - 段階 2 の CPU: `scored-cpu.ts` の `scoredCpu`。スマッシュの順番は `smash-order.ts` の `nextSmasher`、バトルの予測は `forecast.ts` の `forecastBattle`
+- ADR-0086 の実装で、問い合わせの作成（`viewFrom`）を `effect-view.ts` に移した
