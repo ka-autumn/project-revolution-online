@@ -309,16 +309,17 @@ describe('お知らせの窓の Escape', () => {
   })
 })
 
+/** 幅をスマートフォンにする。`mount` は `matchMedia` で並べ方を決定する。 */
+const asPhone = (): void => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === PHONE_WIDTH_QUERY,
+    media: query,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }))
+}
+
 describe('スマートフォンで、選ぶのを待たれている間に表向きのカードを押す（ADR-0084、#453）', () => {
-  /** 幅をスマートフォンにする。`mount` は `matchMedia` で並べ方を決定する。 */
-  const asPhone = (): void => {
-    vi.stubGlobal('matchMedia', (query: string) => ({
-      matches: query === PHONE_WIDTH_QUERY,
-      media: query,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-    }))
-  }
   /** 真ん中のスクエアに相手のユニットが 1 体いる盤面。 */
   const withUnit = () => {
     const base = testBoard('先攻')
@@ -487,6 +488,110 @@ describe('「決意」を使用するプレイ（ADR-0087）', () => {
     pressByText('.dialog button', '使用しない（捨札に置かれる）')
     expect(sentActions(send)).toEqual([decline])
   })
+
+  it('確認のダイアログで「キャンセル」を押すと、何も送らずに閉じ、選びかけを外す', () => {
+    const send = vi.spyOn(FakeSocket.prototype, 'send')
+    startWith(preferences(true), seated, board())
+    pressCenter()
+
+    pressByText('.dialog button', 'キャンセル')
+
+    expect(root.querySelector('.dialog')).toBeNull()
+    expect(root.querySelector('.square--置き先')).toBeNull()
+    expect(sentActions(send)).toEqual([])
+  })
+
+  it('スマートフォンの幅では、行き先の低い帯から、押した後に下からのシートで聞き、選んだ手を送る', () => {
+    asPhone()
+    const send = vi.spyOn(FakeSocket.prototype, 'send')
+    startWith(preferences(true), seated, board())
+    find('.card[data-card-id="手札の1枚"]').click()
+    expect(root.querySelector('.peek')).not.toBeNull()
+    expect(root.querySelector('.dialog')).toBeNull()
+
+    find('.square--置き先').click()
+
+    expect(root.querySelector('.peek')).toBeNull()
+    expect(find('.dialog .dialog__lead').textContent).toBe('「決意」を使用しますか？')
+    expect(find('.dialog .dialog__detail').textContent).toContain('テスト・手札の1枚')
+    pressByText('.dialog button', '使用する（中央エリアに残る）')
+    expect(sentActions(send)).toEqual([use])
+  })
+
+  it('確認のダイアログを開いている間に切断すると、何も送らずに閉じる', () => {
+    const send = vi.spyOn(FakeSocket.prototype, 'send')
+    const socket = startWith(preferences(true), seated, board())
+    pressCenter()
+    expect(root.querySelector('.dialog')).not.toBeNull()
+
+    socket.dispatchEvent(new Event('close'))
+
+    expect(root.querySelector('.dialog')).toBeNull()
+    expect(sentActions(send)).toEqual([])
+  })
+
+  const resulted = () => {
+    const { perspective } = board()
+    return { kind: '盤面', perspective: { ...perspective, result: { kind: '勝利', winner: '後攻' } }, actions: [] }
+  }
+
+  it.each([
+    ['その手が無くなった盤面', () => ({ ...board(), actions: [] })],
+    ['決着した盤面', resulted],
+  ])('確認のダイアログを開いている間に%sが届くと、何も送らずに閉じる', (_, arriving) => {
+    const send = vi.spyOn(FakeSocket.prototype, 'send')
+    const socket = startWith(preferences(true), seated, board())
+    pressCenter()
+    expect(root.querySelector('.dialog')).not.toBeNull()
+
+    socket.receive(arriving() as unknown as ToClient)
+
+    expect(root.querySelector('.dialog__lead')).toBeNull()
+    expect(sentActions(send)).toEqual([])
+  })
+
+  /** 対戦画面の「設定」の窓で、「決意」の確認を切り替え、サーバの返事を届けて、窓を閉じる。 */
+  const toggleInDuel = (socket: FakeSocket, confirm: boolean): void => {
+    find('.duel .leave__settings').click()
+    const boxes = root.querySelectorAll<HTMLInputElement>('.dialog--設定 input[type="checkbox"]')
+    boxes[1]!.click()
+    socket.receive(preferences(confirm) as unknown as ToClient)
+    pressByText('.dialog--設定 button', '閉じる')
+  }
+
+  it('対戦中に確認を有効にすると、切り替えた後のプレイから聞き、無効に戻した後は聞かない', () => {
+    const send = vi.spyOn(FakeSocket.prototype, 'send')
+    const socket = startWith(preferences(false), seated, board())
+
+    toggleInDuel(socket, true)
+    pressCenter()
+    expect(find('.dialog__lead').textContent).toBe('「決意」を使用しますか？')
+    pressByText('.dialog button', 'キャンセル')
+    expect(sentActions(send)).toEqual([])
+
+    toggleInDuel(socket, false)
+    pressCenter()
+    expect(root.querySelector('.dialog')).toBeNull()
+    expect(sentActions(send)).toEqual([use])
+  })
+
+  // 保存の返事を待つ間は、頼んだ値で聞く。断られると、届いている値（確認しない）に戻る。
+  it('保存の返事を待つ間に開いた確認は、保存が断られると閉じて行き先が光り、もう一度押すと使用する手を送る', () => {
+    const send = vi.spyOn(FakeSocket.prototype, 'send')
+    const socket = startWith(preferences(false), seated, board())
+    find('.duel .leave__settings').click()
+    root.querySelectorAll<HTMLInputElement>('.dialog--設定 input[type="checkbox"]')[1]!.click()
+    pressByText('.dialog--設定 button', '閉じる')
+    pressCenter()
+    expect(find('.dialog__lead').textContent).toBe('「決意」を使用しますか？')
+
+    socket.receive({ kind: '行えなかった', reason: 'テストの断り' } as unknown as ToClient)
+
+    expect(root.querySelector('.dialog')).toBeNull()
+    expect(sentActions(send)).toEqual([])
+    find('.square--置き先').click()
+    expect(sentActions(send)).toEqual([use])
+  })
 })
 
 describe('ロビーの設定の窓（ADR-0083、ADR-0087）', () => {
@@ -609,6 +714,22 @@ describe('ロビーの設定の窓（ADR-0083、ADR-0087）', () => {
 
     expect(checkbox()!.checked).toBe(false)
     expect(checkbox()!.hasAttribute('aria-disabled')).toBe(false)
+  })
+
+  it.each([
+    ['演出を表示しない', 0],
+    ['「決意」の使用を確認する', 1],
+  ])('2 つの項目があって「%s」の保存が断られると、切り替えた項目だけが元の値に戻る', (_, at) => {
+    const socket = startWith({ kind: '画面の好み', preferences: { skipAnimations: true, confirmDetermination: false } }, ...lobbyMessages)
+    settingsButton()!.click()
+    const boxes = (): HTMLInputElement[] => [...settingsWindow()!.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+    boxes()[at]!.click()
+    expect(boxes()[at]!.checked).toBe(at === 0 ? false : true)
+
+    socket.receive({ kind: '行えなかった', reason: 'テストの断り' })
+
+    expect(boxes().map((each) => each.checked)).toEqual([true, false])
+    expect(boxes().map((each) => each.hasAttribute('aria-disabled'))).toEqual([false, false])
   })
 
   it('繋がりが切れたら窓を閉じ、繋ぎ直しても開いたままにしない', async () => {
