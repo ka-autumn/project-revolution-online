@@ -507,17 +507,17 @@ function scoreAction(context: Context, action: LegalAction): number {
  * ユニットは捨札に置かれずに済む。
  */
 function preferDetermination(best: readonly LegalAction[]): readonly LegalAction[] {
+  const used = best.flatMap((action) =>
+    action.kind === 'カードをプレイする' && action.declaration.determination === true ? [action.declaration] : [],
+  )
+  // 使用する手が無ければ突き合わせない。「決意」を持つカードの無いデュエルに、判断のたびの比較を足さない。
+  if (used.length === 0) return best
+
   return best.filter((action) => {
     if (action.kind !== 'カードをプレイする' || action.declaration.determination === true) return true
     const { card, square } = action.declaration
-    return !best.some(
-      (other) =>
-        other.kind === 'カードをプレイする' &&
-        other.declaration.determination === true &&
-        other.declaration.card === card &&
-        other.declaration.square !== undefined &&
-        square !== undefined &&
-        sameSquare(other.declaration.square, square),
+    return !used.some(
+      (other) => other.card === card && other.square !== undefined && square !== undefined && sameSquare(other.square, square),
     )
   })
 }
