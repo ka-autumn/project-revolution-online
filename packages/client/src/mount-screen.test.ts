@@ -592,6 +592,33 @@ describe('「決意」を使用するプレイ（ADR-0087）', () => {
     find('.square--置き先').click()
     expect(sentActions(send)).toEqual([use])
   })
+
+  it('保存が断られて確認が閉じた後は、設定の窓で確認を有効にし直しても自分では開かず、スクエアを押すと開く', () => {
+    const send = vi.spyOn(FakeSocket.prototype, 'send')
+    const socket = startWith(preferences(false), seated, board())
+    const toggle = (): void => {
+      find('.duel .leave__settings').click()
+      root.querySelectorAll<HTMLInputElement>('.dialog--設定 input[type="checkbox"]')[1]!.click()
+    }
+    toggle()
+    pressByText('.dialog--設定 button', '閉じる')
+    pressCenter()
+    expect(find('.dialog__lead').textContent).toBe('「決意」を使用しますか？')
+    socket.receive({ kind: '行えなかった', reason: 'テストの断り' } as unknown as ToClient)
+
+    toggle()
+
+    expect(root.querySelector('.dialog--設定')).not.toBeNull()
+    expect(root.querySelector('.dialog__lead')).toBeNull()
+
+    socket.receive(preferences(true) as unknown as ToClient)
+    pressByText('.dialog--設定 button', '閉じる')
+    expect(root.querySelector('.dialog__lead')).toBeNull()
+
+    find('.square--置き先').click()
+    expect(find('.dialog__lead').textContent).toBe('「決意」を使用しますか？')
+    expect(sentActions(send)).toEqual([])
+  })
 })
 
 describe('ロビーの設定の窓（ADR-0083、ADR-0087）', () => {

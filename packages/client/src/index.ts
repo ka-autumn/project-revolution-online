@@ -2614,6 +2614,11 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
     const stage = session.stage
     // 設定の窓は、対戦画面を離れた時と、繋がりが切れた時に、何も送らずに閉じる。戻った時に開いたままにしない（ADR-0087）。
     if (stage.kind !== '打っている' || link.kind !== '繋がっている') duelSettingsOpened = undefined
+    // 聞かない設定に戻ったら（保存が断られた時など）、使用するかを聞いていたスクエアを忘れる。覚えたままだと、
+    // 確認を有効にし直した時に、押していないのにダイアログが開く（ADR-0087）。
+    if (selection.determinationAt !== undefined && !confirmsDetermination(session, preferencesSaving, unsavedConfirmDetermination)) {
+      selection = { ...selection, determinationAt: undefined }
+    }
     if (stage.kind !== '打っている' || stage.board === undefined) return
     if (payDeferred && animation.caughtUp) {
       payDeferred = false
