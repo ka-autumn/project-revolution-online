@@ -178,3 +178,14 @@ MW1.0 には、「決意」を追加すれば使えるようになる見込み�
 - 対戦画面の部屋を出るボタンと「設定」のボタンの行は `LeaveRow`（以前の `LeaveButton` を置き換えた）。「設定」のボタンの CSS のクラス名は `leave__settings`。
 - 対戦画面で窓を開いているかは `mount` が持つ（`duelSettingsOpened`。開いた単位ごとに別の値で、層の見分けに使う）。対戦画面に渡す値は、この 1 つだけである（`DuelInteraction.settingsOpened`）。`SettingsControl` は、繋がっていて、決着が届いていない間だけ渡す。
 - 演出を表示しないかの判定（`animationsHidden`）は、保存の返事を待っている間は `preferencesSaving` の値を使う。
+
+### 「決意」（2 本目）
+
+- キーワード能力は `DeterminationAbility` で、定義には `determination` を使う。カードが持つかは `hasDetermination(card)`。
+- プレイの宣言（`PlayDeclaration`）と、操作ログの `行動した` のできごとに、使用した時だけ持つプロパティ `determination?: true` を追加した。
+- 使用できない宣言を断る理由は、`ActionViolation` の `「決意」を使用できない`。
+- 画面の好みの項目は `confirmDetermination`、置き場の列は `screen_preferences.confirm_determination`。置き場から取得する値は `ScreenPreferences`（全部の項目を持つ）、保存に渡す値は `ScreenPreferenceChanges`（切り替えた項目だけ）。
+- 画面が聞くかの判定は `confirmsDetermination`。画面の好みが届かない接続で覚えている値は `unsavedConfirmDetermination`。
+- 使用しない手は、`declinedCounterpartOf` で、使用する手と同じカード・同じスクエアのものとして取得する。行き先が確認を聞くものは `DestinationView.asksDetermination`、押したスクエアは `PickSelection.determinationAt`。
+- 設定の窓は、表示する項目が 1 つは必ずあるので、`SettingsControl` をいつも渡す（1 本目の「表示する項目が無い時は渡さない」は、これに置き換わった）。サーバが値を覚えるかは `SettingsControl.keptByServer`。
+- CPU が中央エリアに残ると見積もるプレイは、`Arrival.usesDetermination`。
