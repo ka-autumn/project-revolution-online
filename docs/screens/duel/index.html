@@ -1991,6 +1991,7 @@ body {
   font-size: 1.15rem;
 }
 
+.duel:not(.show-confirm-determination) .controls__list .determination-unused { display: none; }
 .duel__settings .settings { display: flex; flex-direction: column; gap: 0.9rem; }
 .duel__settings .settings__option { display: grid; grid-template-columns: auto 1fr; column-gap: 0.45rem; align-items: center; font-size: 0.9rem; font-weight: 700; cursor: pointer; }
 .duel__settings .settings__option input { width: 1.05rem; height: 1.05rem; margin: 0; accent-color: var(--own); }
@@ -2632,11 +2633,15 @@ body {
           <button type="button" class="button--primary">スマッシュフェイズに進む</button>
           <button type="button">プレイする: 見本・霧島透</button>
           <button type="button">プレイする: 見本・もちぬい</button>
+          <!-- 「決意」を持つユニットの手（ADR-0087）。確認しない設定の間は、使用しない手を表示しない -->
+          <button type="button">プレイする: 見本・旗手（味方エリアの左ラインへ）</button>
+          <button type="button">プレイする: 見本・旗手（「決意」で中央エリアの左ラインへ）</button>
+          <button type="button" class="determination-unused">プレイする: 見本・旗手（中央エリアの左ラインへ。「決意」は使用しない）</button>
           <button type="button">プランする</button>
           <button type="button">トラップとしてプレイする: 見本・まるまる砲</button>
           <button type="button">起動する: 見本・パルフェ・若葉</button>
         </div>
-        <button type="button" class="phone-only phone-actions-open" id="actions-open" aria-haspopup="dialog">行える手（6）</button>
+        <button type="button" class="phone-only phone-actions-open" id="actions-open" aria-haspopup="dialog">行える手（8）</button>
       </div>
       <div class="controls__leave">
         <button type="button" class="button--quiet" onclick="location.href = '../lobby/index.html'">やめてロビーに戻る</button>
@@ -2711,6 +2716,9 @@ body {
         <li class="log__item log__item--自分"><span class="log__whose">自分</span><span>見本・パルフェ・若葉はターンの終わりまでBP+2000</span></li>
         <li class="log__item log__item--相手"><span class="log__whose">相手</span><span>見本・パルフェ・若葉に2000ダメージ</span></li>
         <li class="log__item log__item--相手"><span class="log__whose">相手</span><span>見本・メカナイトをフリーズし、見本・竜の飛翔をプレイした</span></li>
+        <!-- 「決意」を使用したプレイの行（ADR-0087）。使用しなかった時は今の文のままで、続けてルールで捨札に置かれた行が出力される -->
+        <li class="log__item log__item--相手"><span class="log__whose">相手</span><span>見本・紅葉をフリーズし、見本・メカナイトを「決意」で中央エリアの中央ラインにプレイした</span></li>
+        <li class="log__item log__item--自分"><span class="log__whose">自分</span><span>見本・光の祈り手をフリーズし、見本・旗手を「決意」で中央エリアの左ラインにプレイした</span></li>
         <li class="log__item log__item--自分"><span class="log__whose">自分</span><span>見本・底の抜けたバケツ、見本・光の祈り手をフリーズし、見本・パルフェ・若葉を味方エリアの左ラインにプレイした</span></li>
         <li class="log__item log__item--区切り">自分のエネルギーフェイズ終了／メインフェイズ開始</li>
         <li class="log__item log__item--自分"><span class="log__whose">自分</span><span>見本・底の抜けたバケツをエネルギーゾーンに置いた</span></li>
@@ -2771,6 +2779,11 @@ body {
           <input type="checkbox" id="settings-skip" aria-describedby="settings-skip-note">
           <span>演出を表示しない</span>
           <span class="settings__note" id="settings-skip-note">CPU戦で、フェイズの切り替わりなどの演出を表示せずに進めます</span>
+        </label>
+        <label class="settings__option">
+          <input type="checkbox" id="settings-confirm-determination" aria-describedby="settings-confirm-determination-note">
+          <span>「決意」の使用を確認する</span>
+          <span class="settings__note" id="settings-confirm-determination-note">「決意」を持つユニットを中央エリアにプレイする時に、使用するかを選びます。チェックを外している間は、確認せずに使用します</span>
         </label>
         <p class="settings__saved">切り替えると、すぐ保存されます。別の端末でログインしても同じ設定になります</p>
       </div>
@@ -4078,6 +4091,11 @@ document.getElementById('settings-open').addEventListener('click', () => {
   document.getElementById('settings-skip').focus()
 })
 document.getElementById('settings-close').addEventListener('click', closeSettings)
+// 「決意」の使用を確認する設定の時だけ、使用しない手を並べる
+document.getElementById('settings-confirm-determination').addEventListener('change', (event) => {
+  document.getElementById('duel').classList.toggle('show-confirm-determination', event.target.checked)
+  document.getElementById('actions-open').textContent = `行える手（${event.target.checked ? 9 : 8}）`
+})
 settingsDialog.addEventListener('click', (event) => { if (event.target === settingsDialog) closeSettings() })
 document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeSettings() })
 
