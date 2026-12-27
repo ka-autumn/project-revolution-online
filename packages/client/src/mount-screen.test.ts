@@ -62,6 +62,8 @@ beforeEach(() => {
 afterEach(() => {
   close?.()
   close = undefined
+  // 偽のタイマーを使ったテストが途中で失敗しても、後のテストは本物のタイマーで走らせる。
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   vi.mocked(settlePhoneScroll).mockClear()
@@ -557,6 +559,5 @@ describe('ロビーの設定の窓（ADR-0083、ADR-0087）', () => {
 
     expect(settingsButton()).not.toBeNull()
     expect(settingsWindow()).toBeNull()
-    vi.useRealTimers()
   })
 })

@@ -152,8 +152,9 @@ function focusInLayer(layer: HTMLElement, key: string | undefined): void {
 }
 
 /**
- * 開いた直後の手の置き先として、ボタンの側から名乗る印（属性）。送った答えを取り消せないダイアログ（エリアのシート、
+ * 開いた直後の手の置き先として、ボタンや入力欄の側から名乗る属性。送った答えを取り消せないダイアログ（エリアのシート、
  * ADR-0034）が、最初の手を「閉じる」に置くために付ける。デッキ構築の確認が最初の手をキャンセルに置くのと同じ考え方。
+ * 設定の窓は、最初のチェックに付ける。
  */
 export const INITIAL_FOCUS_ATTRIBUTE = 'data-initial-focus'
 

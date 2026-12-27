@@ -127,10 +127,10 @@ body { margin: 0; font-family: system-ui, sans-serif; font-size: 14px; color: va
 .lobby .topbar__divider { flex: none; width: 1px; height: 1.8rem; background: rgb(220 166 64 / 0.6); }
 .lobby .topbar__sub { min-width: 0; overflow: hidden; color: var(--ink-dim); font-size: 0.88rem; white-space: nowrap; text-overflow: ellipsis; }
 .lobby .topbar__spacer { flex: 1; }
-.lobby .me { display: flex; flex: none; align-items: center; gap: 0.55rem; padding: 0.2rem 0.9rem 0.2rem 0.25rem; border-radius: 999px; background: rgb(255 255 255 / 0.7); box-shadow: 0 0 0 1px rgb(220 166 64 / 0.55) inset; }
-.lobby .avatar { display: grid; place-items: center; width: 2.3rem; height: 2.3rem; overflow: hidden; border: 2px solid var(--gold); border-radius: 50%; background: linear-gradient(180deg, #fff6e0, #f3dcae); }
+.lobby .me { display: flex; flex: none; align-items: center; gap: 0.55rem; max-width: 16rem; padding: 0.2rem 0.9rem 0.2rem 0.25rem;border-radius: 999px; background: rgb(255 255 255 / 0.7); box-shadow: 0 0 0 1px rgb(220 166 64 / 0.55) inset; }
+.lobby .avatar { display: grid; flex: none; place-items: center; width: 2.3rem;height: 2.3rem; overflow: hidden; border: 2px solid var(--gold); border-radius: 50%; background: linear-gradient(180deg, #fff6e0, #f3dcae); }
 .lobby .avatar svg { width: 100%; height: 100%; }
-.lobby .me__name { font-size: 1rem; font-weight: 800; }
+.lobby .me__name { min-width: 0; overflow: hidden; font-size: 1rem; font-weight: 800; white-space: nowrap; text-overflow: ellipsis; }
 
 /* ---------- 3 列 ---------- */
 .lobby .columns { display: grid; grid-template-columns: clamp(15rem, 22vw, 22rem) minmax(0, 1fr) clamp(11rem, 19vw, 19rem); gap: var(--gap-lg); min-height: 0; }
@@ -522,7 +522,7 @@ body { margin: 0; font-family: system-ui, sans-serif; font-size: 14px; color: va
   .lobby .topbar { gap: 0.5rem; padding: 0.35rem 0.6rem; }
   .lobby .topbar__title { font-size: 1.25rem; }
   .lobby .topbar__divider, .lobby .topbar__sub { display: none; }
-  .lobby .me { padding-right: 0.7rem; }
+  .lobby .me { flex: 0 1 auto; min-width: 0; padding-right: 0.7rem; }
   .lobby .me__name { font-size: 0.95rem; }
 
   /* 使用するデッキ：選んでいる 1 つを 1 行で。押して開くのは「変更」 */
