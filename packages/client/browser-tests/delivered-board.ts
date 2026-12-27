@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import type { WirePerspective } from '@revolution/engine'
+import type { LegalAction, WirePerspective } from '@revolution/engine'
 import { join } from './players.js'
 import { SCENARIO_SERVER } from './servers.js'
 
@@ -105,7 +105,15 @@ export async function followServer(page: Page): Promise<void> {
   await page.evaluate(() => window.followServer())
 }
 
-/** 盤面のメッセージを画面に届ける。`animateFrom` を渡すと、その件数より後のログを演出で見せる。 */
-export async function show(page: Page, perspective: WirePerspective, animateFrom = perspective.log.length): Promise<void> {
-  await page.evaluate((message) => window.deliver(message), { kind: '盤面', perspective, phaseBreaks: [], animateFrom, actions: [] })
+/**
+ * 盤面のメッセージを画面に届ける。`animateFrom` を渡すと、その件数より後のログを演出で見せる。`actions` は行える手で、
+ * 渡さなければ、何も行えない盤面になる。
+ */
+export async function show(
+  page: Page,
+  perspective: WirePerspective,
+  animateFrom = perspective.log.length,
+  actions: readonly LegalAction[] = [],
+): Promise<void> {
+  await page.evaluate((message) => window.deliver(message), { kind: '盤面', perspective, phaseBreaks: [], animateFrom, actions })
 }

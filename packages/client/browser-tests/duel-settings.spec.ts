@@ -29,7 +29,20 @@ test('決着の後は「設定」のボタンが無く、決着の帯の下の�
 })
 
 test('スマートフォンの幅で、キーボードで窓を開いて閉じると、盤面の押せるものの先頭にフォーカスが移る', async ({ browser }) => {
-  const { page } = await openDuel(browser, 375, 812)
+  const { page, board } = await openDuel(browser, 375, 812)
+  // 先頭かどうかを見分けられるように、押せるものを 3 つにする。区画の順（自分の手札が先）で先頭になるのは、手札の
+  // 2 枚目である。手札の 1 枚目は押せず、3 枚目と山札（プラン）は押せるが先頭ではない。
+  const handCards = page.locator('.hand--自分 .card')
+  const idOf = async (at: number) => (await handCards.nth(at).getAttribute('data-card-id'))!
+  const first = await idOf(1)
+  await show(page, board, board.log.length, [
+    { kind: '優先権を放棄する' },
+    { kind: 'プランする' },
+    { kind: 'エネルギーを置く', card: first },
+    { kind: 'エネルギーを置く', card: await idOf(2) },
+  ])
+  await expect(page.locator('.hand--自分 .card--押せる')).toHaveCount(2)
+  await expect(page.locator('.duel .pile--押せる')).toHaveCount(1)
   await page.locator('.phone-actions-open').focus()
   await page.keyboard.press('Enter')
   const button = page.locator('.phone-sheet--open .leave__settings')
@@ -41,16 +54,5 @@ test('スマートフォンの幅で、キーボードで窓を開いて閉じ�
   await page.keyboard.press('Escape')
 
   await expect(page.locator('.dialog--設定')).toHaveCount(0)
-  const focused = await page.evaluate(() => {
-    const active = document.activeElement
-    const pressable = '.card--押せる, .square--置き先, .zone--置き先, .pile--押せる'
-    const center = document.querySelector('.duel__center')
-    return {
-      inCenter: active !== null && center !== null && center.contains(active),
-      expectsPressable: center?.querySelector(pressable) != null,
-      isPressable: active !== null && (active.matches(pressable) || active.querySelector(pressable) !== null),
-    }
-  })
-  expect(focused.inCenter).toBe(true)
-  expect(focused.isPressable).toBe(focused.expectsPressable)
+  await expect(page.locator(`.hand--自分 .card[data-card-id="${first}"]`)).toBeFocused()
 })

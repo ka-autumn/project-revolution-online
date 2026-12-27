@@ -1765,7 +1765,7 @@ body {
 .show-result-lose .result__leave,
 .show-result-draw .result__leave { display: block; }
 
-/* 決着の後は、部屋を出るボタンも「⚙ 設定」も表示しないので、行ごと無くす */
+/* 決着の帯を表示した後は、部屋を出るボタンも「⚙ 設定」も表示しないので、行ごと無くす */
 .duel:is(.show-result, .show-result-lose, .show-result-draw) .controls .controls__leave { display: none; }
 
 .duel .result__leave button {
@@ -3233,11 +3233,17 @@ board.append(ownStrip)
 
 // 両脇：山札とトラップ（自分は味方エリアの横、相手は敵エリアの横）
 // トラップゾーンに置けるのは 1 枚まで
-board.append(place(deck(48, '見本・紅葉', '相手'), '2 / 1'))
-board.append(place(zone('トラップ', 1, [back()]), '2 / 6'))
-board.append(place(zone('トラップ', 1, [card('見本・底の抜けたバケツ', '自分')]), '4 / 1'))
+const opponentDeck = deck(48, '見本・紅葉', '相手')
+const opponentTrap = zone('トラップ', 1, [back()])
+const ownTrap = zone('トラップ', 1, [card('見本・底の抜けたバケツ', '自分')])
 const ownDeck = deck(50, '見本・機械の少女', '自分')
+board.append(place(opponentDeck, '2 / 1'))
+board.append(place(opponentTrap, '2 / 6'))
+board.append(place(ownTrap, '4 / 1'))
 board.append(place(ownDeck, '4 / 6'))
+// 盤面の区画（実装の data-region）。設定の窓を閉じた後のフォーカス先を、実装と同じ順で探すのに使う
+for (const node of [ownStrip, ownTrap, ownDeck]) node.dataset.region = 'own'
+for (const node of [opponentStrip, opponentDeck, opponentTrap]) node.dataset.region = 'opp'
 
 // 提案：中央エリアの両脇に、バンク（左）と誘発した能力（右）。どちらも両者で共有の、解決を待つ能力
 function waiting(title, items) {
@@ -4048,10 +4054,23 @@ document.querySelector('.choice__back button').addEventListener('click', () => {
 
 // 「⚙ 設定」の窓（ADR-0087）。スマホでは、開く時に「行える手」のシートを捨てる。閉じ方は「閉じる」・暗くしたところ・Esc
 const settingsDialog = document.getElementById('settings-dialog')
+// 押せるもののうち、区画の順（自分の手札、自分の側、バトルスペース、相手の側）で先頭のものへ移る。バトルスペースは
+// スクエアが止まる先。無ければ盤面の入れ物（スマホでは入れ物が display: contents なので移らない。実装も同じ）
+function focusFirstPressable() {
+  const pressable = '.card--押せる, .square--置き先, .zone--置き先, .pile--押せる'
+  const firstIn = (holder) => [...document.querySelectorAll(`${holder}, ${holder} *`)].find((node) => node.matches(pressable))
+  const square = [...document.querySelectorAll('#board .square')]
+    .find((node) => node.matches(pressable) || node.querySelector(pressable) !== null)
+  const target = firstIn('#hand-own') ?? firstIn('#board [data-region="own"]') ?? square
+    ?? firstIn('#board [data-region="opp"]') ?? document.querySelector('.duel__center')
+  if (!target.hasAttribute('tabindex')) target.tabIndex = -1
+  target.focus()
+}
 function closeSettings() {
   if (settingsDialog.hidden) return
   settingsDialog.hidden = true
-  document.getElementById(phone.matches ? 'actions-open' : 'settings-open').focus()
+  if (phone.matches) focusFirstPressable()
+  else document.getElementById('settings-open').focus()
 }
 document.getElementById('settings-open').addEventListener('click', () => {
   closeSheets()
