@@ -501,21 +501,44 @@ function scoreAction(context: Context, action: LegalAction): number {
   }
 }
 
-/** いちばん点数の高い手。同じ点数なら乱数で選ぶ。 */
+/**
+ * 同じカードを同じスクエアへプレイする 2 つの手が、どちらもいちばん高い点数なら、「決意」を使用する手を残す
+ * （ADR-0087）。人の操作の既定と向きをそろえる。相手の見えない情報で予測が外れても、使用していれば、
+ * ユニットは捨札に置かれずに済む。
+ */
+function preferDetermination(best: readonly LegalAction[]): readonly LegalAction[] {
+  return best.filter((action) => {
+    if (action.kind !== 'カードをプレイする' || action.declaration.determination === true) return true
+    const { card, square } = action.declaration
+    return !best.some(
+      (other) =>
+        other.kind === 'カードをプレイする' &&
+        other.declaration.determination === true &&
+        other.declaration.card === card &&
+        other.declaration.square !== undefined &&
+        square !== undefined &&
+        sameSquare(other.declaration.square, square),
+    )
+  })
+}
+
+/** いちばん点数の高い手。同じ点数なら、`narrow` で絞ってから乱数で選ぶ。 */
 function pickBest<T>(
   items: readonly T[],
   scoreOf: (item: T) => number,
   random: Random,
+  narrow: (best: readonly T[]) => readonly T[] = (best) => best,
 ): { readonly item: T; readonly random: Random } | undefined {
   const scored = items.map((item) => ({ item, score: scoreOf(item) }))
   const top = Math.max(...scored.map((each) => each.score))
-  const best = scored.filter((each) => each.score >= top - EPSILON)
-  if (best.length === 0) return undefined
-  if (best.length === 1) return best[0] === undefined ? undefined : { item: best[0].item, random }
+  const best = narrow(scored.filter((each) => each.score >= top - EPSILON).map((each) => each.item))
+  const [first] = best
+  if (first === undefined) return undefined
+  if (best.length === 1) return { item: first, random }
 
   const picked = nextInt(random, best.length)
   const chosen = best[picked.value]
-  return chosen === undefined ? undefined : { item: chosen.item, random: picked.random }
+  return chosen === undefined ? undefined : { item: chosen, random: picked.random }
 }
 
 function pickAction(view: ActionView, random: Random): { readonly action: LegalAction; readonly random: Random } | undefined {
@@ -531,7 +554,7 @@ function pickAction(view: ActionView, random: Random): { readonly action: LegalA
     if (action !== undefined) return { action, random }
   }
 
-  const picked = pickBest(view.actions, (action) => scoreAction(context, action), random)
+  const picked = pickBest(view.actions, (action) => scoreAction(context, action), random, preferDetermination)
   return picked === undefined ? undefined : { action: picked.item, random: picked.random }
 }
 

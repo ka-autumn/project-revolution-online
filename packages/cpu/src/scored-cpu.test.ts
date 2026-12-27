@@ -309,6 +309,23 @@ describe('メインフェイズ', () => {
     expect(action.declaration.square?.row).toBe(CENTER)
   })
 
+  /**
+   * 総合ルール 第5部 第7章 3、ADR-0087。中央エリアで倒される予測なら、使用してもしなくても点数は同じになる。
+   * その時は、シードによらず使用する手を選ぶ。
+   */
+  it('2 つの手が同じ点数なら、「決意」を使用する手を選ぶ', () => {
+    const determined = defineUnit({ name: 'テスト・決意', level: 0, bp: 1000, sp: 1000, moveIcon: ['上'], abilities: [determination] })
+    let state = withZone(sceneAt('メインフェイズ'), '先攻', '手札', [instantiate({ id: 'h', card: determined, owner: '先攻' })])
+    state = onSquare(state, at(CENTER, 0), 'e', unit('強い敵', 5000, 0), '後攻')
+    const use: LegalAction = { kind: 'カードをプレイする', declaration: { card: 'h', square: at(CENTER, 0), determination: true } }
+    const decline: LegalAction = { kind: 'カードをプレイする', declaration: { card: 'h', square: at(CENTER, 0) } }
+    const view = { ...actionViewOf(state, state.turn.priority), actions: [decline, use] }
+
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      expect(scoredCpu.pickAction(view, randomFromSeed(seed))?.action).toEqual(use)
+    }
+  })
+
   /** 総合ルール 第3部 第9章 1。敵エリアからスマッシュすると＋500 になるので、空いた敵エリアへ進む。 */
   it('ユニットを、空いている敵エリアへ移動する', () => {
     const state = onSquare(sceneAt('メインフェイズ'), at(CENTER, 0), 'a', unit('進む', 3000, 1000), '先攻')
