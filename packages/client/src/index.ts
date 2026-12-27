@@ -124,6 +124,7 @@ import { NO_TIMELINE, animationAt, awaitChoice, isInBattle, latestBoardOf, recei
 import type { AnimationFrame, AnimationTimeline } from './animation-clock.js'
 import { isWaitingForOpponent, showsThinking, thinkingShowsAt, waitingSinceAfter } from './opponent-thinking.js'
 import { closedByCancel, escapeTopLayer, focusBefore, identityOf, settleFocus, settleFocusAfterSkip } from './dialog-focus.js'
+import { focusFirstPressable } from './board-keyboard.js'
 import { PHONE_WIDTH_QUERY, initialPhone, isPhoneWidth, reducePhone, returnedToPhone, settlePhone, takePending, takeScroll } from './phone.js'
 import type { PhoneControl, PhonePending, PhoneScroll, PhoneState } from './phone.js'
 import { createNoticesFeed } from './notices-view.js'
@@ -156,7 +157,7 @@ import type { ComponentChild } from 'preact'
 import { AwaitingScreen } from './awaiting-screen.js'
 import { LobbyScreen } from './lobby-screen.js'
 import type { ChosenRules, LobbyScreenProps } from './lobby-screen.js'
-import { DuelSettingsWindow, type SettingsControl } from './settings-window.js'
+import { DuelSettingsWindow, type LobbySettingsControl, type SettingsControl } from './settings-window.js'
 import { NamingScreen } from './naming-screen.js'
 import type { NamingScreenProps } from './naming-screen.js'
 import { StatusLine } from './status-line.js'
@@ -343,7 +344,7 @@ interface DuelInteraction {
   readonly onPickerPick: (index: number | undefined) => void
   /** 答えて（選ばない・これに決める・戻る・取り消す）次の状況に移る。選びかけを捨てる。 */
   readonly onPickerAnswered: () => void
-  /** 「設定」のボタンと設定の窓（ADR-0087）。繋がっていて、表示する項目がある時だけ渡す。 */
+  /** 「設定」のボタンと設定の窓（ADR-0087）。繋がっていて、決着が届いておらず、表示する項目がある時だけ渡す。 */
   readonly settings: SettingsControl | undefined
   /** 開いている設定の窓の、開いた単位を見分ける元。開いていなければ `undefined`。 */
   readonly settingsOpened: object | undefined
@@ -439,7 +440,7 @@ interface Lobby {
   /** 部屋を出てロビーに戻る。断るのはサーバである（`server` の `room.ts` の `canLeave`）。 */
   readonly onLeave: () => void
   /** 設定の窓（ADR-0087）。表示する項目が 1 つも無ければ `undefined`。 */
-  readonly settings: SettingsControl | undefined
+  readonly settings: LobbySettingsControl | undefined
 }
 
 /**
@@ -2693,26 +2694,17 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       pendingRoom = undefined
       connection.send({ kind: 'ロビーに戻る' })
     },
-    settings: settingsControl(),
+    settings: lobbySettingsControl(),
   })
 
-  /** 設定の窓の状態とメソッド（ADR-0087）。画面の好みが届くまでは `undefined`。 */
-  const settingsControl = (): SettingsControl | undefined => {
+  /** 設定の窓の項目（ADR-0087）。ロビーと対戦画面で同じもの。画面の好みが届くまでは `undefined`。 */
+  const settingsItems = (): Pick<SettingsControl, 'skipAnimations' | 'onSkipAnimations'> | undefined => {
     if (session.screenPreferences === undefined) return undefined
     return {
       // 返事を待っている間は、頼んだ値で表示する。断られたら頼んだ値を捨てるので、届いている値に戻る。
       skipAnimations: {
         checked: (preferencesSaving ?? session.screenPreferences).skipAnimations,
         waiting: preferencesSaving !== undefined,
-      },
-      open: lobbySettingsOpen,
-      onOpen: () => {
-        lobbySettingsOpen = true
-        redraw()
-      },
-      onClose: () => {
-        lobbySettingsOpen = false
-        redraw()
       },
       onSkipAnimations: (skip) => {
         // 返事を待っている間は、押せない状態で表示している（`settings-window.tsx`）。重ねて送らない。
@@ -2724,14 +2716,36 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
     }
   }
 
-  /** 対戦画面の設定の窓の状態とメソッド（ADR-0087）。中身はロビーと同じで、繋がっている間だけ渡す。 */
-  const duelSettingsControl = (): SettingsControl | undefined => {
-    const control = settingsControl()
-    if (control === undefined || link.kind !== '繋がっている') return undefined
+  /** ロビーの設定の窓の状態とメソッド（ADR-0087）。 */
+  const lobbySettingsControl = (): LobbySettingsControl | undefined => {
+    const items = settingsItems()
+    if (items === undefined) return undefined
 
     return {
-      ...control,
-      open: duelSettingsOpened !== undefined,
+      ...items,
+      open: lobbySettingsOpen,
+      onOpen: () => {
+        lobbySettingsOpen = true
+        redraw()
+      },
+      onClose: () => {
+        lobbySettingsOpen = false
+        redraw()
+      },
+    }
+  }
+
+  /** 対戦画面の設定の窓のメソッド（ADR-0087）。繋がっていて、決着が届いていない間だけ渡す。 */
+  const duelSettingsControl = (): SettingsControl | undefined => {
+    const items = settingsItems()
+    if (items === undefined || link.kind !== '繋がっている') return undefined
+    // 決着の帯は設定の窓より手前に重なるので、決着の後に開くと、帯の奥に表示されて「ロビーに戻る」が押せなく
+    // なる。表示している盤面ではなく届いた盤面を参照するのは、最後の演出の間に開いた窓も、帯が表示された時に
+    // 奥へ隠れるため。
+    if (session.stage.kind === '打っている' && session.stage.board?.result !== undefined) return undefined
+
+    return {
+      ...items,
       onOpen: () => {
         duelSettingsOpened = {}
         redraw()
@@ -2742,7 +2756,12 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
         redraw()
         // いつも「設定」のボタンへフォーカスを戻す。ボタンのモードとマウスの操作では、ダイアログの層の決まり
         // （`dialog-focus.ts`）がフォーカスを戻さないため。
-        root.querySelector<HTMLElement>('.duel .leave__settings')?.focus({ preventScroll: true })
+        const button = root.querySelector<HTMLElement>('.duel .leave__settings')
+        button?.focus({ preventScroll: true })
+        // スマートフォンの幅では、ボタンは捨てた「行える手」のシートの中にあり、表示されていないので `focus()` を
+        // 受け付けない。もとが無くなっていた時と同じく、押せるものの先頭へ移す。
+        const duel = root.querySelector<HTMLElement>('.duel')
+        if (duel !== null && document.activeElement !== button) focusFirstPressable(duel)
       },
     }
   }

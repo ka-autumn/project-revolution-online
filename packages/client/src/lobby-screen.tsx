@@ -13,7 +13,7 @@ import { LobbyRoomsPanel } from './lobby-rooms.js'
 import { PhoneBackdrop, PhoneTabs, phoneTabpanelAttributes, usePhoneTabpanelRef } from './phone-parts.js'
 import type { LobbyMode, PhoneControl } from './phone.js'
 import { LobbySettingsWindow, SettingsButton } from './settings-window.js'
-import type { SettingsControl } from './settings-window.js'
+import type { LobbySettingsControl } from './settings-window.js'
 import { useTextBinding } from './text-binding.js'
 import type { RoomTab, RoomView } from './view-model.js'
 
@@ -101,7 +101,7 @@ export interface LobbyView {
    * 設定の窓（ADR-0087）。表示する項目が 1 つも無ければ `undefined` で、「設定」のボタンを表示しない
    * （画面の好みは、ログインの無い立て方と古いサーバからは届かない）。
    */
-  readonly settings?: SettingsControl | undefined
+  readonly settings?: LobbySettingsControl | undefined
 }
 
 export interface LobbyScreenProps {
@@ -122,7 +122,7 @@ const MODE_TABS = '対戦の始め方'
 /** 上の帯（ADR-0029）。見出し・説明・「設定」のボタン・自分の表示名。 */
 function Topbar({ own, settings, settingsButton, inert }: {
   readonly own: string
-  readonly settings: SettingsControl | undefined
+  readonly settings: LobbySettingsControl | undefined
   readonly settingsButton: RefObject<HTMLButtonElement | null>
   readonly inert: boolean
 }) {

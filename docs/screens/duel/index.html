@@ -1765,6 +1765,9 @@ body {
 .show-result-lose .result__leave,
 .show-result-draw .result__leave { display: block; }
 
+/* 決着の後は、部屋を出るボタンも「⚙ 設定」も表示しないので、行ごと無くす */
+.duel:is(.show-result, .show-result-lose, .show-result-draw) .controls .controls__leave { display: none; }
+
 .duel .result__leave button {
   padding: 0.75rem 2.6rem;
   border: 2px solid #ffd96b;

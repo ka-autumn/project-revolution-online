@@ -20,7 +20,7 @@ export interface SettingChoice {
 }
 
 /**
- * 設定の窓の状態とメソッド。表示する項目が 1 つも無い時は、これ自体を渡さず、「設定」のボタンも表示しない。
+ * 設定の窓の項目とメソッド。表示する項目が 1 つも無い時は、これ自体を渡さず、「設定」のボタンも表示しない。
  */
 export interface SettingsControl {
   /**
@@ -28,11 +28,18 @@ export interface SettingsControl {
    * 表示しない。
    */
   readonly skipAnimations: SettingChoice | undefined
-  readonly open: boolean
   readonly onOpen: () => void
   readonly onClose: () => void
   /** 「演出を表示しない」を切り替えた。保存を頼むのは呼ぶ側である。 */
   readonly onSkipAnimations: (skip: boolean) => void
+}
+
+/**
+ * ロビーの設定の窓。窓を開いているかも渡す。対戦画面では、開いた単位を層の見分けにも使うので、別に受け取る
+ * （`index.ts` の `DuelInteraction.settingsOpened`）。
+ */
+export interface LobbySettingsControl extends SettingsControl {
+  readonly open: boolean
 }
 
 /** 設定の窓を開くボタン。 */

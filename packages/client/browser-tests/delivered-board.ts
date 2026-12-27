@@ -13,6 +13,8 @@ declare global {
   interface Window {
     /** 対戦サーバから届いたものとして、メッセージを画面に渡す。 */
     deliver: (message: unknown) => void
+    /** `deliver` の後で止めている、サーバからの続きを、再び画面に渡す。 */
+    followServer: () => void
     /** 画面が対戦サーバへ送ったメッセージ。 */
     sent: string[]
     /** 真の間、`visualViewport` の `resize` を画面に届けない。 */
@@ -78,6 +80,9 @@ export async function openDuel(browser: Parameters<typeof join>[0], width: numbe
               replaced = true
               this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(message) }))
             }
+            window.followServer = () => {
+              replaced = false
+            }
           }
 
           override send(data: string): void {
@@ -93,6 +98,11 @@ export async function openDuel(browser: Parameters<typeof join>[0], width: numbe
   if (width !== 1280) await page.setViewportSize({ width, height })
 
   return { page, board }
+}
+
+/** `show` で止めた、サーバからの続きを画面に渡すように戻す。画面の操作がサーバに届くことを確認する筋書きが使う。 */
+export async function followServer(page: Page): Promise<void> {
+  await page.evaluate(() => window.followServer())
 }
 
 /** 盤面のメッセージを画面に届ける。`animateFrom` を渡すと、その件数より後のログを演出で見せる。 */
