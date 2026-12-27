@@ -1,11 +1,14 @@
 import type { RefObject } from 'preact'
 import { useLayoutEffect, useRef } from 'preact/hooks'
 
+import { INITIAL_FOCUS_ATTRIBUTE } from './dialog-focus.js'
 import { CloseMark } from './lobby-parts.js'
+import { useLayerKeys } from './picker.js'
 
 /*
- * 設定の窓（ADR-0087）。対戦の始め方に関わらない設定を 1 つの窓にまとめ、ロビーの上の帯の「設定」のボタンから開く。
- * 項目の値は画面の好みとしてサーバが覚える（ADR-0083）。
+ * 設定の窓（ADR-0087）。対戦の始め方に関わらない設定を 1 つの窓にまとめ、ロビーの上の帯と、対戦画面の部屋を出る
+ * ボタンの横の「設定」のボタンから開く。中身はどちらも同じで、枠は画面ごとのもの。項目の値は画面の好みとして
+ * サーバが覚える（ADR-0083）。
  */
 
 /** 設定の 1 つの項目のチェック。 */
@@ -35,7 +38,7 @@ export interface SettingsControl {
 /** 設定の窓を開くボタン。 */
 export function SettingsButton({ className, buttonRef, onOpen }: {
   readonly className: string
-  readonly buttonRef: RefObject<HTMLButtonElement | null>
+  readonly buttonRef?: RefObject<HTMLButtonElement | null> | undefined
   readonly onOpen: () => void
 }) {
   return (
@@ -50,16 +53,19 @@ export function SettingsButton({ className, buttonRef, onOpen }: {
  * `disabled` にしないのは、手（フォーカス）がチェックから外れないようにするため。押せない間に押された時は、
  * ブラウザがチェックを切り替える前に止める。
  */
-function SettingOption({ noteId, label, note, choice, onChange }: {
+function SettingOption({ noteId, label, note, choice, onChange, initialFocus = false }: {
   readonly noteId: string
   readonly label: string
   readonly note: string
   readonly choice: SettingChoice
   readonly onChange: (checked: boolean) => void
+  /** 窓を開いた時に、フォーカスを置くチェックか。対戦画面の層の決まり（`dialog-focus.ts`）に伝える。 */
+  readonly initialFocus?: boolean | undefined
 }) {
   return (
     <label class="settings__option">
       <input
+        {...(initialFocus ? { [INITIAL_FOCUS_ATTRIBUTE]: '' } : {})}
         type="checkbox"
         checked={choice.checked}
         aria-disabled={choice.waiting ? 'true' : undefined}
@@ -78,11 +84,15 @@ function SettingOption({ noteId, label, note, choice, onChange }: {
 }
 
 /** 設定の窓の中身。 */
-function SettingsItems({ settings }: { readonly settings: SettingsControl }) {
+function SettingsItems({ settings, focusFirst = false }: {
+  readonly settings: SettingsControl
+  readonly focusFirst?: boolean | undefined
+}) {
   return (
     <div class="settings">
       {settings.skipAnimations !== undefined && (
         <SettingOption
+          initialFocus={focusFirst}
           noteId="setting-skip-animations-note"
           label="演出を表示しない"
           note="CPU戦で、フェイズの切り替わりなどの演出を表示せずに進めます"
@@ -91,6 +101,37 @@ function SettingsItems({ settings }: { readonly settings: SettingsControl }) {
         />
       )}
       <p class="settings__saved">切り替えると、すぐ保存されます。別の端末でログインしても同じ設定になります</p>
+    </div>
+  )
+}
+
+/**
+ * 対戦画面の設定の窓。対戦画面の層（`.dialog`）の 1 つで、捨札・リムーブを見る一覧と同じ扱いにする。右の列は
+ * 覆わず、「閉じる」・暗くしたところ・Esc で閉じる。フォーカスの置き場所と、ほかの層との重なりは `dialog-focus.ts` が
+ * 受け持つ。
+ */
+export function DuelSettingsWindow({ settings }: { readonly settings: SettingsControl }) {
+  const layer = useLayerKeys<HTMLDivElement>(settings.onClose)
+
+  return (
+    <div
+      ref={layer}
+      class="dialog dialog--設定"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) settings.onClose()
+      }}
+    >
+      <div class="dialog__box duel__settings" role="dialog" aria-modal="true" aria-labelledby="duel-settings-title" tabIndex={-1}>
+        <h2 class="dialog__title" id="duel-settings-title">
+          設定
+        </h2>
+        <SettingsItems settings={settings} focusFirst />
+        <div class="dialog__cancel">
+          <button type="button" class="choice__button" onClick={settings.onClose}>
+            閉じる
+          </button>
+        </div>
+      </div>
     </div>
   )
 }

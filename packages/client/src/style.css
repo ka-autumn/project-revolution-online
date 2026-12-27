@@ -2223,14 +2223,22 @@ body {
   }
 }
 
-/* 部屋を出る口。押し間違えたくないので、ほかの操作から離して置く。 */
+/* 部屋を出るボタンと「設定」のボタンの行。押し間違えたくないので、ほかの操作から離して置く。 */
 .leave {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
   margin: calc(var(--gap) * 2) 0;
 }
 
 .leave .choice__button {
   color: #666;
+}
+
+/* 「設定」は行の右端に置く。部屋を出るボタンが無い場面でも、同じ位置になる（ADR-0087）。 */
+.leave .leave__settings {
+  margin-left: auto;
 }
 
 .choice__button {
@@ -5381,6 +5389,20 @@ body {
 
 .duel .dialog__cancel {
   margin-top: var(--gap-lg);
+}
+
+/* 設定の窓（ADR-0087）。確認のダイアログと同じ枠で、幅だけを広くする。中身の余白は枠が持つ。 */
+.duel .dialog__box.duel__settings {
+  width: min(26rem, 100%);
+  max-width: none;
+}
+
+.duel .duel__settings .dialog__title {
+  margin-bottom: 0.7rem;
+}
+
+.duel .duel__settings .settings {
+  padding: 0;
 }
 
 /*
@@ -8586,6 +8608,16 @@ body {
 
   .duel .dialog__cancel button {
     flex: 1;
+  }
+
+  /* 設定の窓も下からのシートにする。幅は画面いっぱいで、チェックの行は指で押せる高さにする。 */
+  .duel .dialog__box.duel__settings {
+    width: 100%;
+  }
+
+  .duel .duel__settings .settings__option {
+    min-height: 2.75rem;
+    font-size: 0.95rem;
   }
 
   /*

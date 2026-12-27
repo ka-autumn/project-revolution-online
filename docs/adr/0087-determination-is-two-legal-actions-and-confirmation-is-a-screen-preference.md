@@ -174,3 +174,7 @@ MW1.0 には、「決意」を追加すれば使えるようになる見込み�
 - ロビーでの受け渡しは、`LobbyView.settings`。以前の `LobbyView.skipAnimations` と `LobbyHandlers.onSkipAnimations` は、これに置き換えた。
 - CSS のクラス名は、窓の中身が `settings`・`settings__option`・`settings__note`・`settings__saved`、ロビーの上の帯のボタンが `topbar__settings`、ロビーの窓が `lobby__settings-window`。
 - 窓の右上の×（`CloseMark`）は、お知らせの窓と共有するため、`lobby-parts.tsx` へ移した。
+- 対戦画面の窓は `DuelSettingsWindow`。対戦画面の層（`.dialog`）の 1 つで、DOM の順は、演出の層の次、見る一覧の前にする。CSS のクラス名は、層が `dialog--設定`、箱が `duel__settings`。
+- 対戦画面の部屋を出るボタンと「設定」のボタンの行は `LeaveRow`（以前の `LeaveButton` を置き換えた）。「設定」のボタンの CSS のクラス名は `leave__settings`。
+- 対戦画面で窓を開いているかは `mount` が持つ（`duelSettingsOpened`。開いた単位ごとに別の値で、層の見分けに使う）。`SettingsControl` は、繋がっている間だけ渡す。
+- 演出を表示しないかの判定（`animationsHidden`）は、保存の返事を待っている間は `preferencesSaving` の値を使う。
