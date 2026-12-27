@@ -49,7 +49,7 @@ test('スマートフォンの幅で、キーボードで窓を開いて閉じ�
   await expect(button).toBeVisible()
   await button.focus()
   await page.keyboard.press('Enter')
-  await expect(page.locator('.dialog--設定 input')).toBeFocused()
+  await expect(page.locator('.dialog--設定 input').first()).toBeFocused()
 
   await page.keyboard.press('Escape')
 
