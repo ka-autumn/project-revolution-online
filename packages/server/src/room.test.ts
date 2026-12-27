@@ -8,6 +8,7 @@ import {
   createUntargetedTriggeredAbility,
   damagePlayer,
   defineStrategy,
+  determination,
   defineTrap,
   defineUnit,
   discardOpponentHand,
@@ -653,6 +654,54 @@ describe('行動する', () => {
     const outcome = send(started().rooms, 'う', PASS)
 
     expect(to(outcome.deliveries, 'う')).toEqual([{ kind: '行えなかった', reason: 'デュエルが始まっていない' }])
+  })
+})
+
+// ADR-0087。行える手の照合は、使用する手と使用しない手を区別する。
+describe('「決意」を使用する手と使用しない手', () => {
+  /** 全部が「決意」を持つレベル 0 のユニット。 */
+  const DETERMINED = deckSource(
+    Object.fromEntries(
+      Array.from({ length: 15 }, (_, index) => [
+        `KETSUI-${index}`,
+        defineUnit({ name: `テスト・部屋の決意${index}`, level: 0, bp: 100, sp: 100, moveIcon: ['上'], abilities: [determination] }),
+      ]),
+    ),
+  )
+
+  /** メインフェイズで、手札のユニット 1 枚を中央エリアへ、使用するかを指定してプレイしたところ。 */
+  function playingIntoCenter(usesDetermination: boolean): { readonly outcome: RoomOutcome; readonly acting: ParticipantId } {
+    const ready = readyToAct(passUntil(started(DETERMINED), 'メインフェイズ'))
+    const board = boardOf(ready.deliveries, 'あ')
+    const acting = participantAt(board.turn.active, board.viewer)
+    const action = actionsOf(ready.deliveries, acting).find(
+      (each) =>
+        each.kind === 'カードをプレイする' &&
+        each.declaration.square?.row === 1 &&
+        (each.declaration.determination === true) === usesDetermination,
+    )
+    if (action === undefined) throw new Error('中央エリアへのプレイが行える手に無かった')
+
+    return { outcome: send(ready.rooms, acting, { kind: '行動する', action }), acting }
+  }
+
+  const eventsOf = (played: { readonly outcome: RoomOutcome; readonly acting: ParticipantId }) =>
+    boardOf(played.outcome.deliveries, played.acting).log.map(({ event }) => event)
+
+  // 総合ルール 第5部 第7章 2
+  it('使用する手を送ると、使用したプレイになり、ユニットは中央エリアに残る', () => {
+    const events = eventsOf(playingIntoCenter(true))
+
+    expect(events.find((event) => event.kind === '行動した')).toMatchObject({ determination: true })
+    expect(events.some((event) => event.kind === 'ルールで捨札に置かれた')).toBe(false)
+  })
+
+  // 総合ルール 第5部 第7章 3
+  it('使用しない手を送ると、使用しないプレイになり、ユニットは捨札に置かれる', () => {
+    const events = eventsOf(playingIntoCenter(false))
+
+    expect(events.find((event) => event.kind === '行動した')).not.toHaveProperty('determination')
+    expect(events.some((event) => event.kind === 'ルールで捨札に置かれた')).toBe(true)
   })
 })
 

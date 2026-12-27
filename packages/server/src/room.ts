@@ -1792,7 +1792,11 @@ function sameAction(one: LegalAction, other: LegalAction): boolean {
       return one.unit === (other as typeof one).unit
     case 'カードをプレイする': {
       const declaration = (other as typeof one).declaration
-      return one.declaration.card === declaration.card && sameSquare(one.declaration.square, declaration.square)
+      return (
+        one.declaration.card === declaration.card &&
+        sameSquare(one.declaration.square, declaration.square) &&
+        one.declaration.determination === declaration.determination
+      )
     }
     case 'ユニットを移動する': {
       const moving = other as typeof one

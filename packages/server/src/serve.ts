@@ -233,11 +233,18 @@ function copySourceOf(origin: unknown, presets: readonly PresetDeck[], store: St
   }
 }
 
-/** `画面の好みを保存する` の中身が、型のとおりか（ADR-0083）。 */
+/**
+ * `画面の好みを保存する` の中身が、型のとおりか（ADR-0083、ADR-0087）。
+ *
+ * 届くのは切り替えた項目だけなので、知っている項目が 1 つ以上あって、あるものがどれも真偽値で
+ * あることを確認する。知らない項目は、新しい画面が送った将来の項目でも困らないように無視する。
+ */
 function isScreenPreferences(value: unknown): value is Extract<FromClient, { readonly kind: '画面の好みを保存する' }>['preferences'] {
   if (typeof value !== 'object' || value === null) return false
 
-  return typeof (value as { readonly skipAnimations?: unknown }).skipAnimations === 'boolean'
+  const { skipAnimations, confirmDetermination } = value as Record<string, unknown>
+  const items = [skipAnimations, confirmDetermination].filter((each) => each !== undefined)
+  return items.length > 0 && items.every((each) => typeof each === 'boolean')
 }
 
 /** 受け取ったバイト列をメッセージとして読む。読めなければ `undefined`。 */
