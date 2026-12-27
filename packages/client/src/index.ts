@@ -445,7 +445,7 @@ interface Lobby {
   /** 部屋を出てロビーに戻る。断るのはサーバである（`server` の `room.ts` の `canLeave`）。 */
   readonly onLeave: () => void
   /** 設定の窓（ADR-0087）。 */
-  readonly settings: LobbySettingsControl | undefined
+  readonly settings: LobbySettingsControl
 }
 
 /**

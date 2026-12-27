@@ -97,8 +97,8 @@ export interface LobbyView {
   readonly phone: PhoneControl | undefined
   /** 右の列のお知らせ（ADR-0045）。 */
   readonly notices: LobbyNotices
-  /** 設定の窓（ADR-0087）。渡さなければ、「設定」のボタンを表示しない。 */
-  readonly settings?: LobbySettingsControl | undefined
+  /** 設定の窓（ADR-0087）。 */
+  readonly settings: LobbySettingsControl
 }
 
 export interface LobbyScreenProps {
@@ -119,7 +119,7 @@ const MODE_TABS = '対戦の始め方'
 /** 上の帯（ADR-0029）。見出し・説明・「設定」のボタン・自分の表示名。 */
 function Topbar({ own, settings, settingsButton, inert }: {
   readonly own: string
-  readonly settings: LobbySettingsControl | undefined
+  readonly settings: LobbySettingsControl
   readonly settingsButton: RefObject<HTMLButtonElement | null>
   readonly inert: boolean
 }) {
@@ -129,7 +129,7 @@ function Topbar({ own, settings, settingsButton, inert }: {
       <span class="topbar__divider" />
       <span class="topbar__sub">デッキを選んで、ほかのプレイヤーやCPUと対戦しましょう</span>
       <span class="topbar__spacer" />
-      {settings !== undefined && <SettingsButton className="topbar__settings" buttonRef={settingsButton} onOpen={settings.onOpen} />}
+      <SettingsButton className="topbar__settings" buttonRef={settingsButton} onOpen={settings.onOpen} />
       {/* 役割の無い要素には名前を付けられないので、見えている名前の文字で伝える。 */}
       <div class="lobby__me">
         <Avatar />
@@ -317,7 +317,7 @@ export function LobbyScreen({ view, handlers, makerCatalog }: LobbyScreenProps) 
   const settings = view.settings
   const settingsButton = useRef<HTMLButtonElement>(null)
   // お知らせの窓か設定の窓を開いている間は、窓の外を押せず、Tab でも届かないようにする。
-  const covered = opened !== undefined || settings?.open === true
+  const covered = opened !== undefined || settings.open
 
   return (
     <section class="lobby">
@@ -354,7 +354,7 @@ export function LobbyScreen({ view, handlers, makerCatalog }: LobbyScreenProps) 
       </div>
       {phone !== undefined && phone.state.deckSheet && <PhoneBackdrop onClose={() => phone.send({ kind: 'デッキのシートを閉じる' })} />}
       {opened !== undefined && <NewsWindow news={news} opened={opened} focus={noticeFocus} />}
-      {settings?.open === true && <LobbySettingsWindow settings={settings} opener={settingsButton} />}
+      {settings.open && <LobbySettingsWindow settings={settings} opener={settingsButton} />}
     </section>
   )
 }
