@@ -510,7 +510,7 @@ function preferDetermination(best: readonly LegalAction[]): readonly LegalAction
   const used = best.flatMap((action) =>
     action.kind === 'カードをプレイする' && action.declaration.determination === true ? [action.declaration] : [],
   )
-  // 使用する手が無ければ突き合わせない。「決意」を持つカードの無いデュエルに、判断のたびの比較を足さない。
+  // 使用する手が無ければ突き合わせない。「決意」を持つカードの無いデュエルに、判断のたびの比較を追加しない。
   if (used.length === 0) return best
 
   return best.filter((action) => {

@@ -231,7 +231,7 @@ function playCandidates(state: DuelState, instance: CardInstance): readonly Lega
     return tryAction({ kind: 'カードをプレイする', declaration: { card } }, () => playCard(state, { card }, chooseFirst))
   }
   // 「決意」を持つかは、ユニット 1 枚につき 1 回だけ、必要になった時に判定する。継続効果の適用は
-  // 盤面全体を読むので、スクエアごとに繰り返すと、「決意」を持つカードが無いデュエルも遅くなる。
+  // 盤面全体を参照するので、スクエアごとに繰り返すと、「決意」を持つカードが無いデュエルも遅くなる。
   let determined: boolean | undefined
   const hasUsableDetermination = (): boolean => (determined ??= hasDetermination(appliedCard(state, card, instance.card)))
 
@@ -239,7 +239,7 @@ function playCandidates(state: DuelState, instance: CardInstance): readonly Lega
     const declining = tryAction({ kind: 'カードをプレイする', declaration: { card, square } }, () =>
       playCard(state, { card, square }, chooseFirst),
     )
-    // 使用する宣言は、使用しない宣言の条件に「中央エリアである」「決意を持つ」を足したものなので、
+    // 使用する宣言は、使用しない宣言の条件に「中央エリアである」「決意を持つ」を追加したものなので、
     // どれかを満たさなければ試さない。
     if (declining.length === 0 || areaOf(state.turn.active, square) !== '中央エリア' || !hasUsableDetermination()) return declining
 

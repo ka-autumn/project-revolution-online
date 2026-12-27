@@ -1468,7 +1468,7 @@ export function logLines(board: WirePerspective, choosing = false): readonly Log
   /** 行った手 1 つの文。 */
   function actionText(event: ActionTaken): string {
     const square = event.square === undefined ? undefined : squareLabel(board.viewer, event.square)
-    // 「決意」を使用したプレイは、置き先の前に添える（ADR-0087）。使用していない手の文は変わらない。
+    // 「決意」を使用したプレイは、置き先の前に添える（ADR-0087）。使用していない手の文は変化しない。
     const where = square === undefined || event.determination !== true ? square : `「決意」で${square}`
     return didLine(event.action, named(event.card), where, 'ログ') ?? event.action
   }
