@@ -189,3 +189,4 @@ MW1.0 には、「決意」を追加すれば使えるようになる見込み�
 - 使用しない手は、`declinedCounterpartOf` で、使用する手と同じカード・同じスクエアのものとして取得する。行き先が確認を聞くものは `DestinationView.asksDetermination`、押したスクエアは `PickSelection.determinationAt`。
 - 設定の窓は、表示する項目が 1 つは必ずあるので、`SettingsControl` をいつも渡す（1 本目の「表示する項目が無い時は渡さない」は、これに置き換わった）。サーバが値を覚えるかは `SettingsControl.keptByServer`。
 - CPU が中央エリアに残ると見積もるプレイは、`Arrival.usesDetermination`。
+- 点数で選ぶ CPU は、同じカード・同じスクエアへの 2 つの手が、どちらもいちばん高い点数の時は、使用する手を選ぶ（`preferDetermination`）。相手の見えない情報で予測が外れても、使用していればユニットは捨札に置かれずに済む。今の点数付けでは、使用しない手のほうが高くなる盤面は無い。
