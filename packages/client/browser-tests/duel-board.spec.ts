@@ -210,8 +210,12 @@ test('操作ログを途中までスクロールしている時に、演出で�
 
 test('CPU 戦では、S キーで始まりの演出を飛ばせ、ロビーで「演出を表示しない」を有効にすると演出が表示されない（ADR-0083）', async ({ browser }) => {
   const page = await join(browser, SCENARIO_SERVER, { viewport: { width: 1280, height: 800 } })
+  const settings = page.getByRole('button', { name: '⚙ 設定' })
   const option = page.getByRole('checkbox', { name: '演出を表示しない' })
+  await settings.click()
   await expect(option).not.toBeChecked()
+  await page.keyboard.press('Escape')
+  await expect(option).toHaveCount(0)
 
   // その場で飛ばす。時計を止めてあるので、始まりの演出は飛ばさない限り消えない。
   await freezeClock(page)
@@ -231,9 +235,11 @@ test('CPU 戦では、S キーで始まりの演出を飛ばせ、ロビーで�
 
   // 設定は人ごとにサーバが覚える。ほかの筋書きも同じ人を使うので、後片付け（`releasePlayers`）が、途中で
   // 失敗した時も含めて既定に戻す。
+  await settings.click()
   await option.click()
   await expect(option).toBeChecked()
   await expect(option).not.toHaveAttribute('aria-disabled', 'true')
+  await page.keyboard.press('Escape')
 
   await startCpuDuel(page)
   await expect(page.getByRole('button', { name: 'やめてロビーに戻る' })).toBeVisible()

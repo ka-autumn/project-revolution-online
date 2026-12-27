@@ -338,6 +338,11 @@ body {
   flex: 1;
 }
 
+.lobby .topbar__settings {
+  flex: none;
+  white-space: nowrap;
+}
+
 .lobby .lobby__me {
   display: flex;
   flex: none;
@@ -790,38 +795,6 @@ body {
 
 .lobby .lobby__spacer {
   flex: 1;
-}
-
-/* CPU戦の「演出を表示しない」。「CPUと対戦する」のすぐ上に置く（ADR-0083）。 */
-.lobby .lobby__cpu-option {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  column-gap: 0.45rem;
-  align-items: center;
-  color: var(--ink);
-  font-size: 0.9rem;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.lobby .lobby__cpu-option input {
-  width: 1.05rem;
-  height: 1.05rem;
-  margin: 0;
-  accent-color: var(--accent-own);
-}
-
-.lobby .lobby__cpu-option input[aria-disabled='true'] {
-  cursor: progress;
-  opacity: 0.6;
-}
-
-.lobby .lobby__cpu-option-note {
-  grid-column: 2;
-  color: var(--ink-dim);
-  font-size: 0.78rem;
-  font-weight: 400;
-  line-height: 1.5;
 }
 
 .lobby .lobby__go {
@@ -1447,6 +1420,82 @@ body {
 
 .lobby .lobby__news-window-head .confirm__title {
   margin: 0;
+}
+
+/*
+ * 設定の窓（ADR-0087）。お知らせの窓と同じく、`.confirm` の層に、見出し・項目・下のボタンを積む。
+ * 項目の見た目（`.settings`）は、窓を開く画面に依らない。
+ */
+.lobby .lobby__settings-window {
+  width: min(38rem, 100%);
+  max-width: none;
+  padding: 0;
+}
+
+.lobby .lobby__settings-window-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.7rem 1.1rem;
+  border-bottom: 1px solid rgb(220 166 64 / 0.35);
+}
+
+.lobby .lobby__settings-window-head .confirm__title {
+  margin: 0;
+}
+
+.lobby .lobby__settings-window-foot {
+  padding: 0.7rem 1.1rem 0.9rem;
+  border-top: 1px solid rgb(220 166 64 / 0.35);
+}
+
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  padding: 0.9rem 1.1rem;
+}
+
+.settings .settings__option {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 0.45rem;
+  align-items: center;
+  color: var(--ink);
+  font-size: 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.settings .settings__option input {
+  width: 1.05rem;
+  height: 1.05rem;
+  margin: 0;
+  accent-color: var(--accent-own);
+}
+
+.settings .settings__option input[aria-disabled='true'] {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+.settings .settings__note,
+.settings .settings__saved {
+  color: var(--ink-dim);
+  font-size: 0.78rem;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.settings .settings__note {
+  grid-column: 2;
+}
+
+.settings .settings__saved {
+  margin: 0;
+  padding-top: 0.6rem;
+  border-top: 1px dashed rgb(220 166 64 / 0.6);
 }
 
 .lobby .lobby__news-tabs {
@@ -6859,8 +6908,13 @@ body {
   }
 
   /* 重ねる窓：シートにせず、画面の真ん中に幅いっぱいに出す。ボタンは折り返す。 */
-  .lobby .lobby__news-layer {
+  .lobby .lobby__news-layer,
+  .lobby .lobby__settings-layer {
     padding: 0.5rem;
+  }
+
+  .lobby .lobby__settings-window {
+    width: 100%;
   }
 
   .lobby .lobby__news-window {
@@ -6908,7 +6962,10 @@ body {
     display: none;
   }
 
+  /* 「設定」のボタンの分、長い名前は縮めて省略する。 */
   .lobby .lobby__me {
+    flex: 0 1 auto;
+    min-width: 0;
     padding-right: 0.7rem;
   }
 

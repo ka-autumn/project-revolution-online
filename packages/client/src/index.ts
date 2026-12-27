@@ -156,6 +156,7 @@ import type { ComponentChild } from 'preact'
 import { AwaitingScreen } from './awaiting-screen.js'
 import { LobbyScreen } from './lobby-screen.js'
 import type { ChosenRules, LobbyScreenProps } from './lobby-screen.js'
+import type { SettingsControl } from './settings-window.js'
 import { NamingScreen } from './naming-screen.js'
 import type { NamingScreenProps } from './naming-screen.js'
 import { StatusLine } from './status-line.js'
@@ -433,13 +434,8 @@ interface Lobby {
   readonly onJoin: (code: RoomCode) => void
   /** 部屋を出てロビーに戻る。断るのはサーバである（`server` の `room.ts` の `canLeave`）。 */
   readonly onLeave: () => void
-  /**
-   * 保存を頼んで、返事を待っている画面の好み（ADR-0083）。待っていなければ `undefined`。返事（`画面の好み`）か
-   * 断り（`行えなかった`）が届いたら捨てる。
-   */
-  readonly preferencesSaving: ScreenPreferences | undefined
-  /** CPU戦の「演出を表示しない」を切り替えた。すぐ保存を頼む。 */
-  readonly onSkipAnimations: (skip: boolean) => void
+  /** 設定の窓（ADR-0087）。表示する項目が 1 つも無ければ `undefined`。 */
+  readonly settings: SettingsControl | undefined
 }
 
 /**
@@ -764,15 +760,7 @@ function lobbyPropsOf(session: Session, link: Link, lobby: Lobby, building: Deck
       waiting: builder.waiting.kind !== '無し',
       phone,
       notices: { state: lobby.notices, pending: lobby.noticesPending, send: lobby.onNotices },
-      // 画面の好みが届くまでは表示しない（ログインの無い立て方と古いサーバからは届かない、ADR-0083）。返事を
-      // 待っている間は、頼んだ値で表示する。断られたら頼んだ値を捨てるので、届いている値に戻る。
-      skipAnimations:
-        session.screenPreferences === undefined
-          ? undefined
-          : {
-              checked: (lobby.preferencesSaving ?? session.screenPreferences).skipAnimations,
-              waiting: lobby.preferencesSaving !== undefined,
-            },
+      settings: lobby.settings,
     },
     handlers: {
       onCreate: lobby.onCreate,
@@ -787,7 +775,6 @@ function lobbyPropsOf(session: Session, link: Link, lobby: Lobby, building: Deck
       onRoomTab: lobby.onRoomTab,
       onRoomQuery: lobby.onRoomQuery,
       onRoomPage: lobby.onRoomPage,
-      onSkipAnimations: lobby.onSkipAnimations,
       ...(building.onBuild === undefined ? {} : { onBuild: building.onBuild }),
       // 「…」のメニューは、デッキ一覧の各デッキの操作と同じもの（ADR-0029）。組めない立て方では表示しない。
       ...(building.onBuild === undefined
@@ -858,7 +845,7 @@ function animationsSkippable(session: Session): boolean {
 }
 
 /**
- * 演出を表示しないデュエルか。CPU とのデュエルで、ロビーの「演出を表示しない」を有効にしている時（ADR-0083）。
+ * 演出を表示しないデュエルか。CPU とのデュエルで、設定の「演出を表示しない」を有効にしている時（ADR-0083）。
  * 画面の好みが届く前は、既定の「表示する」で扱う。
  */
 function animationsHidden(session: Session): boolean {
@@ -1670,8 +1657,13 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   let chosenDeck: DeckId | undefined
   /** ロビーで選んでいる、CPU の席に座らせるデッキ（#195）。`chosenDeck` と同じ扱い。 */
   let chosenCpuDeck: DeckId | undefined
-  /** 保存を頼んで返事を待っている画面の好み（ADR-0083、`Lobby` の `preferencesSaving`）。 */
+  /**
+   * 保存を頼んで、返事を待っている画面の好み（ADR-0083）。待っていなければ `undefined`。返事（`画面の好み`）か
+   * 断り（`行えなかった`）が届いたら捨てる。
+   */
   let preferencesSaving: ScreenPreferences | undefined
+  /** ロビーで設定の窓を開いているか（ADR-0087）。 */
+  let lobbySettingsOpen = false
   /**
    * ロビーで選んでいる、作る部屋のルール（ADR-0021）。まだ選んでいなければ `undefined`。
    *
@@ -2484,6 +2476,8 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
     const shown = stage.kind === 'ロビー' && lobbyIsShown(session, link, builder)
     // ロビーを出した時に取りに行き、離れたら捨てる。描き直しのたびに呼んでよい（変わった時だけ動く）。
     noticesFeed.settle(shown)
+    // 設定の窓は、ロビーを離れるか、表示する項目が無くなったら閉じる。戻った時に開いたままにしない。
+    if (!shown || session.screenPreferences === undefined) lobbySettingsOpen = false
     if (stage.kind !== 'ロビー' || !shown) {
       lobbyMenu = undefined
       return
@@ -2668,15 +2662,36 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       pendingRoom = undefined
       connection.send({ kind: 'ロビーに戻る' })
     },
-    preferencesSaving,
-    onSkipAnimations: (skip) => {
-      // 返事を待っている間は、押せない状態で表示している（`lobby-screen.tsx`）。重ねて送らない。
-      if (preferencesSaving !== undefined) return
-      preferencesSaving = { ...screenPreferencesOf(session), skipAnimations: skip }
-      connection.send({ kind: '画面の好みを保存する', preferences: preferencesSaving })
-      redraw()
-    },
+    settings: settingsControl(),
   })
+
+  /** 設定の窓の状態とメソッド（ADR-0087）。画面の好みが届くまでは `undefined`。 */
+  const settingsControl = (): SettingsControl | undefined => {
+    if (session.screenPreferences === undefined) return undefined
+    return {
+      // 返事を待っている間は、頼んだ値で表示する。断られたら頼んだ値を捨てるので、届いている値に戻る。
+      skipAnimations: {
+        checked: (preferencesSaving ?? session.screenPreferences).skipAnimations,
+        waiting: preferencesSaving !== undefined,
+      },
+      open: lobbySettingsOpen,
+      onOpen: () => {
+        lobbySettingsOpen = true
+        redraw()
+      },
+      onClose: () => {
+        lobbySettingsOpen = false
+        redraw()
+      },
+      onSkipAnimations: (skip) => {
+        // 返事を待っている間は、押せない状態で表示している（`settings-window.tsx`）。重ねて送らない。
+        if (preferencesSaving !== undefined) return
+        preferencesSaving = { ...screenPreferencesOf(session), skipAnimations: skip }
+        connection.send({ kind: '画面の好みを保存する', preferences: preferencesSaving })
+        redraw()
+      },
+    }
+  }
 
   /**
    * 描き直す。組み立てられなくても、白い画面にしない。
@@ -3016,6 +3031,12 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
     // お知らせの窓は、手が窓の外（`body` など）にあっても閉じる。
     if (noticesFeed.state().window !== undefined) {
       noticesFeed.send({ kind: '閉じる' })
+      redraw()
+      return
+    }
+    // 設定の窓も、お知らせの窓と同じく閉じる。
+    if (lobbySettingsOpen) {
+      lobbySettingsOpen = false
       redraw()
       return
     }

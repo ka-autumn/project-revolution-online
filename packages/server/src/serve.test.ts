@@ -2857,6 +2857,21 @@ describe('ログインの設定があるとき', () => {
       await Promise.all([first.close(), second.close(), other.close()])
     })
 
+    /** 対戦画面の設定の窓からも保存する（ADR-0087）。 */
+    it('対戦中の保存も、保存して送り返す', async () => {
+      const client = await enter(signedIn)
+      client.send({ kind: '部屋を作る', name: 'たいせんちゅう', against: 'CPU', deck: undefined, cpuDeck: undefined, format: undefined, restriction: undefined })
+      await client.waitFor('盤面')
+      client.received.length = 0
+
+      client.send({ kind: '画面の好みを保存する', preferences: { skipAnimations: true } })
+
+      expect(await client.waitFor('画面の好み')).toEqual({ kind: '画面の好み', preferences: { skipAnimations: true } })
+      expect(store.screenPreferencesOf(me)).toEqual({ skipAnimations: true })
+      expect(client.latest('行えなかった')).toBeUndefined()
+      await client.close()
+    })
+
     it.each([
       ['中身が無い', undefined],
       ['中身が null', null],

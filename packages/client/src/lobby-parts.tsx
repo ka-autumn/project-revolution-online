@@ -155,6 +155,15 @@ export function Pager({ paged, label, onPage }: {
   )
 }
 
+/** ロビーの窓の右上の×。 */
+export function CloseMark({ onClose }: { readonly onClose: () => void }) {
+  return (
+    <button class="choice__button icon-button" aria-label="閉じる" title="閉じる" onClick={onClose}>
+      ×
+    </button>
+  )
+}
+
 /** 選べないデッキを示す、膜の上に重ねる斜線（ADR-0029）。絵なので、読み上げからは隠す。 */
 export function UnusableSign() {
   return <span class="lobby__sign" aria-hidden="true" />
