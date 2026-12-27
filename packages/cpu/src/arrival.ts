@@ -140,8 +140,10 @@ export interface Arrival {
   readonly fighter: Fighter
   /** 手札から出すならそのカード、移動するならそのユニット。 */
   readonly from: { readonly card?: CardId; readonly unit?: CardId; readonly energyUsed: number }
-  /** プレイして入るか。中央エリアにプレイしたユニットは、そこに残らない。 */
+  /** プレイして入るか。中央エリアにプレイしたユニットは、「決意」を使用しなければ、そこに残らない。 */
   readonly played: boolean
+  /** 「決意」を使用してプレイするか。使用すると、中央エリアに残る（総合ルール 第5部 第7章 2）。 */
+  readonly usesDetermination?: boolean
 }
 
 /**
@@ -156,7 +158,8 @@ export interface Arrival {
  *
  * 中央エリアにプレイしたユニットは、バトルが発生しなければすぐに、発生すればバトルの終了時に、
  * 捨札に置かれる（総合ルール 第2部 第20章 1-5）。中央エリアへのプレイは、敵を倒すためにユニットを
- * 手放す手である。
+ * 手放す手である。「決意」を使用したプレイは捨札に置かれない（同 第5部 第7章 2）ので、味方エリアへの
+ * プレイと同じに見積もる。
  */
 export function arrivalScore(viewpoint: Viewpoint, arrival: Arrival, square: Square): number {
   const { perspective, me } = viewpoint
@@ -168,7 +171,7 @@ export function arrivalScore(viewpoint: Viewpoint, arrival: Arrival, square: Squ
     fighter: arrival.fighter,
     ...(arrival.from.unit === undefined ? {} : { moving: arrival.from.unit }),
   }
-  const discarded = arrival.played && areaFor(me, square) === '中央エリア'
+  const discarded = arrival.played && arrival.usesDetermination !== true && areaFor(me, square) === '中央エリア'
   if (enemy === undefined) return discarded ? NEVER : positionBasePoints(perspective, me, square, staying)
 
   const forecast = forecastBattle(arrival.fighter, fighterOf(enemy))

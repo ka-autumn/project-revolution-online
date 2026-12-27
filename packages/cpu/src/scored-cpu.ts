@@ -1,4 +1,4 @@
-import { activatedAbilitiesOf, courageOf, hasDream, hopeOf, nextInt, squareInDirection } from '@revolution/engine'
+import { activatedAbilitiesOf, courageOf, hasDetermination, hasDream, hopeOf, nextInt, squareInDirection } from '@revolution/engine'
 import type {
   Card,
   CardId,
@@ -162,7 +162,7 @@ function appearanceScore(context: Context, card: UnitCard, square: Square, id: C
   }, 0)
 }
 
-function playScore(context: Context, id: CardId, square: Square | undefined): number {
+function playScore(context: Context, id: CardId, square: Square | undefined, usesDetermination = false): number {
   const card = cardOf(context.perspective, id)
   if (card === undefined) return NEVER
 
@@ -175,6 +175,7 @@ function playScore(context: Context, id: CardId, square: Square | undefined): nu
       fighter: fighterOfCard(card),
       from: { card: id, energyUsed: playCostOf(card) },
       played: true,
+      usesDetermination,
     }
     return arrivalScore(context, arrival, square) + appearanceScore(context, card, square, id) - ENERGY_USE
   }
@@ -241,7 +242,8 @@ function bestUnitPlay(context: Context): number {
     for (const square of SQUARES) {
       if (areaFor(me, square) === '敵エリア') continue
       if (context.units.some((unit) => unit.controller === me && sameSquare(unit.square, square))) continue
-      best = Math.max(best, playScore(context, each.id, square))
+      // 「決意」を持つユニットは、中央エリアへは使用してプレイすると見込む。
+      best = Math.max(best, playScore(context, each.id, square, hasDetermination(each.card)))
     }
   }
   return best
@@ -485,7 +487,7 @@ function scoreAction(context: Context, action: LegalAction): number {
     case 'トラップを廃棄する':
       return NEVER
     case 'カードをプレイする':
-      return playScore(context, action.declaration.card, action.declaration.square)
+      return playScore(context, action.declaration.card, action.declaration.square, action.declaration.determination === true)
     case 'トラップとしてプレイする':
       return cardOf(context.perspective, action.card)?.type === 'トラップ' ? SET_TRAP : NEVER
     case 'トラップを発動する':

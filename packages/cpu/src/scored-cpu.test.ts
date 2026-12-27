@@ -9,6 +9,7 @@ import {
   defineTrap,
   defineUnit,
   destroy,
+  determination,
   dream,
   emptyDuelState,
   granting,
@@ -284,6 +285,28 @@ describe('メインフェイズ', () => {
     expect(action?.kind).toBe('カードをプレイする')
     if (action?.kind !== 'カードをプレイする') return
     expect(action.declaration.square?.row).toBe(OWN_AREA)
+  })
+
+  /**
+   * 総合ルール 第5部 第7章 2・3。「決意」を使用したユニットは中央エリアに残り、使用しなければ捨札に置かれる
+   * （ADR-0087）。
+   */
+  it.each([
+    ['空いている中央エリア', undefined],
+    ['勝てる敵がいる中央エリア', at(CENTER, 0)],
+  ])('%s には、「決意」を使用してプレイする', (_, enemySquare) => {
+    const determined = defineUnit({ name: 'テスト・決意', level: 0, bp: 3000, sp: 1000, moveIcon: ['上'], abilities: [determination] })
+    let state = withZone(sceneAt('メインフェイズ'), '先攻', '手札', [instantiate({ id: 'h', card: determined, owner: '先攻' })])
+    // 味方エリアは埋まっていて、プレイできるのは中央エリアだけにする。
+    for (const column of [0, 1, 2]) state = onSquare(state, at(OWN_AREA, column), `a${column}`, unit('味方', 1000, 0), '先攻')
+    if (enemySquare !== undefined) state = onSquare(state, enemySquare, 'e', unit('弱い敵', 1000, 1000), '後攻')
+
+    const action = picked(state)
+
+    expect(action?.kind).toBe('カードをプレイする')
+    if (action?.kind !== 'カードをプレイする') return
+    expect(action.declaration.determination).toBe(true)
+    expect(action.declaration.square?.row).toBe(CENTER)
   })
 
   /** 総合ルール 第3部 第9章 1。敵エリアからスマッシュすると＋500 になるので、空いた敵エリアへ進む。 */

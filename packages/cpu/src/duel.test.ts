@@ -4,6 +4,7 @@ import {
   defineTrap,
   defineUnit,
   destroy,
+  determination,
   dream,
   granting,
   indexOfSquare,
@@ -153,6 +154,43 @@ describe('移動を妨げる常在型能力を持つユニットを含むデッ�
     // 上の対戦が通っても、能力が一度も効かないまま決着しただけかもしれない。効いたことを確かめる。
     expect(engineRefusals.guard).toBeGreaterThan(0)
     expect(engineRefusals.tired).toBeGreaterThan(0)
+  })
+})
+
+// 総合ルール 第5部 第7章（ADR-0087）。「決意」を持つユニットのデッキでも、CPU は止まらず打ち切り、使用する手を選ぶ。
+describe('「決意」を持つユニットを含むデッキ', () => {
+  const deckWithDetermination = (label: string): Deck =>
+    Array.from({ length: 15 }, (_, index) =>
+      defineUnit({ name: `テスト・デュエルの決意${label}${index}`, level: 0, bp: 2000, sp: 1000, moveIcon: ['上'], abilities: [determination] }),
+    ).flatMap((card) => Array.from({ length: 4 }, () => card))
+
+  it.each([
+    ['点数で選ぶ CPU', scoredCpu],
+    ['ランダムな CPU', randomCpu],
+  ])('%s 同士が、最後まで打ち、使用する手を選んでいる', (_, cpu) => {
+    let used = 0
+    const counting: CpuPlayer = {
+      ...cpu,
+      pickAction: (view, random) => {
+        const picked = cpu.pickAction(view, random)
+        if (picked?.action.kind === 'カードをプレイする' && picked.action.declaration.determination === true) used += 1
+        return picked
+      },
+    }
+
+    const results = [1, 2, 3, 4].map((seed) =>
+      playCpuDuel({
+        seats: [
+          { cpu: counting, deck: deckWithDetermination('A') },
+          { cpu: counting, deck: deckWithDetermination('B') },
+        ],
+        seed,
+        maxActions: 5000,
+      }),
+    )
+
+    expect(results.map((result) => result.kind)).toEqual(['決着', '決着', '決着', '決着'])
+    expect(used).toBeGreaterThan(0)
   })
 })
 

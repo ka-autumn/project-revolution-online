@@ -66,7 +66,8 @@ function pointless(perspective: DuelPerspective, action: LegalAction): boolean {
  * 空いた中央へ置きに行く手ではない。
  */
 function entersEmptyCenter(perspective: DuelPerspective, action: LegalAction): boolean {
-  if (action.kind !== 'カードをプレイする') return false
+  // 「決意」を使用するプレイは、中央エリアに残るので、置きに行く手にしてよい（ADR-0087）。
+  if (action.kind !== 'カードをプレイする' || action.declaration.determination === true) return false
 
   const square = action.declaration.square
   if (square === undefined) return false
