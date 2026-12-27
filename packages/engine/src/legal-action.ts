@@ -10,9 +10,10 @@ import {
 } from './action.js'
 import type { ActionOutcome } from './action.js'
 import { activateAbility, activateAbilityRecording } from './activate.js'
-import { BATTLE_SPACE } from './board.js'
+import { areaOf, BATTLE_SPACE } from './board.js'
 import type { Square } from './board.js'
-import { activatedAbilitiesOf } from './card.js'
+import { activatedAbilitiesOf, hasDetermination } from './card.js'
+import { appliedCard } from './continuous.js'
 import { activateCourage, activateCourageRecording } from './courage.js'
 import { cardsIn, cardsOn, hasEnded } from './duel.js'
 import type { CardId, CardInstance, DuelState } from './duel.js'
@@ -229,14 +230,26 @@ function playCandidates(state: DuelState, instance: CardInstance): readonly Lega
   if (instance.card.type !== 'ユニット') {
     return tryAction({ kind: 'カードをプレイする', declaration: { card } }, () => playCard(state, { card }, chooseFirst))
   }
-  return BATTLE_SPACE.flatMap((square) => [
-    ...tryAction({ kind: 'カードをプレイする', declaration: { card, square, determination: true } }, () =>
-      playCard(state, { card, square, determination: true }, chooseFirst),
-    ),
-    ...tryAction({ kind: 'カードをプレイする', declaration: { card, square } }, () =>
+  // 「決意」を持つかは、ユニット 1 枚につき 1 回だけ、必要になった時に判定する。継続効果の適用は
+  // 盤面全体を読むので、スクエアごとに繰り返すと、「決意」を持つカードが無いデュエルも遅くなる。
+  let determined: boolean | undefined
+  const hasUsableDetermination = (): boolean => (determined ??= hasDetermination(appliedCard(state, card, instance.card)))
+
+  return BATTLE_SPACE.flatMap((square) => {
+    const declining = tryAction({ kind: 'カードをプレイする', declaration: { card, square } }, () =>
       playCard(state, { card, square }, chooseFirst),
-    ),
-  ])
+    )
+    // 使用する宣言は、使用しない宣言の条件に「中央エリアである」「決意を持つ」を足したものなので、
+    // どれかを満たさなければ試さない。
+    if (declining.length === 0 || areaOf(state.turn.active, square) !== '中央エリア' || !hasUsableDetermination()) return declining
+
+    return [
+      ...tryAction({ kind: 'カードをプレイする', declaration: { card, square, determination: true } }, () =>
+        playCard(state, { card, square, determination: true }, chooseFirst),
+      ),
+      ...declining,
+    ]
+  })
 }
 
 /**
