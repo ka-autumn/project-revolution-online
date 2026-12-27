@@ -6,6 +6,7 @@ import {
   courageOf,
   deckCoverKeyOf,
   faceOf,
+  hasDetermination,
   hasDream,
   hasFriendship,
   hasGuts,
@@ -468,6 +469,7 @@ const keywordPredicates = {
   勇気: (card) => courageOf(card) !== undefined,
   気合: hasSpirit,
   才気: (card) => hasKeyword(card, '才気'),
+  決意: hasDetermination,
 } satisfies Record<CardFilterKeyword, (card: Card) => boolean>
 
 const filterableKeywords = Object.keys(keywordPredicates) as CardFilterKeyword[]

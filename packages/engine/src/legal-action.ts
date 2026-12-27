@@ -218,7 +218,8 @@ function unitsOnSquares(state: DuelState, controller: Player): readonly CardInst
  * 手札またはプランゾーンにあるそのカードをプレイする候補。
  *
  * ユニットならスクエアを 1 つ指定する必要がある（総合ルール 第2部 第20章 1-3）ので、
- * 9 つのスクエアそれぞれについて試す。ユニット以外はスクエアを指定しない。呼び出し側
+ * 9 つのスクエアそれぞれについて試す。「決意」を使用できるプレイは、使用する手と使用しない手の
+ * 両方を並べる（同 第5部 第7章 3）。ユニット以外はスクエアを指定しない。呼び出し側
  * （`legalActions`）がすでに手札・プランゾーンを走査してこの `instance` を得ているので、
  * ここで同じカードを探し直すことはしない。
  */
@@ -228,11 +229,14 @@ function playCandidates(state: DuelState, instance: CardInstance): readonly Lega
   if (instance.card.type !== 'ユニット') {
     return tryAction({ kind: 'カードをプレイする', declaration: { card } }, () => playCard(state, { card }, chooseFirst))
   }
-  return BATTLE_SPACE.flatMap((square) =>
-    tryAction({ kind: 'カードをプレイする', declaration: { card, square } }, () =>
+  return BATTLE_SPACE.flatMap((square) => [
+    ...tryAction({ kind: 'カードをプレイする', declaration: { card, square, determination: true } }, () =>
+      playCard(state, { card, square, determination: true }, chooseFirst),
+    ),
+    ...tryAction({ kind: 'カードをプレイする', declaration: { card, square } }, () =>
       playCard(state, { card, square }, chooseFirst),
     ),
-  )
+  ])
 }
 
 /**

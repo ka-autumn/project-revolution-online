@@ -19,6 +19,7 @@ import {
   courage,
   defineUnit,
   destroy,
+  determination,
   dream,
   emptyDuelState,
   guts,
@@ -1443,6 +1444,168 @@ describe('プランゾーンからのプレイ', () => {
     expect(violationOf(play(state, { card: '夢なし', square: homeSquare }))).toBe(
       'プランゾーンからプレイできない',
     )
+  })
+})
+
+// 総合ルール 第5部 第7章（ADR-0006、ADR-0087）
+describe('「決意」', () => {
+  /** 「決意」を持つレベル 2 の赤いユニット。 */
+  const determinedUnit = defineUnit({
+    name: 'テスト・決意ユニット',
+    level: 2,
+    colors: ['赤'],
+    bp: 1000,
+    sp: 1000,
+    abilities: [determination],
+  })
+
+  /** 「決意」と「味方エリアに登場した時」に誘発する能力を持つレベル 2 の赤いユニット。 */
+  const determinedInHomeUnit = defineUnit({
+    name: 'テスト・決意の味方エリア登場ユニット',
+    level: 2,
+    colors: ['赤'],
+    bp: 1000,
+    sp: 1000,
+    abilities: [
+      determination,
+      triggeredAbility(
+        '登場した時',
+        function* () {},
+        (occasion, controller) => areaOf(controller, occasion.square) === '味方エリア',
+      ),
+    ],
+  })
+
+  const inHand = (card: UnitCard) => readyToPlay([instantiate({ id: 'ユニット', card, owner: '先攻' })], twoEnergies())
+
+  const useInCenter: PlayDeclaration = { card: 'ユニット', square: centerSquare, determination: true }
+
+  // 総合ルール 第5部 第7章 2
+  it('使用して中央エリアへプレイしたユニットは、バトルが無くても捨札に置かれない', () => {
+    const after = stateOf(play(inHand(determinedUnit), useInCenter))
+
+    expect(idsOf(cardsOn(after, centerSquare))).toEqual(['ユニット'])
+    expect(cardsIn(after, '先攻', '捨札')).toEqual([])
+    expect(after.playedIntoCenter).toEqual([])
+  })
+
+  // 総合ルール 第5部 第7章 3
+  it('使用せずに中央エリアへプレイすると、ルールエフェクトで持ち主の捨札に置かれる', () => {
+    const after = stateOf(play(inHand(determinedUnit), { card: 'ユニット', square: centerSquare }))
+
+    expect(cardsOn(after, centerSquare)).toEqual([])
+    expect(idsOf(cardsIn(after, '先攻', '捨札'))).toEqual(['ユニット'])
+  })
+
+  // 総合ルール 第5部 第7章 1-1
+  it('「夢」でプランゾーンからプレイする時も使用できる', () => {
+    const dreamingDetermined = defineUnit({
+      name: 'テスト・夢と決意のユニット',
+      level: 2,
+      colors: ['赤'],
+      bp: 1000,
+      sp: 1000,
+      abilities: [dream, determination],
+    })
+    const state = putInZone(readyToPlay([], twoEnergies()), '先攻', 'プランゾーン', [
+      instantiate({ id: 'ユニット', card: dreamingDetermined, owner: '先攻' }),
+    ])
+
+    const after = stateOf(play(state, useInCenter))
+
+    expect(idsOf(cardsOn(after, centerSquare))).toEqual(['ユニット'])
+  })
+
+  /**
+   * 総合ルール 第5部 第7章 2（ADR-0087）。味方エリアにプレイされた時と同じ扱いをするのは捨札に置く
+   * ルールエフェクトについてで、置いたスクエアは中央エリアのままである。
+   */
+  it('使用して中央エリアへプレイしても、「味方エリアに登場した時」は誘発しない', () => {
+    const after = stateOf(play(inHand(determinedInHomeUnit), useInCenter))
+
+    expect(after.bank).toEqual([])
+  })
+
+  // 総合ルール 第5部 第7章 2
+  it('中央エリア以外のスクエアでは使用できない', () => {
+    const declaration: PlayDeclaration = { card: 'ユニット', square: homeSquare, determination: true }
+
+    expect(violationOf(play(inHand(determinedUnit), declaration))).toBe('「決意」を使用できない')
+  })
+
+  it('「決意」を持たないユニットは使用できない', () => {
+    expect(violationOf(play(inHand(redUnit), useInCenter))).toBe('「決意」を使用できない')
+  })
+
+  it('ユニット以外のプレイでは使用できない', () => {
+    const state = readyToPlay([instantiate({ id: 'ストラテジー', card: redStrategy, owner: '先攻' })], twoEnergies())
+
+    expect(violationOf(play(state, { card: 'ストラテジー', determination: true }))).toBe('「決意」を使用できない')
+  })
+
+  // 総合ルール 第4部 第12章 5-2 の(2)、第5部 第7章 2（ADR-0036）
+  it('継続効果で「決意」を与えられたユニットは使用できる', () => {
+    const granted: CreatedContinuousEffect = {
+      target: 'ユニット',
+      // 与える命令はまだ無いので、適用した後のデータが「決意」を持つ盤面を直接組み立てる。
+      change: { kind: '能力の付与', ability: determination as unknown as typeof dream },
+      until: 'ターンの終わりまで',
+      controller: '先攻',
+      createdIn: 1,
+    }
+    const state = { ...inHand(redUnit), createdContinuousEffects: [granted] }
+
+    const after = stateOf(play(state, useInCenter))
+
+    expect(idsOf(cardsOn(after, centerSquare))).toEqual(['ユニット'])
+  })
+
+  // 総合ルール 第5部 第7章 3
+  it('押せる手は、中央エリアのスクエアごとに、使用する手と使用しない手の 2 つになる', () => {
+    const playsOf = (state: DuelState) =>
+      legalActions(state).flatMap((action) =>
+        action.kind === 'カードをプレイする' && action.declaration.card === 'ユニット' ? [action.declaration] : [],
+      )
+    const row = (plays: readonly PlayDeclaration[], at: number) => plays.filter((each) => each.square?.row === at)
+
+    const determined = playsOf(inHand(determinedUnit))
+    expect(row(determined, 0).map((each) => each.determination)).toEqual([undefined, undefined, undefined])
+    expect(row(determined, 1).map((each) => each.determination)).toEqual([true, undefined, true, undefined, true, undefined])
+    expect(row(determined, 0).every((each) => !('determination' in each))).toBe(true)
+
+    expect(playsOf(inHand(redUnit))).toHaveLength(6)
+  })
+
+  // ADR-0087
+  it('使用したプレイの手の記録にだけ、「決意」を使用したことが残る', () => {
+    const actionEvent = (state: DuelState) => state.log.flatMap(({ event }) => (event.kind === '行動した' ? [event] : []))[0]
+
+    expect(actionEvent(stateOf(play(inHand(determinedUnit), useInCenter)))?.determination).toBe(true)
+    expect(actionEvent(stateOf(play(inHand(determinedUnit), { card: 'ユニット', square: centerSquare })))).not.toHaveProperty(
+      'determination',
+    )
+  })
+
+  // 総合ルール 第5部 第2章 2、第5部 第7章 2
+  it('使用して中央エリアに登場しても、相手は「勇気」の起動条件を満たす', () => {
+    const courageCard = defineUnit({
+      name: 'テスト・勇気持ち',
+      level: 1,
+      colors: ['赤'],
+      bp: 1000,
+      sp: 1000,
+      abilities: [courage(4000)],
+    })
+    const held = putInZone(inHand(determinedUnit), '後攻', '手札', [
+      instantiate({ id: '相手の勇気', card: courageCard, owner: '後攻' }),
+    ])
+    const state = putInZone(held, '後攻', 'エネルギーゾーン', [
+      { ...energy('相手の赤エネ', '赤'), owner: '後攻' as const, controller: '後攻' as const },
+    ])
+
+    const after = stateOf(play(state, useInCenter))
+
+    expect(after.courageConditionsMet.map((met) => met.player)).toEqual(['後攻'])
   })
 })
 
