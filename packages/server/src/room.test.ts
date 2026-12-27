@@ -14,6 +14,7 @@ import {
   discardOpponentHand,
   drawCards,
   hope,
+  indexOfSquare,
   instantiate,
   legalActions,
   mayDo,
@@ -702,6 +703,39 @@ describe('「決意」を使用する手と使用しない手', () => {
 
     expect(events.find((event) => event.kind === '行動した')).not.toHaveProperty('determination')
     expect(events.some((event) => event.kind === 'ルールで捨札に置かれた')).toBe(true)
+  })
+
+  // 総合ルール 第5部 第7章 2。ADR-0018・ADR-0053: 置き場は手を JSON で持つ。打ち直しで使用したことが落ちると、
+  // ユニットが捨札に置かれて盤面がずれる。
+  it('使用した手を含む記録を、JSON に通して打ち直すと、ユニットは中央エリアに残り、打った時と同じ盤面になる', () => {
+    let current = started(DETERMINED)
+    const records = [...current.records]
+    const proceed = (next: RoomOutcome) => {
+      current = next
+      records.push(...next.records)
+    }
+    for (let count = 0; count < 100; count += 1) {
+      const board = boardOf(current.deliveries, 'あ')
+      if (board.turn.phase === 'メインフェイズ' && board.turn.priority === board.turn.active) break
+      proceed(send(current.rooms, participantAt(board.turn.priority, board.viewer), PASS))
+    }
+    const board = boardOf(current.deliveries, 'あ')
+    const acting = participantAt(board.turn.active, board.viewer)
+    const action = actionsOf(current.deliveries, acting).find(
+      (each) => each.kind === 'カードをプレイする' && each.declaration.determination === true && each.declaration.square?.row === 1,
+    )
+    if (action?.kind !== 'カードをプレイする') throw new Error('使用して中央エリアへプレイする手が無かった')
+    proceed(send(current.rooms, acting, { kind: '行動する', action }))
+
+    const start = records.find((record) => record.kind === '始まった')
+    if (start?.kind !== '始まった') throw new Error('始まった記録があるはずだった')
+    const steps = records.flatMap((record) => (record.kind === '打たれた' ? [{ action: record.action, answers: record.answers }] : []))
+    const stored: OpenDuel = JSON.parse(JSON.stringify({ ...start, kind: '読めた', steps }))
+    const restored = restore([stored], DETERMINED).get(CODE)?.duel?.state
+
+    expect(restored).toEqual(current.rooms.get(CODE)?.duel?.state)
+    const { card, square } = action.declaration
+    expect(restored?.squares[indexOfSquare(square!)]?.map((each) => each.id)).toEqual([card])
   })
 })
 
