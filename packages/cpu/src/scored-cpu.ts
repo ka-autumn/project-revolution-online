@@ -243,6 +243,9 @@ function bestUnitPlay(context: Context): number {
       if (areaFor(me, square) === '敵エリア') continue
       if (context.units.some((unit) => unit.controller === me && sameSquare(unit.square, square))) continue
       // 「決意」を持つユニットは、中央エリアへは使用してプレイすると見込む。
+      // 継続効果で与えられた「決意」を参照せず、カードに書かれた能力だけで判定するのは、自分の射影が、手札の
+      // カードに与えられたキーワード能力を持たないため（持つのは、プランゾーンのカードの「夢」などだけ）。
+      // 「決意」を与える効果を実装する時は、射影に持たせて、ここでも参照する。
       best = Math.max(best, playScore(context, each.id, square, hasDetermination(each.card)))
     }
   }
