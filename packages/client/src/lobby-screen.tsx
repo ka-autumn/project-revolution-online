@@ -1,5 +1,6 @@
 import type { DeckId, DuelFormat, MakerCatalog, OpponentKind, RestrictionChoice, RoomCode, WireLobbyRestrictionList } from '@revolution/engine'
-import { useLayoutEffect } from 'preact/hooks'
+import type { RefObject } from 'preact'
+import { useLayoutEffect, useRef } from 'preact/hooks'
 
 import { cpuRefusal, createRefusal, isCpuChoosable } from './deck-builder.js'
 import type { LobbyDeck } from './deck-builder.js'
@@ -11,6 +12,8 @@ import { Avatar, DeckCover, DeckMeta, HandButton, neighborByArrow, unusableText,
 import { LobbyRoomsPanel } from './lobby-rooms.js'
 import { PhoneBackdrop, PhoneTabs, phoneTabpanelAttributes, usePhoneTabpanelRef } from './phone-parts.js'
 import type { LobbyMode, PhoneControl } from './phone.js'
+import { LobbySettingsWindow, SettingsButton } from './settings-window.js'
+import type { LobbySettingsControl } from './settings-window.js'
 import { useTextBinding } from './text-binding.js'
 import type { RoomTab, RoomView } from './view-model.js'
 
@@ -56,15 +59,6 @@ export interface LobbyHandlers {
   readonly onRoomTab: (tab: RoomTab) => void
   readonly onRoomQuery: (query: string) => void
   readonly onRoomPage: (page: number) => void
-  /** CPU戦の「演出を表示しない」を切り替えた（ADR-0083）。保存を頼むのは呼ぶ側である。 */
-  readonly onSkipAnimations?: (skip: boolean) => void
-}
-
-/** CPU戦の「演出を表示しない」のチェック（ADR-0083）。 */
-export interface SkipAnimationsChoice {
-  readonly checked: boolean
-  /** 保存の返事を待っているか。待っている間は押せない状態にする。 */
-  readonly waiting: boolean
 }
 
 /**
@@ -104,10 +98,10 @@ export interface LobbyView {
   /** 右の列のお知らせ（ADR-0045）。 */
   readonly notices: LobbyNotices
   /**
-   * CPU戦の「演出を表示しない」（ADR-0083）。サーバから画面の好みが届くまでは `undefined` で、チェックを表示しない
-   * （ログインの無い立て方と古いサーバからは届かない）。
+   * 設定の窓（ADR-0087）。表示する項目が 1 つも無ければ `undefined` で、「設定」のボタンを表示しない
+   * （画面の好みは、ログインの無い立て方と古いサーバからは届かない）。
    */
-  readonly skipAnimations?: SkipAnimationsChoice | undefined
+  readonly settings?: LobbySettingsControl | undefined
 }
 
 export interface LobbyScreenProps {
@@ -125,14 +119,20 @@ const GUEST_NAME = 'ゲスト'
 /** スマートフォンの「対人戦」「CPU戦」のタブの並びの名前。タブと中身の両方が同じ名前で結ぶ。 */
 const MODE_TABS = '対戦の始め方'
 
-/** 上の帯（ADR-0029）。見出し・説明・自分の表示名。 */
-function Topbar({ own, inert }: { readonly own: string; readonly inert: boolean }) {
+/** 上の帯（ADR-0029）。見出し・説明・「設定」のボタン・自分の表示名。 */
+function Topbar({ own, settings, settingsButton, inert }: {
+  readonly own: string
+  readonly settings: LobbySettingsControl | undefined
+  readonly settingsButton: RefObject<HTMLButtonElement | null>
+  readonly inert: boolean
+}) {
   return (
     <header class="panel topbar" inert={inert}>
       <h1 class="topbar__title">対戦ロビー</h1>
       <span class="topbar__divider" />
       <span class="topbar__sub">デッキを選んで、ほかのプレイヤーやCPUと対戦しましょう</span>
       <span class="topbar__spacer" />
+      {settings !== undefined && <SettingsButton className="topbar__settings" buttonRef={settingsButton} onOpen={settings.onOpen} />}
       {/* 役割の無い要素には名前を付けられないので、見えている名前の文字で伝える。 */}
       <div class="lobby__me">
         <Avatar />
@@ -283,32 +283,6 @@ function CurrentDeck({ deck, makerCatalog }: { readonly deck: LobbyDeck; readonl
   )
 }
 
-/**
- * CPU戦の「演出を表示しない」（ADR-0083）。切り替えたらすぐ保存を頼み、返事が届くまでは押せない状態
- * （`aria-disabled`）にする。`disabled` にしないのは、手（フォーカス）がチェックから外れないようにするため。
- * 押せない間に押された時は、ブラウザがチェックを切り替える前に止める。
- */
-function SkipAnimationsOption({ choice, onChange }: { readonly choice: SkipAnimationsChoice; readonly onChange: (skip: boolean) => void }) {
-  return (
-    <label class="lobby__cpu-option">
-      <input
-        type="checkbox"
-        checked={choice.checked}
-        aria-disabled={choice.waiting ? 'true' : undefined}
-        aria-describedby="lobby-cpu-option-note"
-        onClick={(event) => {
-          if (choice.waiting) event.preventDefault()
-        }}
-        onChange={(event) => onChange(event.currentTarget.checked)}
-      />
-      <span>演出を表示しない</span>
-      <span class="lobby__cpu-option-note" id="lobby-cpu-option-note">
-        CPU戦で、フェイズの切り替わりなどの演出を表示せずに進めます
-      </span>
-    </label>
-  )
-}
-
 /** CPU戦：CPUが使用するデッキをカルーセルで選ぶ（ADR-0029、#195）。 */
 function CpuMode({ view, handlers, makerCatalog }: LobbyScreenProps) {
   const ref = usePhoneTabpanelRef<HTMLElement>(view.phone)
@@ -326,9 +300,6 @@ function CpuMode({ view, handlers, makerCatalog }: LobbyScreenProps) {
           {decks.length === 0 ? <p class="lobby__none">{none}</p> : <CpuPicker view={view} handlers={handlers} makerCatalog={makerCatalog} />}
         </div>
         <span class="lobby__spacer" />
-        {view.skipAnimations !== undefined && handlers.onSkipAnimations !== undefined && (
-          <SkipAnimationsOption choice={view.skipAnimations} onChange={handlers.onSkipAnimations} />
-        )}
         <HandButton label="CPUと対戦する" refusal={refusal} id="lobby-refusal-cpu" onPress={() => handlers.onCreate('', 'CPU')} />
       </div>
     </section>
@@ -346,12 +317,14 @@ export function LobbyScreen({ view, handlers, makerCatalog }: LobbyScreenProps) 
   useLayoutEffect(() => {
     if (pending !== undefined) queueMicrotask(() => noticeFocus.settle(news, pending))
   }, [pending])
-  // お知らせの窓を開いている間は、窓の外を押せず、Tab でも届かないようにする。
-  const covered = opened !== undefined
+  const settings = view.settings
+  const settingsButton = useRef<HTMLButtonElement>(null)
+  // お知らせの窓か設定の窓を開いている間は、窓の外を押せず、Tab でも届かないようにする。
+  const covered = opened !== undefined || settings?.open === true
 
   return (
     <section class="lobby">
-      <Topbar own={view.own} inert={covered} />
+      <Topbar own={view.own} settings={settings} settingsButton={settingsButton} inert={covered} />
       <div class="lobby__columns" inert={covered}>
         <div class="lobby__column">
           {/* スマートフォンでは、選んでいる 1 つを 1 行で表示し、一覧と対戦ルールは「変更」のシートに表示する。閉じている間は一覧を作成しない。PC の並べ方（3 列）に入り込む部品は、PC では作成しない。 */}
@@ -384,6 +357,7 @@ export function LobbyScreen({ view, handlers, makerCatalog }: LobbyScreenProps) 
       </div>
       {phone !== undefined && phone.state.deckSheet && <PhoneBackdrop onClose={() => phone.send({ kind: 'デッキのシートを閉じる' })} />}
       {opened !== undefined && <NewsWindow news={news} opened={opened} focus={noticeFocus} />}
+      {settings?.open === true && <LobbySettingsWindow settings={settings} opener={settingsButton} />}
     </section>
   )
 }

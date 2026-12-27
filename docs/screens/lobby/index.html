@@ -127,10 +127,10 @@ body { margin: 0; font-family: system-ui, sans-serif; font-size: 14px; color: va
 .lobby .topbar__divider { flex: none; width: 1px; height: 1.8rem; background: rgb(220 166 64 / 0.6); }
 .lobby .topbar__sub { min-width: 0; overflow: hidden; color: var(--ink-dim); font-size: 0.88rem; white-space: nowrap; text-overflow: ellipsis; }
 .lobby .topbar__spacer { flex: 1; }
-.lobby .me { display: flex; flex: none; align-items: center; gap: 0.55rem; padding: 0.2rem 0.9rem 0.2rem 0.25rem; border-radius: 999px; background: rgb(255 255 255 / 0.7); box-shadow: 0 0 0 1px rgb(220 166 64 / 0.55) inset; }
-.lobby .avatar { display: grid; place-items: center; width: 2.3rem; height: 2.3rem; overflow: hidden; border: 2px solid var(--gold); border-radius: 50%; background: linear-gradient(180deg, #fff6e0, #f3dcae); }
+.lobby .me { display: flex; flex: none; align-items: center; gap: 0.55rem; max-width: 16rem; padding: 0.2rem 0.9rem 0.2rem 0.25rem; border-radius: 999px; background: rgb(255 255 255 / 0.7); box-shadow: 0 0 0 1px rgb(220 166 64 / 0.55) inset; }
+.lobby .avatar { display: grid; flex: none; place-items: center; width: 2.3rem; height: 2.3rem; overflow: hidden; border: 2px solid var(--gold); border-radius: 50%; background: linear-gradient(180deg, #fff6e0, #f3dcae); }
 .lobby .avatar svg { width: 100%; height: 100%; }
-.lobby .me__name { font-size: 1rem; font-weight: 800; }
+.lobby .me__name { min-width: 0; overflow: hidden; font-size: 1rem; font-weight: 800; white-space: nowrap; text-overflow: ellipsis; }
 
 /* ---------- 3 列 ---------- */
 .lobby .columns { display: grid; grid-template-columns: clamp(15rem, 22vw, 22rem) minmax(0, 1fr) clamp(11rem, 19vw, 19rem); gap: var(--gap-lg); min-height: 0; }
@@ -324,10 +324,11 @@ body { margin: 0; font-family: system-ui, sans-serif; font-size: 14px; color: va
 /* ラベルの中に入れた入力欄は、ラベルの小さい字を受け継がず、ほかの入力欄と同じ大きさにする */
 .lobby .mode__label > input { margin-top: 0.2rem; font-size: 14px; font-weight: 400; }
 .lobby .mode__spacer { flex: 1; }
-/* CPU戦の「演出を表示しない」。「CPUと対戦する」のすぐ上に置く（ADR-0083） */
-.lobby .cpu-option { display: grid; grid-template-columns: auto 1fr; column-gap: 0.45rem; align-items: center; color: var(--ink); font-size: 0.9rem; font-weight: 700; cursor: pointer; }
-.lobby .cpu-option input { width: 1.05rem; height: 1.05rem; margin: 0; accent-color: var(--accent-own); }
-.lobby .cpu-option .mode__note { grid-column: 2; font-weight: 400; }
+/* 設定の窓の項目と、上の帯の「設定」のボタン（ADR-0087） */
+.lobby .settings__option { display: grid; grid-template-columns: auto 1fr; column-gap: 0.45rem; align-items: center; color: var(--ink); font-size: 0.9rem; font-weight: 700; cursor: pointer; }
+.lobby .settings__option input { width: 1.05rem; height: 1.05rem; margin: 0; accent-color: var(--accent-own); }
+.lobby .settings__option .mode__note { grid-column: 2; font-weight: 400; }
+.lobby .topbar__settings { flex: none; white-space: nowrap; }
 .lobby .mode__go { width: 100%; padding: 0.6rem; font-size: 1.05rem; font-weight: 800; letter-spacing: 0.05em; color: #fff; text-shadow: 0 1px 1px rgb(0 0 0 / 0.3); }
 .lobby .mode--cpu .mode__go { border-color: #1b54a8; background: linear-gradient(180deg, #4a8ff0, var(--accent-own)); }
 .lobby .mode--human .mode__go { border-color: #a8182a; background: linear-gradient(180deg, #ea5a6c, var(--accent-opponent)); }
@@ -424,6 +425,8 @@ body { margin: 0; font-family: system-ui, sans-serif; font-size: 14px; color: va
 .lobby .modal__spacer { flex: 1; }
 .lobby .modal__box > .news { max-height: none; }
 .lobby .modal__box > .rooms__tools { padding-bottom: 0.2rem; }
+.lobby .settings { gap: 0.9rem; }
+.lobby .settings__saved { padding-top: 0.6rem; border-top: 1px dashed rgb(220 166 64 / 0.6); }
 .lobby .newsdetail__title { margin: 0.1rem 0 0.2rem; color: var(--heading); font-family: var(--heading-font); font-size: 1.25rem; line-height: 1.4; }
 .lobby .newsdetail__sub { margin: 0.4rem 0 0; color: var(--heading); font-size: 0.9rem; }
 .lobby .newsdetail__changes { margin: 0; padding-left: 1.3rem; line-height: 1.8; }
@@ -519,7 +522,7 @@ body { margin: 0; font-family: system-ui, sans-serif; font-size: 14px; color: va
   .lobby .topbar { gap: 0.5rem; padding: 0.35rem 0.6rem; }
   .lobby .topbar__title { font-size: 1.25rem; }
   .lobby .topbar__divider, .lobby .topbar__sub { display: none; }
-  .lobby .me { padding-right: 0.7rem; }
+  .lobby .me { flex: 0 1 auto; min-width: 0; padding-right: 0.7rem; }
   .lobby .me__name { font-size: 0.95rem; }
 
   /* 使用するデッキ：選んでいる 1 つを 1 行で。押して開くのは「変更」 */
@@ -701,7 +704,8 @@ const state = {
   newsView: undefined, // お知らせの窓。{ kind: '一覧', filter } | { kind: '詳細', index, from, filter }
   picked: 'd1', // 使用するデッキ。undefined = 選んでいない（#194）
   cpuPicked: 'd2',
-  skipAnimations: false, // CPU戦の「演出を表示しない」（サーバから届く画面の好み）
+  skipAnimations: false, // 「演出を表示しない」（サーバから届く画面の好み）
+  settingsOpen: false, // 上の帯の「設定」の窓
   deckPage: 0,
   unusable: true, // 確認用：使えないカード入りのデッキを並べるか
   fit: 'B', // 確認用：狭い幅の詰め方（A：席の幅を縮める／B：「1/2」を畳む／なし：今のまま）
@@ -877,6 +881,11 @@ function topbar() {
   const me = el('div', 'me')
   me.append(avatar(), el('span', 'me__name', 'ヒヨリ'))
   me.setAttribute('aria-label', '名前：ヒヨリ')
+  // 画面の好みが届かない立て方（ログインなし）では、窓に表示する項目が無いのでボタンも表示しない
+  if (state.standing === 'ログインあり') {
+    const open = btn('⚙ 設定', () => set({ settingsOpen: true }), 'topbar__settings'); open.setAttribute('aria-haspopup', 'dialog')
+    n.append(open)
+  }
   n.append(me)
   return n
 }
@@ -1089,17 +1098,6 @@ function cpuMode() {
   const body = el('div', 'mode__body')
   body.append(deckCarousel('CPUが使用するデッキ', 'cpuPicked'))
   body.append(el('span', 'mode__spacer'))
-  // 演出を表示しない（アカウントごとにサーバが覚える。切り替えたらすぐ保存する）
-  const option = el('label', 'cpu-option')
-  const box = document.createElement('input')
-  box.type = 'checkbox'
-  box.checked = state.skipAnimations
-  box.setAttribute('aria-describedby', 'cpu-option-note')
-  box.addEventListener('change', () => { state.skipAnimations = box.checked })
-  const note = el('span', 'mode__note', 'CPU戦で、フェイズの切り替わりなどの演出を表示せずに進めます')
-  note.id = 'cpu-option-note'
-  option.append(box, el('span', '', '演出を表示しない'), note)
-  body.append(option)
   body.append(...[].concat(refuse(btn('CPUと対戦する', () => { if (!noDeck()) go('duel') }, 'mode__go'), noDeck(), 'refusal-cpu')))
   n.append(body)
   return n
@@ -1332,6 +1330,35 @@ function passwordModal() {
   return back
 }
 
+// ---------- 設定の窓（お知らせ・パスワードの窓と同じ、画面の中に重ねる窓） ----------
+function settingsModal() {
+  const close = () => { set({ settingsOpen: false }); queueMicrotask(() => document.querySelector('.topbar__settings')?.focus()) }
+  const back = el('div', 'modal')
+  back.addEventListener('click', (e) => { if (e.target === back) close() })
+  const box = el('section', 'panel modal__box'); box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', '設定')
+  const head = el('div', 'panel__head')
+  const x = btn('×', close, 'icon-button'); x.setAttribute('aria-label', '閉じる')
+  head.append(el('h2', 'panel__title', '設定'), x)
+  const body = el('div', 'modal__body settings')
+  // 切り替えたら、すぐ保存する。保存のボタンは置かない
+  const option = el('label', 'settings__option')
+  const check = document.createElement('input')
+  check.type = 'checkbox'
+  check.checked = state.skipAnimations
+  check.setAttribute('aria-describedby', 'setting-skip-note')
+  check.addEventListener('change', () => { state.skipAnimations = check.checked })
+  const note = el('span', 'mode__note', 'CPU戦で、フェイズの切り替わりなどの演出を表示せずに進めます')
+  note.id = 'setting-skip-note'
+  option.append(check, el('span', '', '演出を表示しない'), note)
+  body.append(option, el('p', 'mode__note settings__saved', '切り替えると、すぐ保存されます。別の端末でログインしても同じ設定になります'))
+  const buttons = el('div', 'modal__buttons')
+  buttons.append(el('span', 'modal__spacer'), btn('閉じる', close))
+  box.append(head, body, buttons)
+  back.append(box)
+  queueMicrotask(() => check.focus())
+  return back
+}
+
 function render() {
   const app = document.getElementById('app')
   const lobby = el('main', 'lobby')
@@ -1352,6 +1379,7 @@ function render() {
   if (state.deckSheet) { const back = el('div', 'phone-only sheet-backdrop'); back.addEventListener('click', () => set({ deckSheet: false, menu: undefined })); lobby.append(back) }
   if (state.newsView) lobby.append(newsModal())
   if (state.joining) lobby.append(passwordModal())
+  if (state.settingsOpen && state.standing === 'ログインあり') lobby.append(settingsModal())
   app.replaceChildren(lobby)
   if (state.toast) app.append(el('div', 'toast', state.toast))
   renderSwitch()
@@ -1375,6 +1403,11 @@ function renderSwitch() {
 
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.newsView) set({ newsView: undefined }) })
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.joining) set({ joining: undefined }) })
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !state.settingsOpen) return
+  set({ settingsOpen: false })
+  document.querySelector('.topbar__settings')?.focus()
+})
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.deckSheet && !state.newsView && !state.joining) set({ deckSheet: false, menu: undefined }) })
 document.addEventListener('click', (e) => { if (state.menu && !e.target.closest('.menu') && !e.target.closest('.deckrow__menu')) set({ menu: undefined }) })
 render()

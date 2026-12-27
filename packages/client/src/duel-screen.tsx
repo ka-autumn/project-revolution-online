@@ -120,12 +120,13 @@ export interface DuelScreenProps {
   readonly sheet?: DuelSheet | undefined
   /** 行き先を選んでいる間の低い詳細の帯（スマートフォン）の材料。 */
   readonly peek?: PeekProps | undefined
-  /** 演出・決着の層、見る一覧、選ぶ一覧、確認の問い。それぞれ、開いた単位ごとに別の `key` を付けて渡す。 */
+  /** 演出・決着の層、設定の窓、見る一覧、選ぶ一覧、確認の問い。それぞれ、開いた単位ごとに別の `key` を付けて渡す。 */
   readonly overlay?: ComponentChild
+  readonly settingsWindow?: ComponentChild
   readonly viewingPile?: ComponentChild
   readonly choosePicker?: ComponentChild
   readonly dialog?: ComponentChild
-  /** 見る一覧・選ぶ一覧・確認の問いの、開いた単位を見分ける元。表示されている層だけを、DOM の並びと同じ順に並べる。 */
+  /** 設定の窓・見る一覧・選ぶ一覧・確認の問いの、開いた単位を見分ける元。表示されている層だけを、DOM の並びと同じ順に並べる。 */
   readonly layerSources: readonly object[]
   /** 表側が見えているカードすべて（`view-model.ts` の `visibleCardViewsIn`）。詳細の取得元に使う。 */
   readonly cardsById: ReadonlyMap<CardId, CardView>
@@ -501,6 +502,7 @@ export function DuelScreen(props: DuelScreenProps) {
         )}
         {props.act !== undefined && <ActFlights key="act" shown={props.act} view={view} />}
         {props.overlay}
+        {props.settingsWindow}
         {props.viewingPile}
         {props.choosePicker}
         {props.dialog}

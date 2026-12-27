@@ -94,7 +94,7 @@ import {
   shareRowsOf,
 } from './recipe.js'
 import type { BoardPicking } from './board-picking.js'
-import { ActionsPanel, ChoicePanel, LeaveButton, Line, ModeSwitch, PickPanel, WaitingForOverlayPanel } from './duel-controls.js'
+import { ActionsPanel, ChoicePanel, LeaveRow, Line, ModeSwitch, PickPanel, WaitingForOverlayPanel } from './duel-controls.js'
 import { AreaSheet, AskDialog, TargetSheet } from './duel-dialogs.js'
 import type { AskHandlers } from './duel-dialogs.js'
 import { DuelOverlay } from './duel-overlay.js'
@@ -124,6 +124,7 @@ import { NO_TIMELINE, animationAt, awaitChoice, isInBattle, latestBoardOf, recei
 import type { AnimationFrame, AnimationTimeline } from './animation-clock.js'
 import { isWaitingForOpponent, showsThinking, thinkingShowsAt, waitingSinceAfter } from './opponent-thinking.js'
 import { closedByCancel, escapeTopLayer, focusBefore, identityOf, settleFocus, settleFocusAfterSkip } from './dialog-focus.js'
+import { focusFirstPressable } from './board-keyboard.js'
 import { PHONE_WIDTH_QUERY, initialPhone, isPhoneWidth, reducePhone, returnedToPhone, settlePhone, takePending, takeScroll } from './phone.js'
 import type { PhoneControl, PhonePending, PhoneScroll, PhoneState } from './phone.js'
 import { createNoticesFeed } from './notices-view.js'
@@ -156,6 +157,7 @@ import type { ComponentChild } from 'preact'
 import { AwaitingScreen } from './awaiting-screen.js'
 import { LobbyScreen } from './lobby-screen.js'
 import type { ChosenRules, LobbyScreenProps } from './lobby-screen.js'
+import { DuelSettingsWindow, type LobbySettingsControl, type SettingsControl } from './settings-window.js'
 import { NamingScreen } from './naming-screen.js'
 import type { NamingScreenProps } from './naming-screen.js'
 import { StatusLine } from './status-line.js'
@@ -342,6 +344,10 @@ interface DuelInteraction {
   readonly onPickerPick: (index: number | undefined) => void
   /** 答えて（選ばない・これに決める・戻る・取り消す）次の状況に移る。選びかけを捨てる。 */
   readonly onPickerAnswered: () => void
+  /** 「設定」のボタンと設定の窓（ADR-0087）。繋がっていて、決着が届いておらず、表示する項目がある時だけ渡す。 */
+  readonly settings: SettingsControl | undefined
+  /** 開いている設定の窓の、開いた単位を見分ける元。開いていなければ `undefined`。 */
+  readonly settingsOpened: object | undefined
   /** N 枚をまとめて選ぶ一覧（ADR-0052）で、印を付けているカード。 */
   readonly seriesMarks: readonly CardId[]
   /** 印を付けた残りを、続きの選択で人の操作なしに送っている間か。 */
@@ -433,13 +439,8 @@ interface Lobby {
   readonly onJoin: (code: RoomCode) => void
   /** 部屋を出てロビーに戻る。断るのはサーバである（`server` の `room.ts` の `canLeave`）。 */
   readonly onLeave: () => void
-  /**
-   * 保存を頼んで、返事を待っている画面の好み（ADR-0083）。待っていなければ `undefined`。返事（`画面の好み`）か
-   * 断り（`行えなかった`）が届いたら捨てる。
-   */
-  readonly preferencesSaving: ScreenPreferences | undefined
-  /** CPU戦の「演出を表示しない」を切り替えた。すぐ保存を頼む。 */
-  readonly onSkipAnimations: (skip: boolean) => void
+  /** 設定の窓（ADR-0087）。表示する項目が 1 つも無ければ `undefined`。 */
+  readonly settings: LobbySettingsControl | undefined
 }
 
 /**
@@ -764,15 +765,7 @@ function lobbyPropsOf(session: Session, link: Link, lobby: Lobby, building: Deck
       waiting: builder.waiting.kind !== '無し',
       phone,
       notices: { state: lobby.notices, pending: lobby.noticesPending, send: lobby.onNotices },
-      // 画面の好みが届くまでは表示しない（ログインの無い立て方と古いサーバからは届かない、ADR-0083）。返事を
-      // 待っている間は、頼んだ値で表示する。断られたら頼んだ値を捨てるので、届いている値に戻る。
-      skipAnimations:
-        session.screenPreferences === undefined
-          ? undefined
-          : {
-              checked: (lobby.preferencesSaving ?? session.screenPreferences).skipAnimations,
-              waiting: lobby.preferencesSaving !== undefined,
-            },
+      settings: lobby.settings,
     },
     handlers: {
       onCreate: lobby.onCreate,
@@ -787,7 +780,6 @@ function lobbyPropsOf(session: Session, link: Link, lobby: Lobby, building: Deck
       onRoomTab: lobby.onRoomTab,
       onRoomQuery: lobby.onRoomQuery,
       onRoomPage: lobby.onRoomPage,
-      onSkipAnimations: lobby.onSkipAnimations,
       ...(building.onBuild === undefined ? {} : { onBuild: building.onBuild }),
       // 「…」のメニューは、デッキ一覧の各デッキの操作と同じもの（ADR-0029）。組めない立て方では表示しない。
       ...(building.onBuild === undefined
@@ -858,11 +850,12 @@ function animationsSkippable(session: Session): boolean {
 }
 
 /**
- * 演出を表示しないデュエルか。CPU とのデュエルで、ロビーの「演出を表示しない」を有効にしている時（ADR-0083）。
- * 画面の好みが届く前は、既定の「表示する」で扱う。
+ * 演出を表示しないデュエルか。CPU とのデュエルで、設定の「演出を表示しない」を有効にしている時（ADR-0083）。
+ * 画面の好みが届く前は、既定の「表示する」で扱う。`saving` は保存を頼んで返事を待っている値で、あればこちらを
+ * 使う。対戦中に切り替えた後の盤面は、保存への返事より先に届くことがある。
  */
-function animationsHidden(session: Session): boolean {
-  return animationsSkippable(session) && screenPreferencesOf(session).skipAnimations
+function animationsHidden(session: Session, saving: ScreenPreferences | undefined): boolean {
+  return animationsSkippable(session) && (saving ?? screenPreferencesOf(session)).skipAnimations
 }
 
 /**
@@ -1190,8 +1183,16 @@ function duelOf(
   // 決着した後のボタンは、左の列ではなく決着の帯の下（画面の中央下部）に表示する（`DuelOverlay`、
   // ADR-0027）。両方に表示すると、同じ名前のボタンが 2 つ並び、読み上げで区別がつかない。
   const leavesAfterResult = connected && board.result !== undefined
-  if (connected && board.result === undefined && (stage.opponent.kind === 'CPU' || !stage.opponentConnected)) {
-    controls.push(h(LeaveButton, { key: 'leave', label: 'やめてロビーに戻る', onLeave: lobby.onLeave, afterPress: closeSheetAfterPress }))
+  const leaves = connected && board.result === undefined && (stage.opponent.kind === 'CPU' || !stage.opponentConnected)
+  // 「設定」のボタンは、部屋を出るボタンが無い場面でも同じ位置に表示する（ADR-0087）。
+  if (leaves || duel.settings !== undefined) {
+    controls.push(
+      h(LeaveRow, {
+        key: 'leave',
+        leave: leaves ? { label: 'やめてロビーに戻る', onLeave: lobby.onLeave, afterPress: closeSheetAfterPress } : undefined,
+        onOpenSettings: duel.settings?.onOpen,
+      }),
+    )
   }
 
   // 選びかけの番号が、いま一覧に並んでいる候補に無ければ、選んでいない扱いにする。前の選択の
@@ -1458,6 +1459,12 @@ function duelOf(
           })
         : undefined
 
+  // 設定の窓（ADR-0087）。見る一覧と同じ扱いの層で、この後に届く一覧や確認は上に重なる。
+  const settingsWindow: ComponentChild =
+    duel.settings === undefined || duel.settingsOpened === undefined
+      ? undefined
+      : h(DuelSettingsWindow, { key: keyOf('settings', duel.settingsOpened), settings: duel.settings })
+
   // 捨札・リムーブの中身を見る一覧（ADR-0027）。押す前に選んでいる（`duel.viewingPile`）ものだけ表示する。
   // スマートフォンでは、エネルギー・スマッシュの中身もこの一覧で見る。コストの選択中は、その一覧が
   // 払うカードを選ぶ一覧になる（ADR-0034）。払う一覧は、払い終えるまで開いたままにする（`pay-list.ts`）。
@@ -1523,14 +1530,16 @@ function duelOf(
           })
         })()
   // 開くたびに別の一覧として扱う。盤面が届いて枚数が変更されても、同じ一覧の描き直しである。
-  // 層の並びは、一覧・選ぶ一覧・確認の問いの順（DOM の並びと同じ）。
+  // 層の並びは、設定の窓・一覧・選ぶ一覧・確認の問いの順（DOM の並びと同じ）。
+  if (settingsWindow !== undefined && duel.settingsOpened !== undefined) layerSources.push(duel.settingsOpened)
   if (viewingPile !== undefined && duel.viewingPile !== undefined) layerSources.push(duel.viewingPile)
   if (choosePicker !== undefined && liveChoice !== undefined) layerSources.push(liveChoice)
   if (dialog !== undefined && dialogSource !== undefined) layerSources.push(dialogSource)
 
-  // スマートフォンで確認・選ぶシートや一覧、決着が表示されている間は、ログ・行える手のシートは開かない（重ねない）。
-  // シートの状態も捨てる。層が閉じても表示し直さない（状態の捨て方は `phone.ts`）。
-  const layered = viewingPile !== undefined || choosePicker !== undefined || dialog !== undefined || boardData.result !== undefined
+  // スマートフォンで確認・選ぶシートや一覧、設定の窓、決着が表示されている間は、ログ・行える手のシートは開かない
+  // （重ねない）。シートの状態も捨てる。層が閉じても表示し直さない（状態の捨て方は `phone.ts`）。
+  const layered =
+    settingsWindow !== undefined || viewingPile !== undefined || choosePicker !== undefined || dialog !== undefined || boardData.result !== undefined
   if (layered && phone?.state.duelSheet !== undefined) phone.settle({ kind: '対戦の層が開いた' })
   // 演出の間は、行える手のシートも開かない。操作ログのシートは、見るだけなので開ける。
   const sheet =
@@ -1589,6 +1598,7 @@ function duelOf(
         peek,
         onOpenPile: duel.onOpenPile,
         overlay: overlayNode,
+        settingsWindow,
         viewingPile,
         choosePicker,
         dialog,
@@ -1670,8 +1680,18 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   let chosenDeck: DeckId | undefined
   /** ロビーで選んでいる、CPU の席に座らせるデッキ（#195）。`chosenDeck` と同じ扱い。 */
   let chosenCpuDeck: DeckId | undefined
-  /** 保存を頼んで返事を待っている画面の好み（ADR-0083、`Lobby` の `preferencesSaving`）。 */
+  /**
+   * 保存を頼んで、返事を待っている画面の好み（ADR-0083）。待っていなければ `undefined`。返事（`画面の好み`）か
+   * 断り（`行えなかった`）が届いたら捨てる。
+   */
   let preferencesSaving: ScreenPreferences | undefined
+  /** ロビーで設定の窓を開いているか（ADR-0087）。 */
+  let lobbySettingsOpen = false
+  /**
+   * 対戦画面で開いている設定の窓の、開いた単位を見分ける元。開いていなければ `undefined`。開くたびに別の値にして、
+   * ダイアログの層の決まり（`dialog-focus.ts`）に、別の窓であることを伝える。
+   */
+  let duelSettingsOpened: object | undefined
   /**
    * ロビーで選んでいる、作る部屋のルール（ADR-0021）。まだ選んでいなければ `undefined`。
    *
@@ -1888,6 +1908,8 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       logOpen = next
       redraw()
     },
+    settings: duelSettingsControl(),
+    settingsOpened: duelSettingsOpened,
     viewingPile,
     onOpenPile: (player, zone) => {
       viewingPile = { player, zone }
@@ -2484,6 +2506,8 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
     const shown = stage.kind === 'ロビー' && lobbyIsShown(session, link, builder)
     // ロビーを出した時に取りに行き、離れたら捨てる。描き直しのたびに呼んでよい（変わった時だけ動く）。
     noticesFeed.settle(shown)
+    // 設定の窓は、ロビーを離れるか、表示する項目が無くなったら閉じる。戻った時に開いたままにしない。
+    if (!shown || session.screenPreferences === undefined) lobbySettingsOpen = false
     if (stage.kind !== 'ロビー' || !shown) {
       lobbyMenu = undefined
       return
@@ -2557,6 +2581,8 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
    */
   const settleDuelView = (animation: AnimationFrame): void => {
     const stage = session.stage
+    // 設定の窓は、対戦画面を離れた時と、繋がりが切れた時に、何も送らずに閉じる。戻った時に開いたままにしない（ADR-0087）。
+    if (stage.kind !== '打っている' || link.kind !== '繋がっている' || session.screenPreferences === undefined) duelSettingsOpened = undefined
     if (stage.kind !== '打っている' || stage.board === undefined) return
     if (payDeferred && animation.caughtUp) {
       payDeferred = false
@@ -2668,15 +2694,77 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       pendingRoom = undefined
       connection.send({ kind: 'ロビーに戻る' })
     },
-    preferencesSaving,
-    onSkipAnimations: (skip) => {
-      // 返事を待っている間は、押せない状態で表示している（`lobby-screen.tsx`）。重ねて送らない。
-      if (preferencesSaving !== undefined) return
-      preferencesSaving = { ...screenPreferencesOf(session), skipAnimations: skip }
-      connection.send({ kind: '画面の好みを保存する', preferences: preferencesSaving })
-      redraw()
-    },
+    settings: lobbySettingsControl(),
   })
+
+  /** 設定の窓の項目（ADR-0087）。ロビーと対戦画面で同じもの。画面の好みが届くまでは `undefined`。 */
+  const settingsItems = (): Pick<SettingsControl, 'skipAnimations' | 'onSkipAnimations'> | undefined => {
+    if (session.screenPreferences === undefined) return undefined
+    return {
+      // 返事を待っている間は、頼んだ値で表示する。断られたら頼んだ値を捨てるので、届いている値に戻る。
+      skipAnimations: {
+        checked: (preferencesSaving ?? session.screenPreferences).skipAnimations,
+        waiting: preferencesSaving !== undefined,
+      },
+      onSkipAnimations: (skip) => {
+        // 返事を待っている間は、押せない状態で表示している（`settings-window.tsx`）。重ねて送らない。
+        if (preferencesSaving !== undefined) return
+        preferencesSaving = { ...screenPreferencesOf(session), skipAnimations: skip }
+        connection.send({ kind: '画面の好みを保存する', preferences: preferencesSaving })
+        redraw()
+      },
+    }
+  }
+
+  /** ロビーの設定の窓の状態とメソッド（ADR-0087）。 */
+  const lobbySettingsControl = (): LobbySettingsControl | undefined => {
+    const items = settingsItems()
+    if (items === undefined) return undefined
+
+    return {
+      ...items,
+      open: lobbySettingsOpen,
+      onOpen: () => {
+        lobbySettingsOpen = true
+        redraw()
+      },
+      onClose: () => {
+        lobbySettingsOpen = false
+        redraw()
+      },
+    }
+  }
+
+  /** 対戦画面の設定の窓のメソッド（ADR-0087）。繋がっていて、決着が届いていない間だけ渡す。 */
+  const duelSettingsControl = (): SettingsControl | undefined => {
+    const items = settingsItems()
+    if (items === undefined || link.kind !== '繋がっている') return undefined
+    // 決着の帯は設定の窓より手前に重なるので、決着の後に開くと、帯の奥に表示されて「ロビーに戻る」が押せなく
+    // なる。表示している盤面ではなく届いた盤面を参照するのは、最後の演出の間に開いた窓も、帯が表示された時に
+    // 奥へ隠れるため。
+    if (session.stage.kind === '打っている' && session.stage.board?.result !== undefined) return undefined
+
+    return {
+      ...items,
+      onOpen: () => {
+        duelSettingsOpened = {}
+        redraw()
+      },
+      onClose: () => {
+        closedByCancel()
+        duelSettingsOpened = undefined
+        redraw()
+        // いつも「設定」のボタンへフォーカスを戻す。ボタンのモードとマウスの操作では、ダイアログの層の決まり
+        // （`dialog-focus.ts`）がフォーカスを戻さないため。
+        const button = root.querySelector<HTMLElement>('.duel .leave__settings')
+        button?.focus({ preventScroll: true })
+        // スマートフォンの幅では、ボタンは捨てた「行える手」のシートの中にあり、表示されていないので `focus()` を
+        // 受け付けない。もとが無くなっていた時と同じく、押せるものの先頭へ移す。
+        const duel = root.querySelector<HTMLElement>('.duel')
+        if (duel !== null && document.activeElement !== button) focusFirstPressable(duel)
+      },
+    }
+  }
 
   /**
    * 描き直す。組み立てられなくても、白い画面にしない。
@@ -2850,7 +2938,9 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       if (message.kind === '盤面' || message.kind === '選んでほしい' || message.kind === '席についた') selection = {}
       // 「見る」「選ぶ」の状態は、席についた時点（入り直しを含む）で前の対局のものを持ち越さない。
       // 席は覚えているだけの値なので、次の対局で入れ替わると別の置き場を指してしまう（#207）。
+      // 設定の窓も、次の対局には持ち越さない。
       if (message.kind === '席についた') {
+        duelSettingsOpened = undefined
         viewingPile = undefined
         pickerPicked = undefined
         listShown = undefined
@@ -2871,7 +2961,9 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       const queuedAnswer = series.answer
       // 決着したら、どちらの状態も残さない。決着後は答えることも束を開くこともできる意味が
       // 無くなる（ADR-0010）うえ、次の対局に持ち越させないための重ねの備えでもある。
+      // 開いていた設定の窓も、見る一覧と同じく閉じる（ADR-0087）。
       if (message.kind === '盤面' && message.perspective.result !== undefined) {
+        duelSettingsOpened = undefined
         viewingPile = undefined
         pickerPicked = undefined
         listShown = undefined
@@ -2938,9 +3030,10 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
         answeredAside = false
         // 演出を表示しない設定なら、届いた盤面の演出をそのまま飛ばす。飛ばした時と同じ扱いにして、表示しない時に
         // だけ通る道を作らない（ADR-0083）。
-        if (animationsHidden(session)) timeline = skipAnimations(timeline, now)
+        const hidden = animationsHidden(session, preferencesSaving)
+        if (hidden) timeline = skipAnimations(timeline, now)
         // 打ち切った時は、拡大をやめる・拡大に戻る画面の側の切り替えも、動かさずに済ませる。
-        if (atOnce || animationsHidden(session)) battleMotion.settle()
+        if (atOnce || hidden) battleMotion.settle()
       }
       // 相手を待ち始めた時刻を更新する。待ち続けている間に届いた盤面では、数え直さない（`waitingSinceAfter`）。
       const waitingStage = session.stage
@@ -3016,6 +3109,12 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
     // お知らせの窓は、手が窓の外（`body` など）にあっても閉じる。
     if (noticesFeed.state().window !== undefined) {
       noticesFeed.send({ kind: '閉じる' })
+      redraw()
+      return
+    }
+    // 設定の窓も、お知らせの窓と同じく閉じる。
+    if (lobbySettingsOpen) {
+      lobbySettingsOpen = false
       redraw()
       return
     }

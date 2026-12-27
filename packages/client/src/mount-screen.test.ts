@@ -2,6 +2,7 @@
 import { NOT_SIGNED_IN } from '@revolution/engine'
 import type { ToClient } from '@revolution/engine'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { delayBeforeAttempt } from './connection.js'
 import { mount } from './index.js'
 import { settlePhoneScroll } from './phone-scroll.js'
 import { focusBefore } from './dialog-focus.js'
@@ -61,6 +62,8 @@ beforeEach(() => {
 afterEach(() => {
   close?.()
   close = undefined
+  // 偽のタイマーを使ったテストが途中で失敗しても、後のテストは本物のタイマーで走らせる。
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   vi.mocked(settlePhoneScroll).mockClear()
@@ -445,29 +448,73 @@ describe('スマートフォンで、選ぶのを待たれている間に表向�
   })
 })
 
-describe('ロビーの「演出を表示しない」（ADR-0083）', () => {
-  const checkbox = (): HTMLInputElement | null => root.querySelector<HTMLInputElement>('.lobby__cpu-option input')
+describe('ロビーの設定の窓（ADR-0083、ADR-0087）', () => {
+  const settingsButton = (): HTMLButtonElement | null => root.querySelector<HTMLButtonElement>('.topbar__settings')
+  const settingsWindow = (): HTMLElement | null => root.querySelector<HTMLElement>('.lobby__settings-window')
+  const checkbox = (): HTMLInputElement | null => root.querySelector<HTMLInputElement>('.lobby__settings-window input[type="checkbox"]')
   const savedPreferences = (send: { readonly mock: { readonly calls: readonly (readonly unknown[])[] } }): unknown[] =>
     send.mock.calls.map(([data]) => JSON.parse(String(data)) as { readonly kind: string }).filter((each) => each.kind === '画面の好みを保存する')
+  const skipping = (skip: boolean) => ({ kind: '画面の好み', preferences: { skipAnimations: skip } })
+  /** 画面の好みが届いたロビーで、設定の窓を開く。 */
+  const openWindow = (skip = false): FakeSocket => {
+    const socket = startWith(skipping(skip), ...lobbyMessages)
+    settingsButton()!.click()
+    return socket
+  }
 
-  it('画面の好みが届くまでは、チェックを表示しない', () => {
+  it('画面の好みが届くまでは、「設定」のボタンを表示しない', () => {
     startWith(...lobbyMessages)
 
-    expect(checkbox()).toBeNull()
+    expect(settingsButton()).toBeNull()
   })
 
-  it('届いたら、CPU戦の欄の「CPUと対戦する」のすぐ上に、届いた値で表示する。対人戦の欄には表示しない', () => {
-    startWith({ kind: '画面の好み', preferences: { skipAnimations: true } }, ...lobbyMessages)
+  it('届いたら、上の帯の自分の表示名の左に「設定」のボタンを表示し、CPU戦の欄にチェックを表示しない', () => {
+    startWith(skipping(true), ...lobbyMessages)
+
+    expect(settingsButton()!.textContent).toBe('⚙ 設定')
+    expect(settingsButton()!.nextElementSibling?.className).toBe('lobby__me')
+    expect(root.querySelector('.lobby__mode--cpu input[type="checkbox"]')).toBeNull()
+    expect(settingsWindow()).toBeNull()
+  })
+
+  it('ボタンを押すと窓が開き、届いた値のチェックと説明、注記、「閉じる」を表示して、チェックに手を置く', async () => {
+    openWindow(true)
 
     expect(checkbox()?.checked).toBe(true)
-    expect(checkbox()!.closest('.lobby__mode--cpu')).not.toBeNull()
-    expect(root.querySelector('.lobby__mode--human .lobby__cpu-option')).toBeNull()
-    expect(checkbox()!.closest('label')!.nextElementSibling?.textContent).toContain('CPUと対戦する')
+    expect(checkbox()!.closest('label')!.textContent).toContain('演出を表示しない')
     expect(root.querySelector(`#${checkbox()!.getAttribute('aria-describedby')}`)?.textContent).toBe('CPU戦で、フェイズの切り替わりなどの演出を表示せずに進めます')
+    expect(find('.settings__saved').textContent).toBe('切り替えると、すぐ保存されます。別の端末でログインしても同じ設定になります')
+    expect(settingsWindow()!.getAttribute('role')).toBe('dialog')
+    expect(settingsWindow()!.textContent).toContain('閉じる')
+    await vi.waitFor(() => expect(document.activeElement).toBe(checkbox()))
+  })
+
+  it('開いている間は、窓の外を操作できない', () => {
+    openWindow()
+
+    expect(find('.topbar').hasAttribute('inert')).toBe(true)
+    expect(find('.lobby__columns').hasAttribute('inert')).toBe(true)
+  })
+
+  it.each([
+    ['×', () => find('.lobby__settings-window [aria-label="閉じる"]').click()],
+    ['「閉じる」', () => pressByText('.lobby__settings-window button', '閉じる')],
+    ['窓の外', () => find('.lobby__settings-layer').click()],
+    ['Escape', () => find('.lobby__settings-window').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))],
+    ['画面全体で受けた Escape', () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))],
+  ])('%s で閉じ、手を「設定」のボタンへ戻す', async (_, close) => {
+    openWindow()
+    await vi.waitFor(() => expect(document.activeElement).toBe(checkbox()))
+
+    close()
+
+    expect(settingsWindow()).toBeNull()
+    expect(find('.lobby__columns').hasAttribute('inert')).toBe(false)
+    await vi.waitFor(() => expect(document.activeElement).toBe(settingsButton()))
   })
 
   it('切り替えるとすぐ保存を頼み、返事が届くまでは押せない状態にし、返事の値で表示する', () => {
-    const socket = startWith({ kind: '画面の好み', preferences: { skipAnimations: false } }, ...lobbyMessages)
+    const socket = openWindow()
     const send = vi.spyOn(socket, 'send')
 
     checkbox()!.click()
@@ -487,7 +534,7 @@ describe('ロビーの「演出を表示しない」（ADR-0083）', () => {
   })
 
   it('断られたら、チェックを元の値に戻す', () => {
-    const socket = startWith({ kind: '画面の好み', preferences: { skipAnimations: false } }, ...lobbyMessages)
+    const socket = openWindow()
 
     checkbox()!.click()
     expect(checkbox()!.checked).toBe(true)
@@ -496,5 +543,21 @@ describe('ロビーの「演出を表示しない」（ADR-0083）', () => {
 
     expect(checkbox()!.checked).toBe(false)
     expect(checkbox()!.hasAttribute('aria-disabled')).toBe(false)
+  })
+
+  it('繋がりが切れたら窓を閉じ、繋ぎ直しても開いたままにしない', async () => {
+    vi.useFakeTimers()
+    const socket = openWindow()
+
+    socket.dispatchEvent(new Event('close'))
+    expect(settingsWindow()).toBeNull()
+
+    await vi.advanceTimersByTimeAsync(delayBeforeAttempt(1))
+    const reconnected = FakeSocket.latest!
+    reconnected.opened()
+    for (const message of [skipping(false), ...lobbyMessages]) reconnected.receive(message as ToClient)
+
+    expect(settingsButton()).not.toBeNull()
+    expect(settingsWindow()).toBeNull()
   })
 })

@@ -2,9 +2,10 @@ import type { ChoiceAnswer, LegalAction } from '@revolution/engine'
 import type { ComponentChildren } from 'preact'
 
 import type { ActionView, ChoiceView, PickView } from './input-model.js'
+import { SettingsButton } from './settings-window.js'
 
 /*
- * 対戦画面の操作パネル（行える手・選ぶところ・演出を待つ表示・ロビーに戻るボタン、ADR-0027・ADR-0078）。
+ * 対戦画面の操作パネル（行える手・選ぶところ・演出を待つ表示・ロビーに戻るボタンと「設定」のボタン、ADR-0027・ADR-0078）。
  * 何を表示するかは `index.ts` が届いた状況から決定していて、ここは並べるだけである（#14）。
  */
 
@@ -197,15 +198,18 @@ export function WaitingForOverlayPanel({ mode }: { readonly mode: ComponentChild
   )
 }
 
-/** ロビーに戻るボタン。 */
-export function LeaveButton({ label, onLeave, afterPress }: {
-  readonly label: string
-  readonly onLeave: () => void
-  readonly afterPress?: (() => void) | undefined
+/**
+ * 部屋を出るボタンと「設定」のボタンの行。どちらも片方だけのことがあり、「設定」は部屋を出るボタンが無くても同じ
+ * 位置（右端）に置く（ADR-0087）。
+ */
+export function LeaveRow({ leave, onOpenSettings }: {
+  readonly leave?: { readonly label: string; readonly onLeave: () => void; readonly afterPress?: (() => void) | undefined } | undefined
+  readonly onOpenSettings?: (() => void) | undefined
 }) {
   return (
     <div class="leave">
-      <PanelButton label={label} onPress={onLeave} state={{ locked: false, afterPress }} />
+      {leave !== undefined && <PanelButton key="leave" label={leave.label} onPress={leave.onLeave} state={{ locked: false, afterPress: leave.afterPress }} />}
+      {onOpenSettings !== undefined && <SettingsButton key="settings" className="leave__settings" onOpen={onOpenSettings} />}
     </div>
   )
 }

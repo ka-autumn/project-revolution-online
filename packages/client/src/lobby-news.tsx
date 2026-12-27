@@ -1,7 +1,7 @@
 import type { Notice } from '@revolution/notices'
 import { useLayoutEffect, useRef } from 'preact/hooks'
 
-import { SectionPanel } from './lobby-parts.js'
+import { CloseMark, SectionPanel } from './lobby-parts.js'
 import {
   listItemKey,
   newsPanelKindOf,
@@ -203,15 +203,6 @@ export function LobbyNewsPanel({ news, phone, focus }: {
         </ul>
       )}
     </SectionPanel>
-  )
-}
-
-/** 窓の右上の×。 */
-function CloseMark({ onClose }: { readonly onClose: () => void }) {
-  return (
-    <button class="choice__button icon-button" aria-label="閉じる" title="閉じる" onClick={onClose}>
-      ×
-    </button>
   )
 }
 

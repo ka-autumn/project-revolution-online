@@ -371,9 +371,16 @@ body {
 .mock-deck > [hidden] { display: none; }
 
 .controls__leave {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
   padding: 0.6rem 0.9rem;
   border-top: 1px dashed rgb(125 104 72 / 0.3);
 }
+
+/* 「⚙ 設定」は、部屋を出るボタンの行の右端に置く（ADR-0087） */
+.controls__open-settings { margin-left: auto; }
 
 /* カードを選んでいる間の案内文と「カードの選択をやめる」（ADR-0031。案内文は「選択」の言い回し） */
 .actions__none {
@@ -1758,6 +1765,9 @@ body {
 .show-result-lose .result__leave,
 .show-result-draw .result__leave { display: block; }
 
+/* 決着の帯を表示した後は、部屋を出るボタンも「⚙ 設定」も表示しないので、行ごと無くす */
+.duel:is(.show-result, .show-result-lose, .show-result-draw) .controls .controls__leave { display: none; }
+
 .duel .result__leave button {
   padding: 0.75rem 2.6rem;
   border: 2px solid #ffd96b;
@@ -1947,6 +1957,47 @@ body {
 
 /* エリアのシート（スマホでだけ出す。値は下のスマホの並べ方の中） */
 .duel .dialog { display: none; }
+
+/* 「⚙ 設定」で開く窓（ADR-0087）。実装（`.dialog`・`.dialog__box`・`.settings`）と同じクラス名・同じ値。右の列は覆わない */
+.duel .dialog.dialog--設定 {
+  position: fixed;
+  inset: 0 calc(var(--right-column, 18rem) + var(--gap-lg, 0.75rem) * 2) 0 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  background: rgb(60 30 0 / 0.45);
+  backdrop-filter: blur(2px);
+}
+
+.duel .dialog.dialog--設定[hidden] { display: none; }
+
+.duel .dialog__box.duel__settings {
+  width: min(26rem, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 1.2rem 1.4rem;
+  border: 2px solid var(--gold);
+  border-radius: var(--radius, 12px);
+  background: linear-gradient(180deg, #fffdf6, #fff4dc);
+  box-shadow: 0 16px 50px rgb(80 40 0 / 0.4);
+}
+
+.duel .duel__settings .dialog__title {
+  margin: 0 0 0.7rem;
+  color: var(--heading);
+  font-family: var(--heading-font);
+  font-size: 1.15rem;
+}
+
+.duel__settings .settings { display: flex; flex-direction: column; gap: 0.9rem; }
+.duel__settings .settings__option { display: grid; grid-template-columns: auto 1fr; column-gap: 0.45rem; align-items: center; font-size: 0.9rem; font-weight: 700; cursor: pointer; }
+.duel__settings .settings__option input { width: 1.05rem; height: 1.05rem; margin: 0; accent-color: var(--own); }
+.duel__settings .settings__note, .duel__settings .settings__saved { color: var(--ink-dim); font-size: 0.78rem; font-weight: 400; line-height: 1.5; }
+.duel__settings .settings__note { grid-column: 2; }
+.duel__settings .settings__saved { margin: 0; padding-top: 0.6rem; border-top: 1px dashed rgb(220 166 64 / 0.6); }
+.duel__settings .dialog__cancel { display: flex; justify-content: flex-end; margin-top: 0.75rem; }
 
 /*
  * 幅 768px 以下はスマホの並べ方。上から、相手の札・相手の手札・手順の帯・盤面・自分の手札・
@@ -2311,8 +2362,9 @@ body {
   .controls.sheet--開いている .controls__priority,
   .controls.sheet--開いている .phases,
   .controls.sheet--開いている .controls__head,
-  .controls.sheet--開いている .controls__reason,
-  .controls.sheet--開いている .controls__leave { display: revert; }
+  .controls.sheet--開いている .controls__reason { display: revert; }
+  .controls.sheet--開いている .controls__leave { display: flex; }
+  .controls.sheet--開いている .controls__leave button { min-height: 2.75rem; }
   .controls.sheet--開いている .controls__head { display: flex; }
   .controls.sheet--開いている .controls__actions { flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
   .controls.sheet--開いている .controls__list { display: flex; flex-direction: column; gap: 0.4rem; padding: 0 0.5rem 0.6rem; }
@@ -2422,6 +2474,11 @@ body {
   }
 
   .duel .dialog__cancel button { flex: 1; }
+
+  /* 「設定の窓」も、ほかの確認と同じく下からのシートにする */
+  .duel .dialog.dialog--設定 { inset: 0; align-items: flex-end; padding: 0; }
+  .duel .dialog__box.duel__settings { width: 100%; max-height: 85%; padding: 0.6rem 0.8rem calc(0.9rem + env(safe-area-inset-bottom, 0px)); border-width: 2px 0 0; border-radius: 16px 16px 0 0; }
+  .duel__settings .settings__option { min-height: 2.75rem; font-size: 0.95rem; }
 
   /* 一覧（見る・選ぶ）は画面いっぱいに出す。右の列は無いので空けない */
   .picker { inset: 0; padding: 0.5rem; }
@@ -2583,6 +2640,7 @@ body {
       </div>
       <div class="controls__leave">
         <button type="button" class="button--quiet" onclick="location.href = '../lobby/index.html'">やめてロビーに戻る</button>
+        <button type="button" class="button--quiet controls__open-settings" id="settings-open" aria-haspopup="dialog">⚙ 設定</button>
       </div>
     </section>
 
@@ -2701,6 +2759,22 @@ body {
     </div>
     <div class="result__leave">
       <button type="button" onclick="location.href = '../lobby/index.html'">ロビーに戻る</button>
+    </div>
+  </div>
+
+  <!-- 「⚙ 設定」で開く窓（ADR-0087）。中身はロビーの設定の窓と同じ。一覧より奥に重ねるので、一覧より前に置く -->
+  <div class="dialog dialog--設定" id="settings-dialog" hidden>
+    <div class="dialog__box duel__settings" role="dialog" aria-modal="true" aria-labelledby="duel-settings-title" tabindex="-1">
+      <h2 class="dialog__title" id="duel-settings-title">設定</h2>
+      <div class="settings">
+        <label class="settings__option">
+          <input type="checkbox" id="settings-skip" aria-describedby="settings-skip-note">
+          <span>演出を表示しない</span>
+          <span class="settings__note" id="settings-skip-note">CPU戦で、フェイズの切り替わりなどの演出を表示せずに進めます</span>
+        </label>
+        <p class="settings__saved">切り替えると、すぐ保存されます。別の端末でログインしても同じ設定になります</p>
+      </div>
+      <div class="dialog__cancel"><button type="button" id="settings-close">閉じる</button></div>
     </div>
   </div>
 
@@ -3159,11 +3233,17 @@ board.append(ownStrip)
 
 // 両脇：山札とトラップ（自分は味方エリアの横、相手は敵エリアの横）
 // トラップゾーンに置けるのは 1 枚まで
-board.append(place(deck(48, '見本・紅葉', '相手'), '2 / 1'))
-board.append(place(zone('トラップ', 1, [back()]), '2 / 6'))
-board.append(place(zone('トラップ', 1, [card('見本・底の抜けたバケツ', '自分')]), '4 / 1'))
+const opponentDeck = deck(48, '見本・紅葉', '相手')
+const opponentTrap = zone('トラップ', 1, [back()])
+const ownTrap = zone('トラップ', 1, [card('見本・底の抜けたバケツ', '自分')])
 const ownDeck = deck(50, '見本・機械の少女', '自分')
+board.append(place(opponentDeck, '2 / 1'))
+board.append(place(opponentTrap, '2 / 6'))
+board.append(place(ownTrap, '4 / 1'))
 board.append(place(ownDeck, '4 / 6'))
+// 盤面の区画（実装の data-region）。設定の窓を閉じた後のフォーカス先を、実装と同じ順で探すのに使う
+for (const node of [ownStrip, ownTrap, ownDeck]) node.dataset.region = 'own'
+for (const node of [opponentStrip, opponentDeck, opponentTrap]) node.dataset.region = 'opp'
 
 // 提案：中央エリアの両脇に、バンク（左）と誘発した能力（右）。どちらも両者で共有の、解決を待つ能力
 function waiting(title, items) {
@@ -3972,6 +4052,35 @@ document.querySelector('.choice__back button').addEventListener('click', () => {
   apply()
 })
 
+// 「⚙ 設定」の窓（ADR-0087）。スマホでは、開く時に「行える手」のシートを捨てる。閉じ方は「閉じる」・暗くしたところ・Esc
+const settingsDialog = document.getElementById('settings-dialog')
+// 押せるもののうち、区画の順（自分の手札、自分の側、バトルスペース、相手の側）で先頭のものへ移る。バトルスペースは
+// スクエアが止まる先。無ければ盤面の入れ物（スマホでは入れ物が display: contents なので移らない。実装も同じ）
+function focusFirstPressable() {
+  const pressable = '.card--押せる, .square--置き先, .zone--置き先, .pile--押せる'
+  const firstIn = (holder) => [...document.querySelectorAll(`${holder}, ${holder} *`)].find((node) => node.matches(pressable))
+  const square = [...document.querySelectorAll('#board .square')]
+    .find((node) => node.matches(pressable) || node.querySelector(pressable) !== null)
+  const target = firstIn('#hand-own') ?? firstIn('#board [data-region="own"]') ?? square
+    ?? firstIn('#board [data-region="opp"]') ?? document.querySelector('.duel__center')
+  if (!target.hasAttribute('tabindex')) target.tabIndex = -1
+  target.focus()
+}
+function closeSettings() {
+  if (settingsDialog.hidden) return
+  settingsDialog.hidden = true
+  if (phone.matches) focusFirstPressable()
+  else document.getElementById('settings-open').focus()
+}
+document.getElementById('settings-open').addEventListener('click', () => {
+  closeSheets()
+  settingsDialog.hidden = false
+  document.getElementById('settings-skip').focus()
+})
+document.getElementById('settings-close').addEventListener('click', closeSettings)
+settingsDialog.addEventListener('click', (event) => { if (event.target === settingsDialog) closeSettings() })
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeSettings() })
+
 // 捨札・リムーブの引き出しのつまみ（スマホだけ）。押すと中身の一覧が開く
 function drawer(whose, piles) {
   const node = Object.assign(document.createElement('div'), { className: `phone-only drawer drawer--${whose}` })
@@ -4143,6 +4252,8 @@ function applyDrawing() {
 function apply() {
   for (const box of document.querySelectorAll('.mock-switch input')) duel.classList.toggle(box.dataset.show, box.checked)
   if (wasDrawing === '') applyMany(duel.classList.contains('show-many'))
+  // 決着したら、開いていた設定の窓は閉じる
+  if (duel.matches('.show-result, .show-result-lose, .show-result-draw')) document.getElementById('settings-dialog').hidden = true
   // 決着の行は、選んでいる間だけ件数に含める。
   document.querySelector('#log .panel__title').textContent = `操作ログ（${[...document.querySelectorAll('#log .log__item')].filter((line) => getComputedStyle(line).display !== 'none').length}）`
   applyTurning()

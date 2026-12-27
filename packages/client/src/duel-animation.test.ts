@@ -3,6 +3,7 @@ import type { DuelEvent, LegalAction, Orientation, Player, Progress, ToClient, W
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { arrivalOf, cardFlipped, cardRevealed, decided, facedown, judgmentEnded, judgmentStarted, smashed, withEvents } from './act-test-support.js'
+import { delayBeforeAttempt } from './connection.js'
 import { mount } from './index.js'
 import { emptyBoard, instance, logged, withZone } from './test-support.js'
 import { logLines } from './view-model.js'
@@ -722,6 +723,288 @@ describe('演出を表示しない設定（ADR-0083）', () => {
 
     expect(banners()).toEqual(['スマッシュフェイズ'])
     expect(waiting()).toBe(true)
+  })
+})
+
+describe('対戦画面の設定の窓（ADR-0083、ADR-0087）', () => {
+  const settingsButton = (): HTMLButtonElement | null => root.querySelector<HTMLButtonElement>('.leave__settings')
+  const settingsLayer = (): HTMLElement | null => root.querySelector<HTMLElement>('.duel > .dialog--設定')
+  const checkbox = (): HTMLInputElement => settingsLayer()!.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+  const leaveButtons = (): readonly string[] => [...root.querySelectorAll('.leave button')].map((each) => each.textContent ?? '')
+  const preferences = (skipAnimations: boolean): ToClient => ({ kind: '画面の好み', preferences: { skipAnimations } })
+  const openSettings = (): void => settingsButton()!.click()
+  const closeButton = (): HTMLButtonElement => [...settingsLayer()!.querySelectorAll('button')].find((each) => each.textContent === '閉じる')!
+  const escape = (): void => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  }
+  /** 保存を頼んだメッセージ。 */
+  const saved = (socket: FakeSocket): readonly unknown[] => socket.sent.filter((each) => (each as { kind: string }).kind === '画面の好みを保存する')
+
+  /** 相手が繋がっている人とのデュエル。部屋を出るボタンは表示されない。 */
+  function seatedAgainstHuman(): FakeSocket {
+    close = mount(root, { url: 'ws://localhost:1', signInUrl: 'http://localhost:1/sign-in', participant: 'じぶん' })
+    const socket = FakeSocket.latest!
+    socket.opened()
+    socket.receive(preferences(false))
+    socket.receive({ kind: '席についた', seat: '先攻', room: 'あいことば', opponent: { kind: '人間', name: 'あいて' }, own: 'わたし' })
+    socket.receive(boardMessage(boardOf(OPENING), { animateFrom: OPENING.length }))
+    return socket
+  }
+
+  it('画面の好みが届くまでは、「設定」のボタンを表示しない', () => {
+    const socket = seated()
+
+    expect(settingsButton()).toBeNull()
+    expect(leaveButtons()).toEqual(['やめてロビーに戻る'])
+
+    socket.receive(preferences(false))
+
+    expect(leaveButtons()).toEqual(['やめてロビーに戻る', '⚙ 設定'])
+  })
+
+  it('部屋を出るボタンが無い場面でも、「設定」のボタンを表示する', () => {
+    seatedAgainstHuman()
+
+    expect(leaveButtons()).toEqual(['⚙ 設定'])
+  })
+
+  it('押すと窓を開き、チェックにフォーカスを置いて、ほかの部分を操作できなくする', () => {
+    const socket = seated()
+    socket.receive(preferences(false))
+
+    openSettings()
+
+    expect(settingsLayer()!.querySelector('[role="dialog"]')?.getAttribute('aria-labelledby')).toBe('duel-settings-title')
+    expect(settingsLayer()!.textContent).toContain('CPU戦で、フェイズの切り替わりなどの演出を表示せずに進めます')
+    expect(settingsLayer()!.textContent).toContain('切り替えると、すぐ保存されます。')
+    expect(document.activeElement).toBe(checkbox())
+    expect(root.querySelector<HTMLElement>('.duel__left')!.inert).toBe(true)
+  })
+
+  it.each([
+    ['「閉じる」', () => closeButton().click()],
+    ['Esc', () => escape()],
+    ['窓の外', () => settingsLayer()!.click()],
+  ])('%s で閉じて、「設定」のボタンへフォーカスを戻す', (_, run) => {
+    const socket = seated()
+    socket.receive(preferences(false))
+    openSettings()
+
+    run()
+
+    expect(settingsLayer()).toBeNull()
+    expect(document.activeElement).toBe(settingsButton())
+    expect(root.querySelector<HTMLElement>('.duel__left')!.inert).toBe(false)
+    expect(saved(socket)).toEqual([])
+  })
+
+  it('人とのデュエルでも窓にチェックを表示し、有効にしても演出は流れる', () => {
+    const socket = seatedAgainstHuman()
+    openSettings()
+
+    checkbox().click()
+    socket.receive(TWO_BREAKS)
+
+    expect(saved(socket)).toEqual([{ kind: '画面の好みを保存する', preferences: { skipAnimations: true } }])
+    expect(banners()).toEqual(['スマッシュフェイズ'])
+  })
+
+  it('演出の間に有効にすると、流れている演出はそのままで、次に届いた盤面から演出を表示しない', () => {
+    const socket = seated()
+    socket.receive(preferences(false))
+    socket.receive(TWO_BREAKS)
+    openSettings()
+
+    checkbox().click()
+
+    expect(banners()).toEqual(['スマッシュフェイズ'])
+    expect(waiting()).toBe(true)
+
+    // 保存への返事より先に届いた盤面にも、切り替えた値を使う。
+    const next = boardOf([...OPENING, TO_SMASH, TO_RECOVERY, DAMAGED, moved(at(1, '先攻', 'リカバリーフェイズ'), at(2, '後攻', 'リリースフェイズ'))], 2)
+    socket.receive(boardMessage(next, { phaseBreaks: [], animateFrom: LATEST.log.length }))
+
+    expect(banners()).toEqual([])
+    expect(waiting()).toBe(false)
+    expect(settingsLayer()).not.toBeNull()
+  })
+
+  it('無効に戻すと、その後に届いた盤面の演出を表示する', () => {
+    const socket = seated()
+    socket.receive(preferences(true))
+    openSettings()
+
+    checkbox().click()
+    socket.receive(TWO_BREAKS)
+
+    expect(saved(socket)).toEqual([{ kind: '画面の好みを保存する', preferences: { skipAnimations: false } }])
+    expect(banners()).toEqual(['スマッシュフェイズ'])
+  })
+
+  it('開いている間に選ぶ一覧が届くと、一覧が上に重なり、窓は下で開いたまま残る', () => {
+    const socket = seated({ opening: boardOf(OPENING, 1) })
+    socket.receive(preferences(false))
+    openSettings()
+
+    socket.receive({ kind: '選んでほしい', choice: TARGET_CHOICE })
+
+    const layers = [...root.querySelectorAll<HTMLElement>('.duel > .dialog, .duel > .picker')]
+    expect(layers.map((each) => each.classList.contains('picker'))).toEqual([false, true])
+    expect(layers.map((each) => each.inert)).toEqual([true, false])
+    expect(layers[1]!.contains(document.activeElement)).toBe(true)
+  })
+
+  const WIN: WirePerspective['result'] = { kind: '勝利', winner: '先攻', defeats: [{ player: '後攻', conditions: ['山札'] }] }
+  const decidedAfterLatest = boardMessage({ ...LATEST, result: WIN }, { animateFrom: LATEST.log.length, actions: [] })
+
+  it('決着が届くと窓を閉じ、「設定」のボタンも、ボタンの行も表示しない', () => {
+    const socket = seated()
+    socket.receive(preferences(false))
+    openSettings()
+
+    socket.receive(decidedAfterLatest)
+
+    expect(settingsLayer()).toBeNull()
+    expect(settingsButton()).toBeNull()
+    expect(root.querySelector('.leave')).toBeNull()
+  })
+
+  it('決着が届いた後は、最後の演出が流れている間も、「設定」のボタンを表示しない', () => {
+    const socket = seated()
+    socket.receive(preferences(false))
+
+    socket.receive(boardMessage({ ...LATEST, result: WIN }, { phaseBreaks: [SMASH, RECOVERY], animateFrom: OPENING.length, actions: [] }))
+
+    expect(waiting()).toBe(true)
+    expect(settingsButton()).toBeNull()
+  })
+
+  it('スマートフォンでも、決着が届いた後は、操作パネルに「設定」のボタンが無い', () => {
+    asPhone()
+    const socket = seated()
+    socket.receive(preferences(false))
+    expect(root.querySelector('.panel.controls .leave__settings')).not.toBeNull()
+
+    socket.receive(decidedAfterLatest)
+
+    expect(settingsButton()).toBeNull()
+    expect(root.querySelector('.leave')).toBeNull()
+  })
+
+  it('保存の返事を待つ間はチェックを押せない状態にし、断られたら元の値に戻す', () => {
+    const socket = seated()
+    socket.receive(preferences(false))
+    openSettings()
+
+    checkbox().click()
+
+    expect(checkbox().checked).toBe(true)
+    expect(checkbox().getAttribute('aria-disabled')).toBe('true')
+
+    socket.receive({ kind: '行えなかった', reason: 'ログインしていないと設定を保存できません' })
+
+    expect(checkbox().checked).toBe(false)
+    expect(checkbox().hasAttribute('aria-disabled')).toBe(false)
+  })
+
+  it('演出の間も、PC では「設定」のボタンを押して窓を開ける', () => {
+    const socket = seated()
+    socket.receive(preferences(false))
+    socket.receive(TWO_BREAKS)
+    expect(waiting()).toBe(true)
+
+    openSettings()
+
+    expect(settingsLayer()).not.toBeNull()
+  })
+
+  it('スマートフォンでは、演出が始まると「行える手」のシートを閉じ、開くボタンも表示しないので、「設定」を押せない', () => {
+    asPhone()
+    const socket = seated()
+    socket.receive(preferences(false))
+    root.querySelector<HTMLButtonElement>('.phone-actions-open')!.click()
+    expect(root.querySelector('.phone-sheet--open .leave__settings')).not.toBeNull()
+
+    socket.receive(TWO_BREAKS)
+
+    expect(root.querySelector('.phone-sheet--open')).toBeNull()
+    expect(root.querySelector('.phone-actions-open')).toBeNull()
+  })
+
+  it('盤面で選んでいる間は、「設定」のボタンを Tab の止まる先から外す', () => {
+    const socket = seated({ opening: withHand(boardOf(OPENING)) })
+    socket.receive(preferences(false))
+    expect(settingsButton()!.getAttribute('tabindex')).toBeNull()
+
+    socket.receive({ kind: '選んでほしい', choice: { ...TARGET_CHOICE, mayDecline: false, candidates: [{ kind: '見えている', card: '手の札' }] } })
+
+    expect(root.querySelector('.controls .choice')).not.toBeNull()
+    expect(settingsButton()!.getAttribute('tabindex')).toBe('-1')
+  })
+
+  it('繋がりが切れると何も送らずに閉じ、ボタンも表示しない', () => {
+    const socket = seated()
+    socket.receive(preferences(false))
+    openSettings()
+
+    socket.dispatchEvent(new Event('close'))
+
+    expect(settingsLayer()).toBeNull()
+    expect(settingsButton()).toBeNull()
+    expect(saved(socket)).toEqual([])
+  })
+
+  it('繋ぎ直して盤面が届くと、「設定」のボタンを表示し、切れる前に開いていた窓は開かない', () => {
+    const socket = seated()
+    socket.receive(preferences(false))
+    openSettings()
+    socket.dispatchEvent(new Event('close'))
+
+    advance(delayBeforeAttempt(1))
+    const reconnected = FakeSocket.latest!
+    reconnected.opened()
+    reconnected.receive(preferences(false))
+    reconnected.receive({ kind: '席についた', seat: '先攻', room: 'あいことば', opponent: { kind: 'CPU' }, own: 'わたし' })
+    reconnected.receive(boardMessage(boardOf(OPENING), { animateFrom: OPENING.length }))
+
+    expect(reconnected).not.toBe(socket)
+    expect(settingsButton()).not.toBeNull()
+    expect(settingsLayer()).toBeNull()
+  })
+
+  it('スマートフォンでキーボードから開いて閉じると、隠れた「設定」のボタンではなく、盤面の押せるものの先頭にフォーカスを置く', () => {
+    asPhone()
+    const focus = HTMLElement.prototype.focus
+    // スマートフォンの幅では、シートの外の「設定」のボタンは描画されず（`display: none`）、focus() を受け付けない。
+    // happy-dom はそれを見分けないので、ここで再現する。
+    vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement, options) {
+      if (this.classList.contains('leave__settings') && this.closest('.phone-sheet--open') === null) return
+      focus.call(this, options)
+    })
+    const socket = seated()
+    socket.receive(preferences(false))
+    root.querySelector<HTMLButtonElement>('.phone-actions-open')!.click()
+    settingsButton()!.focus()
+    settingsButton()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    openSettings()
+
+    escape()
+
+    expect(settingsLayer()).toBeNull()
+    expect(document.activeElement).toBe(root.querySelector('.duel__center .pile--押せる') ?? root.querySelector('.duel__center'))
+  })
+
+  it('スマートフォンでは「行える手」のシートの中にあり、押すとシートを捨てて窓を開く', () => {
+    asPhone()
+    const socket = seated()
+    socket.receive(preferences(false))
+    root.querySelector<HTMLButtonElement>('.phone-actions-open')!.click()
+    expect(root.querySelector('.phone-sheet--open .leave__settings')).not.toBeNull()
+
+    openSettings()
+
+    expect(root.querySelector('.phone-sheet--open')).toBeNull()
+    expect(settingsLayer()).not.toBeNull()
   })
 })
 
