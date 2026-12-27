@@ -112,11 +112,16 @@ function passLabel(outcome: PassOutcome | undefined): string {
   }
 }
 
+/**
+ * 手の呼び名。`declinesDetermination` は、「決意」を使用する手と対になっている、使用しないプレイの時に
+ * 渡す（ADR-0087）。同じカードと同じスクエアの呼び名が 2 つ並ぶので、使用しないことを添えて区別する。
+ */
 function labelOf(
   action: LegalAction,
   viewer: Player,
   names: ReadonlyMap<CardId, string>,
   passOutcome: PassOutcome | undefined,
+  declinesDetermination = false,
 ): string {
   switch (action.kind) {
     case '優先権を放棄する':
@@ -132,8 +137,14 @@ function labelOf(
     case 'スマッシュする':
       return `スマッシュする: ${nameOf(names, action.unit)}`
     case 'カードをプレイする': {
-      const where = action.declaration.square === undefined ? '' : `（${squareLabel(viewer, action.declaration.square)}へ）`
-      return `プレイする: ${nameOf(names, action.declaration.card)}${where}`
+      const { card, square, determination } = action.declaration
+      const where = (): string => {
+        if (square === undefined) return ''
+        const destination = squareLabel(viewer, square)
+        if (determination === true) return `（「決意」で${destination}へ）`
+        return declinesDetermination ? `（${destination}へ。「決意」は使用しない）` : `（${destination}へ）`
+      }
+      return `プレイする: ${nameOf(names, card)}${where()}`
     }
     case 'ユニットを移動する':
       return `移動する: ${nameOf(names, action.unit)} → ${squareLabel(viewer, action.destination)}`
@@ -176,22 +187,49 @@ function readableActions(actions: readonly LegalAction[]): readonly LegalAction[
 }
 
 /**
+ * 「決意」を使用する手 `action` と同じカード・同じスクエアを指す、使用しない手（ADR-0087）。
+ * `action` が使用する手でないか、対になる手が届いていなければ `undefined`。
+ */
+function declinedCounterpartOf(action: LegalAction, actions: readonly LegalAction[]): LegalAction | undefined {
+  if (action.kind !== 'カードをプレイする' || action.declaration.determination !== true) return undefined
+  const { card, square } = action.declaration
+
+  return actions.find(
+    (other) =>
+      other.kind === 'カードをプレイする' &&
+      other.declaration.determination !== true &&
+      other.declaration.card === card &&
+      square !== undefined &&
+      sameSquare(other.declaration.square, square),
+  )
+}
+
+/** 「決意」を使用する手と対になっている、使用しない手の集まり。 */
+function declinedCounterpartsIn(actions: readonly LegalAction[]): ReadonlySet<LegalAction> {
+  return new Set(actions.flatMap((action) => declinedCounterpartOf(action, actions) ?? []))
+}
+
+/**
  * 行える手を、押せるボタンの並びにする。
  *
- * 届いた並びのまま並べる。間引かない。どれを行えるかを決定しているのはサーバで、ここが
- * 減らせば行える手が画面から消える（ADR-0010）。外すのは、この画面が読めない種類の手だけである
- * （`readableActions`）。
+ * 届いた並びのまま並べる。どれを行えるかを決定しているのはサーバで、ここが減らせば行える手が
+ * 画面から消える（ADR-0010）。外すのは、この画面が読めない種類の手（`readableActions`）と、
+ * 「決意」の使用を確認しない設定の時の、使用しない手である（ADR-0087）。
  */
 export function actionViews(
   board: WirePerspective,
   actions: readonly LegalAction[],
   passOutcome: PassOutcome | undefined,
+  confirmDetermination = false,
 ): readonly ActionView[] {
   const names = namesIn(board)
+  const readable = readableActions(actions)
+  const declined = declinedCounterpartsIn(readable)
+  const shown = confirmDetermination ? readable : readable.filter((action) => !declined.has(action))
 
-  return readableActions(actions).map((action) => ({
+  return shown.map((action) => ({
     action,
-    label: labelOf(action, board.viewer, names, passOutcome),
+    label: labelOf(action, board.viewer, names, passOutcome, declined.has(action)),
     primary: isPrimaryAction(action),
   }))
 }
@@ -674,6 +712,8 @@ export interface PickableSquare {
 /** 光らせるスクエア 1 つと、そこを押した時に送る手。 */
 export interface DestinationView extends PickableSquare {
   readonly action: LegalAction
+  /** 押した時に手を送らず、「決意」を使用するかを聞く（ADR-0087）。`action` は使用する手である。 */
+  readonly asksDetermination?: true
 }
 
 /**
@@ -850,6 +890,8 @@ export interface PickSelection {
   readonly deck?: boolean | undefined
   /** 聞くダイアログで「行き先を押して行う手」を選び終えた、その手の種類。 */
   readonly aim?: AimKind | undefined
+  /** 「決意」を使用するかを聞いている、押したスクエア（ADR-0087）。 */
+  readonly determinationAt?: Square | undefined
 }
 
 /** 自分のプランゾーンにある、見えているカード。無ければ `undefined`。 */
@@ -894,6 +936,8 @@ function planPlayLabelOf(card: WireCardInstance | undefined): string | undefined
  * 渡すと、その種類の行き先だけが光る。
  *
  * `opponentChoosing` は、サーバが、相手が選んでいると知らせているか（`盤面` の `opponentChoosing`、#134）。
+ *
+ * `confirmDetermination` は、画面の好み「「決意」の使用を確認する」（ADR-0087）。
  */
 export function pickView(
   board: WirePerspective,
@@ -901,8 +945,9 @@ export function pickView(
   selection: PickSelection,
   passOutcome: PassOutcome | undefined,
   opponentChoosing = false,
+  confirmDetermination = false,
 ): PickView {
-  const body = arrange(board, actions, selection, passOutcome)
+  const body = arrange(board, actions, selection, passOutcome, confirmDetermination)
 
   return { ...body, guide: guideOf(body, board, opponentChoosing) }
 }
@@ -934,8 +979,13 @@ function arrange(
   received: readonly LegalAction[],
   selection: PickSelection,
   passOutcome: PassOutcome | undefined,
+  confirmDetermination: boolean,
 ): PickBody {
-  const actions = readableActions(received)
+  // 「決意」を使用する手と使用しない手は、同じ行き先 1 つとして扱う（ADR-0087）。ここから先は使用する手
+  // だけを並べ、使用しない手は、確認する設定の時のダイアログでだけ使う。
+  const readable = readableActions(received)
+  const declined = declinedCounterpartsIn(readable)
+  const actions = readable.filter((action) => !declined.has(action))
   const names = namesIn(board)
   const view = (action: LegalAction): ActionView => ({
     action,
@@ -1025,9 +1075,36 @@ function arrange(
       ...selected,
       destinations: lit.flatMap((action): readonly DestinationView[] => {
         const square = destinationOf(action)
-        return square === undefined ? [] : [{ square, action, label: view(action).label }]
+        if (square === undefined) return []
+        // 押した後に使用するかを聞くので、呼び名に「決意」を含めない。
+        const other = confirmDetermination ? declinedCounterpartOf(action, readable) : undefined
+        return other === undefined
+          ? [{ square, action, label: view(action).label }]
+          : [{ square, action, label: view(other).label, asksDetermination: true }]
       }),
       trapZone: trap === undefined ? undefined : { action: trap, label: view(trap).label },
+    }
+  }
+
+  // 「決意」を使用できるスクエアを押した後。夢でプランゾーンからプレイする時も、そのカードのプレイに
+  // ついて聞くので、見出しはカード名にする。
+  const { determinationAt } = selection
+  if (confirmDetermination && determinationAt !== undefined && picked !== undefined) {
+    const using = aimable.find((action) => sameSquare(destinationOf(action), determinationAt))
+    const other = using === undefined ? undefined : declinedCounterpartOf(using, readable)
+    if (using !== undefined && other !== undefined) {
+      const ask: AskView = {
+        heading: nameOf(names, picked),
+        subject: `${squareLabel(board.viewer, determinationAt)}にプレイ`,
+        lead: '「決意」を使用しますか？',
+        options: [
+          { label: '使用する（中央エリアに残る）', send: using },
+          { label: '使用しない（捨札に置かれる）', send: other },
+        ],
+      }
+      // 押したスクエアは光らせたままにする。光りを消すと、スクエアを押した同じクリックが「押せるもの以外を
+      // 押した」と扱われ（`duel-screen.tsx` の `keepsPicking`）、選択が外れる。
+      return { ...light([using]), ask, sheet: ask }
     }
   }
 

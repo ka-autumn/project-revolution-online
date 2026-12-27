@@ -8,7 +8,7 @@ import { settlePhoneScroll } from './phone-scroll.js'
 import { focusBefore } from './dialog-focus.js'
 import { BUILD_FAILED } from './screen-root.js'
 import { PHONE_WIDTH_QUERY } from './phone.js'
-import { emptyBoard as testBoard, instance } from './test-support.js'
+import { emptyBoard as testBoard, instance, withZone } from './test-support.js'
 
 /*
  * `mount` が画面を根の部品を通して表示すること（ADR-0078）。対戦サーバの代わりに、サーバから
@@ -448,6 +448,47 @@ describe('スマートフォンで、選ぶのを待たれている間に表向�
   })
 })
 
+describe('「決意」を使用するプレイ（ADR-0087）', () => {
+  const center = { row: 1, column: 0 } as const
+  const use = { kind: 'カードをプレイする', declaration: { card: '手札の1枚', square: center, determination: true } }
+  const decline = { kind: 'カードをプレイする', declaration: { card: '手札の1枚', square: center } }
+  const seated = { kind: '席についた', seat: '先攻', room: '合言葉', opponent: { kind: 'CPU' }, own: 'じぶん' }
+  const board = () => {
+    const card = instance('手札の1枚', '先攻')
+    return { kind: '盤面', perspective: withZone(testBoard('先攻'), '先攻', '手札', [{ kind: '見えている', instance: card }]), actions: [use, decline] }
+  }
+  const preferences = (confirmDetermination: boolean) => ({ kind: '画面の好み', preferences: { skipAnimations: false, confirmDetermination } })
+  const sentActions = (send: { readonly mock: { readonly calls: readonly (readonly unknown[])[] } }): unknown[] =>
+    send.mock.calls
+      .map(([data]) => JSON.parse(String(data)) as { readonly kind: string; readonly action?: unknown })
+      .flatMap((each) => (each.kind === '行動する' ? [each.action] : []))
+  const pressCenter = (): void => {
+    find('.card[data-card-id="手札の1枚"]').click()
+    find('.square--置き先').click()
+  }
+
+  it('確認しない間は、中央エリアのスクエアを押すと、そのまま使用する手を送る', () => {
+    const send = vi.spyOn(FakeSocket.prototype, 'send')
+    startWith(preferences(false), seated, board())
+
+    pressCenter()
+
+    expect(sentActions(send)).toEqual([use])
+  })
+
+  it('確認する間は、押した後に聞き、選んだ手を送る', () => {
+    const send = vi.spyOn(FakeSocket.prototype, 'send')
+    startWith(preferences(true), seated, board())
+
+    pressCenter()
+
+    expect(sentActions(send)).toEqual([])
+    expect(find('.dialog__lead').textContent).toBe('「決意」を使用しますか？')
+    pressByText('.dialog button', '使用しない（捨札に置かれる）')
+    expect(sentActions(send)).toEqual([decline])
+  })
+})
+
 describe('ロビーの設定の窓（ADR-0083、ADR-0087）', () => {
   const settingsButton = (): HTMLButtonElement | null => root.querySelector<HTMLButtonElement>('.topbar__settings')
   const settingsWindow = (): HTMLElement | null => root.querySelector<HTMLElement>('.lobby__settings-window')
@@ -462,10 +503,21 @@ describe('ロビーの設定の窓（ADR-0083、ADR-0087）', () => {
     return socket
   }
 
-  it('画面の好みが届くまでは、「設定」のボタンを表示しない', () => {
-    startWith(...lobbyMessages)
+  // ADR-0087。画面の好みが届かない接続では、「決意」の確認だけを画面が覚える。
+  it('画面の好みが届かない時は、窓に「決意」の確認だけを表示し、切り替えても保存を頼まず、閉じても覚えている', () => {
+    const socket = startWith(...lobbyMessages)
+    const send = vi.spyOn(socket, 'send')
+    settingsButton()!.click()
 
-    expect(settingsButton()).toBeNull()
+    checkbox()!.click()
+    ;[...settingsWindow()!.querySelectorAll('button')].find((each) => each.textContent === '閉じる')!.click()
+    settingsButton()!.click()
+
+    expect(settingsWindow()!.querySelectorAll('input[type="checkbox"]')).toHaveLength(1)
+    expect(checkbox()!.closest('label')!.textContent).toContain('「決意」の使用を確認する')
+    expect(checkbox()!.checked).toBe(true)
+    expect(root.querySelector('.settings__saved')).toBeNull()
+    expect(savedPreferences(send)).toEqual([])
   })
 
   it('届いたら、上の帯の自分の表示名の左に「設定」のボタンを表示し、CPU戦の欄にチェックを表示しない', () => {
@@ -531,6 +583,20 @@ describe('ロビーの設定の窓（ADR-0083、ADR-0087）', () => {
     socket.receive({ kind: '画面の好み', preferences: { skipAnimations: true } })
     expect(checkbox()!.checked).toBe(true)
     expect(checkbox()!.hasAttribute('aria-disabled')).toBe(false)
+  })
+
+  // ADR-0087。丸ごと保存すると、開いたままの古いタブの保存でほかの項目が元に戻るので、切り替えた項目だけ送る。
+  it('「決意」の確認を切り替えると、その項目だけの保存を頼み、返事を待つ間は両方を押せない状態にする', () => {
+    const socket = startWith({ kind: '画面の好み', preferences: { skipAnimations: false, confirmDetermination: false } }, ...lobbyMessages)
+    settingsButton()!.click()
+    const send = vi.spyOn(socket, 'send')
+    const boxes = (): HTMLInputElement[] => [...settingsWindow()!.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+
+    boxes()[1]!.click()
+
+    expect(savedPreferences(send)).toEqual([{ kind: '画面の好みを保存する', preferences: { confirmDetermination: true } }])
+    expect(boxes().map((each) => each.checked)).toEqual([false, true])
+    expect(boxes().map((each) => each.getAttribute('aria-disabled'))).toEqual(['true', 'true'])
   })
 
   it('断られたら、チェックを元の値に戻す', () => {

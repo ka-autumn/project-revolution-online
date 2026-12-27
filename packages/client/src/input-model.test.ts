@@ -1434,6 +1434,105 @@ describe('クリックで操作する', () => {
  *
  * 答えるのは番号のまま（ADR-0008）で、押したカードがどの番号かを結び付けるだけである。
  */
+// ADR-0087。使用する手と使用しない手は、サーバが別々の手として送ってくる。
+describe('「決意」を使用するプレイ', () => {
+  const card = 'てふだの1枚'
+  const center = { row: 1, column: 0 } as const
+  const home = { row: 0, column: 0 } as const
+  const USE: LegalAction = { kind: 'カードをプレイする', declaration: { card, square: center, determination: true } }
+  const DECLINE: LegalAction = { kind: 'カードをプレイする', declaration: { card, square: center } }
+  const HOME: LegalAction = { kind: 'カードをプレイする', declaration: { card, square: home } }
+  const actions = [USE, DECLINE, HOME]
+  const name = 'テスト・手札の戦士'
+  const centerLabel = squareLabel('先攻', center)
+  const pick = (confirm: boolean, determinationAt?: Square) =>
+    pickView(board(), actions, { card, determinationAt }, undefined, false, confirm)
+
+  it('確認しない間は、使用しない手を並べない', () => {
+    const views = actionViews(board(), actions, undefined)
+
+    expect(views.map((view) => view.action)).toEqual([USE, HOME])
+    expect(views[0]?.label).toBe(`プレイする: ${name}（「決意」で${centerLabel}へ）`)
+  })
+
+  it('確認する間は、両方を並べ、呼び名で区別する', () => {
+    const views = actionViews(board(), actions, undefined, true)
+
+    expect(views.map((view) => view.label)).toEqual([
+      `プレイする: ${name}（「決意」で${centerLabel}へ）`,
+      `プレイする: ${name}（${centerLabel}へ。「決意」は使用しない）`,
+      `プレイする: ${name}（${squareLabel('先攻', home)}へ）`,
+    ])
+  })
+
+  /** 使用する手が無いスクエアの手は、確認する設定でも今までの呼び名である。 */
+  it('使用する手と対になっていない手には、使用しないことを添えない', () => {
+    const [view] = actionViews(board(), [DECLINE], undefined, true)
+
+    expect(view?.label).toBe(`プレイする: ${name}（${centerLabel}へ）`)
+  })
+
+  it('確認しない間は、2 つの手を 1 つの行き先にして、押したら使用する手を送る', () => {
+    const view = pick(false)
+
+    expect(view.ask).toBeUndefined()
+    expect(view.destinations.map((each) => [each.square, each.action, each.asksDetermination])).toEqual([
+      [center, USE, undefined],
+      [home, HOME, undefined],
+    ])
+  })
+
+  it('確認する間は、行き先を押した後に聞く', () => {
+    const view = pick(true)
+
+    expect(view.ask).toBeUndefined()
+    expect(view.destinations.map((each) => [each.square, each.asksDetermination])).toEqual([
+      [center, true],
+      [home, undefined],
+    ])
+    // 使用するかは押した後に聞くので、行き先の呼び名に「決意」を含めない。
+    expect(view.destinations[0]?.label).toBe(`プレイする: ${name}（${centerLabel}へ）`)
+  })
+
+  it('確認する間に中央エリアのスクエアを押すと、使用するかを聞くダイアログを表示する', () => {
+    const view = pick(true, center)
+    const expected = {
+      heading: name,
+      subject: `${centerLabel}にプレイ`,
+      lead: '「決意」を使用しますか？',
+      options: [
+        { label: '使用する（中央エリアに残る）', send: USE },
+        { label: '使用しない（捨札に置かれる）', send: DECLINE },
+      ],
+    }
+
+    expect(view.ask).toEqual(expected)
+    expect(view.sheet).toEqual(expected)
+    // 押したスクエアは光ったままにする。
+    expect(view.destinations.map((each) => each.square)).toEqual([center])
+  })
+
+  /** 夢でプランゾーンからプレイする時も、そのカードのプレイについて聞く。 */
+  it('プランゾーンのカードでも、見出しはカード名である', () => {
+    const planned = instance('プランの1枚', '先攻', { card: unitFace('テスト・夢の戦士') })
+    const withPlan = withZone(board(), '先攻', 'プランゾーン', [{ kind: '見えている', instance: planned }])
+    const declaration = { card: 'プランの1枚', square: center }
+    const plays: readonly LegalAction[] = [
+      { kind: 'カードをプレイする', declaration: { ...declaration, determination: true } },
+      { kind: 'カードをプレイする', declaration },
+      { kind: 'プランする' },
+    ]
+
+    const view = pickView(withPlan, plays, { card: 'プランの1枚', aim: 'カードをプレイする', determinationAt: center }, undefined, false, true)
+
+    expect(view.ask?.heading).toBe('テスト・夢の戦士')
+  })
+
+  it('確認しない間は、押したスクエアを渡されても聞かない', () => {
+    expect(pick(false, center).ask).toBeUndefined()
+  })
+})
+
 describe('候補を盤面から押す', () => {
   const choice = (candidates: WireChoice['candidates']): WireChoice => ({
     player: '先攻',

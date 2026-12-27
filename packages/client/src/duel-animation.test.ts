@@ -400,7 +400,7 @@ describe('その場で飛ばす（CPU とのデュエルだけ。ADR-0083）', (
   const actionButtons = (): readonly string[] =>
     [...root.querySelectorAll('.controls__actions button')]
       .map((each) => each.textContent ?? '')
-      .filter((text) => !['クリック', 'ボタン', 'やめてロビーに戻る'].includes(text))
+      .filter((text) => !['クリック', 'ボタン', 'やめてロビーに戻る', '⚙ 設定'].includes(text))
   const pressKey = (init: KeyboardEventInit): KeyboardEvent => {
     const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
     window.dispatchEvent(event)
@@ -751,15 +751,29 @@ describe('対戦画面の設定の窓（ADR-0083、ADR-0087）', () => {
     return socket
   }
 
-  it('画面の好みが届くまでは、「設定」のボタンを表示しない', () => {
+  // ADR-0087。画面の好みが届かない接続では、「決意」の確認だけを画面が覚える。
+  it('画面の好みが届かない時は、窓に「決意」の確認だけを表示し、切り替えても保存を頼まない', () => {
     const socket = seated()
+    expect(leaveButtons()).toEqual(['やめてロビーに戻る', '⚙ 設定'])
 
-    expect(settingsButton()).toBeNull()
-    expect(leaveButtons()).toEqual(['やめてロビーに戻る'])
+    openSettings()
+    checkbox().click()
 
+    expect(settingsLayer()!.querySelectorAll('input[type="checkbox"]')).toHaveLength(1)
+    expect(settingsLayer()!.textContent).toContain('「決意」の使用を確認する')
+    expect(settingsLayer()!.textContent).not.toContain('切り替えると、すぐ保存されます。')
+    expect(checkbox().checked).toBe(true)
+    expect(saved(socket)).toEqual([])
+  })
+
+  it('画面の好みに「決意」の項目が無ければ（古いサーバ）、「決意」の確認を表示しない', () => {
+    const socket = seated()
     socket.receive(preferences(false))
 
-    expect(leaveButtons()).toEqual(['やめてロビーに戻る', '⚙ 設定'])
+    openSettings()
+
+    expect(settingsLayer()!.querySelectorAll('input[type="checkbox"]')).toHaveLength(1)
+    expect(settingsLayer()!.textContent).not.toContain('「決意」')
   })
 
   it('部屋を出るボタンが無い場面でも、「設定」のボタンを表示する', () => {

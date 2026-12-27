@@ -1191,6 +1191,20 @@ describe('操作ログ', () => {
     expect(texts(board)).toEqual([expected])
   })
 
+  // ADR-0087
+  it('「決意」を使用したプレイの行にだけ、「決意」を添える', () => {
+    const board = withLog({
+      kind: '行動した',
+      player: '先攻',
+      action: 'カードをプレイする',
+      card: '置いてある',
+      square: ON_SQUARE,
+      determination: true,
+    })
+
+    expect(texts(board)).toEqual(['テスト・置いてあるを「決意」で中央エリアの中央ラインにプレイした'])
+  })
+
   /**
    * 名指しされていなければ、名前のところは出ない。「不明なカード」とも書かない。
    * 名指しが落ちたのか、そもそもカードを指していないできごとなのかは、届いたものからは

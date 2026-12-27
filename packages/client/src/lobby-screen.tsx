@@ -97,10 +97,7 @@ export interface LobbyView {
   readonly phone: PhoneControl | undefined
   /** 右の列のお知らせ（ADR-0045）。 */
   readonly notices: LobbyNotices
-  /**
-   * 設定の窓（ADR-0087）。表示する項目が 1 つも無ければ `undefined` で、「設定」のボタンを表示しない
-   * （画面の好みは、ログインの無い立て方と古いサーバからは届かない）。
-   */
+  /** 設定の窓（ADR-0087）。渡さなければ、「設定」のボタンを表示しない。 */
   readonly settings?: LobbySettingsControl | undefined
 }
 

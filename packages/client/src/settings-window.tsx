@@ -8,7 +8,7 @@ import { useLayerKeys } from './picker.js'
 /*
  * 設定の窓（ADR-0087）。対戦の始め方に関わらない設定を 1 つの窓にまとめ、ロビーの上の帯と、対戦画面の部屋を出る
  * ボタンの横の「設定」のボタンから開く。中身はどちらも同じで、枠は画面ごとのもの。項目の値は画面の好みとして
- * サーバが覚える（ADR-0083）。
+ * サーバが覚える（ADR-0083）。画面の好みが届かない時は、「決意」の確認だけを、接続の間だけ画面が覚える。
  */
 
 /** 設定の 1 つの項目のチェック。 */
@@ -19,19 +19,26 @@ export interface SettingChoice {
   readonly waiting: boolean
 }
 
-/**
- * 設定の窓の項目とメソッド。表示する項目が 1 つも無い時は、これ自体を渡さず、「設定」のボタンも表示しない。
- */
+/** 設定の窓の項目とメソッド。 */
 export interface SettingsControl {
   /**
    * 「演出を表示しない」（ADR-0083）。サーバから届いた画面の好みに、この項目が無ければ `undefined` で、チェックを
    * 表示しない。
    */
   readonly skipAnimations: SettingChoice | undefined
+  /**
+   * 「「決意」の使用を確認する」（ADR-0087）。届いた画面の好みに、この項目が無ければ（古いサーバ）
+   * `undefined` で、チェックを表示しない。
+   */
+  readonly confirmDetermination: SettingChoice | undefined
+  /** サーバが値を覚えるか。画面の好みが届かない時は覚えないので、保存の注記を表示しない。 */
+  readonly keptByServer: boolean
   readonly onOpen: () => void
   readonly onClose: () => void
   /** 「演出を表示しない」を切り替えた。保存を頼むのは呼ぶ側である。 */
   readonly onSkipAnimations: (skip: boolean) => void
+  /** 「「決意」の使用を確認する」を切り替えた。 */
+  readonly onConfirmDetermination: (confirm: boolean) => void
 }
 
 /**
@@ -107,7 +114,17 @@ function SettingsItems({ settings, focusFirst = false }: {
           onChange={settings.onSkipAnimations}
         />
       )}
-      <p class="settings__saved">切り替えると、すぐ保存されます。別の端末でログインしても同じ設定になります</p>
+      {settings.confirmDetermination !== undefined && (
+        <SettingOption
+          initialFocus={focusFirst && settings.skipAnimations === undefined}
+          noteId="setting-confirm-determination-note"
+          label="「決意」の使用を確認する"
+          note="「決意」を持つユニットを中央エリアにプレイする時に、使用するかを選びます。チェックを外している間は、確認せずに使用します"
+          choice={settings.confirmDetermination}
+          onChange={settings.onConfirmDetermination}
+        />
+      )}
+      {settings.keptByServer && <p class="settings__saved">切り替えると、すぐ保存されます。別の端末でログインしても同じ設定になります</p>}
     </div>
   )
 }
