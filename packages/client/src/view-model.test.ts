@@ -1554,6 +1554,19 @@ describe('操作ログ', () => {
     expect(texts(board)).toEqual(['コストとしてスマッシュをフリーズした'])
   })
 
+  // ADR-0088。起動型能力のコストとしてフリーズした味方は、名前で言う。
+  it('コストとして味方をフリーズした時は、その味方の名前が表示される', () => {
+    const board = withLog({
+      kind: 'コストを支払った',
+      player: '先攻',
+      zone: 'スクエア',
+      card: '置いてある',
+      purpose: '起動のコストの味方',
+    })
+
+    expect(texts(board)).toEqual(['テスト・置いてあるをコストとしてフリーズした'])
+  })
+
   /**
    * ADR-0051。手の行は、その手のコストを支払った後に積まれる（ADR-0050）。同じプレイヤーのコストの行の
    * 直後に手の行があれば、1 行の文にまとめる。
@@ -2672,6 +2685,23 @@ describe('操作ログのまとめ', () => {
   const mayAsk = (answer: 'はい' | 'いいえ', action: '手札に加える', card = 'A'): DuelEvent =>
     instruct({ kind: 'してもよいか聞く', action, count: 1, cards: [card], player: '先攻', answer })
   const placeInHand = (card: string): DuelEvent => instruct({ kind: 'ゾーンへ置く', card, action: '手札に加える', to: '手札', player: '先攻' })
+
+  // ADR-0088
+  describe('2 枚を入れ替えた行', () => {
+    const swap = instruct({ kind: '入れ替える', cards: ['A', 'B'] })
+
+    it('2 枚を名指しする 1 行になり、選んだ行は出ない', () => {
+      const board = withLog(RESOLVED, choose('A'), choose('B'), swap)
+
+      expect(texts(board)).toEqual(['誘発：テスト・A', 'テスト・Aとテスト・Bを入れ替えた'])
+    })
+
+    it('支配者が相手の行は、主語を付ける', () => {
+      const board = withLog({ kind: '命令を実行した', controller: '後攻', instruction: { kind: '入れ替える', cards: ['A', 'B'] } })
+
+      expect(texts(board)).toEqual(['相手は、テスト・Aとテスト・Bを入れ替えた'])
+    })
+  })
 
   describe('選んだ行', () => {
     it('選んだカードを後の命令が名指しするなら、選んだ行は出ない', () => {
