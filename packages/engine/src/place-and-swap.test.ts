@@ -4,9 +4,14 @@ import { describe, expect, it } from 'vitest'
 import { pendingBattle } from './battle.js'
 import { putInZone } from './duel.js'
 import {
+  bpModification,
+  bpOf,
+  bpPlus,
   cardsOn,
   choose,
   courage,
+  createContinuousEffect,
+  damageUnit,
   defineTrap,
   defineUnit,
   destroy,
@@ -139,7 +144,7 @@ describe('スクエアにいるユニットを効果で別のスクエアへ置�
     expect(onSquare(after, farSquare)).toEqual([])
   })
 
-  // 第3部 第8章 2・第11章 2。どちらも、ユニットの支配者がアクティブの時に行える行動である。
+  // 第3部 第8章 2-5、第3部 第9章 1。どちらも、ユニットの支配者がアクティブの時に行える行動である。
   it('相手の効果で置かれた後も、移動とスマッシュを行えるのは支配者である', () => {
     const resolveByOpponent = (state: DuelState): DuelState =>
       resolveEffect(state, moveEnemyTo(farSquare), { controller: '後攻', via: VIA, chooser: chooseFirst })
@@ -274,6 +279,24 @@ describe('2 枚のユニットを入れ替える', () => {
     expect(after.log.some(({ event }) => event.kind === '命令を実行した' && event.instruction.kind === '入れ替える')).toBe(
       false,
     )
+  })
+
+  // 総合ルール 第2部 第21章 1-4
+  it('入れ替えた後も、ダメージと継続効果は残る', () => {
+    const damageAndBoostAlly: Effect = function* (duel) {
+      const [ally] = duel.allies()
+      if (ally === undefined) throw new Error('味方がいる盤面で試すこと')
+      yield* damageUnit(ally, 500)
+      yield* createContinuousEffect('ターンの終わりまで', bpPlus(ally, 1000))
+    }
+
+    const after = resolve(resolve(board(), damageAndBoostAlly), swapAllyAndEnemy)
+    const [swapped] = onSquare(after, farSquare)
+    if (swapped === undefined || swapped.card.type !== 'ユニット') throw new Error('味方のユニットは、敵がいたスクエアにいる')
+
+    expect(swapped.id).toBe('味方')
+    expect(swapped.damage).toBe(500)
+    expect(bpOf(swapped.card, bpModification(after)(swapped.id))).toBe(2000)
   })
 
   it('味方どうしも入れ替えられる', () => {

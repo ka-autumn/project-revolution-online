@@ -1617,6 +1617,20 @@ describe('操作ログ', () => {
       ])
     })
 
+    // ADR-0088。
+    it('味方をフリーズするコストの行と、起動の行は、1 行にまとまる', () => {
+      const freezesAlly: DuelEvent = {
+        kind: 'コストを支払った',
+        player: '先攻',
+        zone: 'スクエア',
+        card: 'エネルギーA',
+        purpose: '起動のコストの味方',
+      }
+      const activated: DuelEvent = { kind: '行動した', player: '先攻', action: '起動型能力を起動する', card: 'ユニット', square: undefined }
+
+      expect(texts(seenBy('先攻', freezesAlly, activated))).toEqual(['テスト・エネルギーAをフリーズし、テスト・ユニットの能力を起動した'])
+    })
+
     // 区切りは「、」にする。カード名に「・」が入るため（#171）。
     it('コストが 2 枚以上なら、名前を「、」で並べる', () => {
       expect(texts(seenBy('先攻', paid('エネルギーA'), paid('エネルギーC'), played))).toEqual([
