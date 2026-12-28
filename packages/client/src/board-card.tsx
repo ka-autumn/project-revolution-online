@@ -125,7 +125,7 @@ export function BoardCard(props: BoardCardProps) {
   // それだけに頼らない（#91）。
   const modified = card.modified === undefined ? '' : ' card--変更あり'
   // 押せるかどうかも色だけで区別させない。押せるカードは読み上げの名前にもそう含める（#94）。
-  const picked = picking?.picked === card.id
+  const picked = picking?.picked === card.id || (picking?.chosen?.includes(card.id) ?? false)
   const state = `${pickable ? ' card--押せる' : ''}${pickable && picking?.usable !== undefined ? ' card--使える' : ''}${picked ? ' card--選択中' : ''}`
   const color = `card--色-${primaryColorOf(card.colors)}`
   const how = picked ? '（選択中）' : pickable ? '（押せます）' : hasPressable(picking) ? '（押せません）' : ''
