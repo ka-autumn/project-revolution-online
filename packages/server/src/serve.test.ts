@@ -2810,7 +2810,7 @@ describe('ログインの設定があるとき', () => {
       const kinds = client.received.map((message) => message.kind)
       expect(kinds.indexOf('画面の好み')).toBeGreaterThanOrEqual(0)
       expect(kinds.indexOf('画面の好み')).toBeLessThan(kinds.indexOf('ロビー'))
-      expect(client.latest('画面の好み')).toEqual({ kind: '画面の好み', preferences: { skipAnimations: false } })
+      expect(client.latest('画面の好み')).toEqual({ kind: '画面の好み', preferences: { skipAnimations: false, confirmDetermination: false } })
       await client.close()
     })
 
@@ -2838,7 +2838,7 @@ describe('ログインの設定があるとき', () => {
 
       await client.waitFor('名前を決めてほしい')
       expect(client.latest('画面の好み')).toBeUndefined()
-      expect(store.screenPreferencesOf(unnamed)).toEqual({ skipAnimations: false })
+      expect(store.screenPreferencesOf(unnamed)).toEqual({ skipAnimations: false, confirmDetermination: false })
       await client.close()
     })
 
@@ -2848,13 +2848,30 @@ describe('ログインの設定があるとき', () => {
 
       first.send({ kind: '画面の好みを保存する', preferences: { skipAnimations: true } })
 
-      const saved = { kind: '画面の好み', preferences: { skipAnimations: true } }
+      const saved = { kind: '画面の好み', preferences: { skipAnimations: true, confirmDetermination: false } }
       expect(await first.waitFor('画面の好み')).toEqual(saved)
       const second = await enter(anotherDevice())
       expect(second.latest('画面の好み')).toEqual(saved)
       const other = await enter(signedInOther)
-      expect(other.latest('画面の好み')).toEqual({ kind: '画面の好み', preferences: { skipAnimations: false } })
+      expect(other.latest('画面の好み')).toEqual({ kind: '画面の好み', preferences: { skipAnimations: false, confirmDetermination: false } })
       await Promise.all([first.close(), second.close(), other.close()])
+    })
+
+    /** ADR-0087。古い画面は「演出を表示しない」だけを送るので、もう一方は残る。 */
+    it('1 つの項目だけを保存すると、その項目だけが書き換わり、全部の項目が送り返される', async () => {
+      const client = await enter(signedIn)
+      client.received.length = 0
+      client.send({ kind: '画面の好みを保存する', preferences: { confirmDetermination: true } })
+      await client.waitFor('画面の好み')
+      client.received.length = 0
+
+      client.send({ kind: '画面の好みを保存する', preferences: { skipAnimations: true } })
+
+      expect(await client.waitFor('画面の好み')).toEqual({
+        kind: '画面の好み',
+        preferences: { skipAnimations: true, confirmDetermination: true },
+      })
+      await client.close()
     })
 
     /** 対戦画面の設定の窓からも保存する（ADR-0087）。 */
@@ -2866,8 +2883,11 @@ describe('ログインの設定があるとき', () => {
 
       client.send({ kind: '画面の好みを保存する', preferences: { skipAnimations: true } })
 
-      expect(await client.waitFor('画面の好み')).toEqual({ kind: '画面の好み', preferences: { skipAnimations: true } })
-      expect(store.screenPreferencesOf(me)).toEqual({ skipAnimations: true })
+      expect(await client.waitFor('画面の好み')).toEqual({
+        kind: '画面の好み',
+        preferences: { skipAnimations: true, confirmDetermination: false },
+      })
+      expect(store.screenPreferencesOf(me)).toEqual({ skipAnimations: true, confirmDetermination: false })
       expect(client.latest('行えなかった')).toBeUndefined()
       await client.close()
     })
@@ -2877,13 +2897,15 @@ describe('ログインの設定があるとき', () => {
       ['中身が null', null],
       ['値が無い', {}],
       ['値が真偽値でない', { skipAnimations: 'true' }],
+      ['片方の値が真偽値でない', { skipAnimations: true, confirmDetermination: 1 }],
+      ['知っている項目が無い', { unknown: true }],
     ])('%s保存は、読めないメッセージとして断り、保存しない', async (_, preferences) => {
       const client = await enter(signedIn)
 
       client.send({ kind: '画面の好みを保存する', preferences } as unknown as FromClient)
 
       expect(await client.waitFor('行えなかった')).toEqual({ kind: '行えなかった', reason: '読めないメッセージ' })
-      expect(store.screenPreferencesOf(me)).toEqual({ skipAnimations: false })
+      expect(store.screenPreferencesOf(me)).toEqual({ skipAnimations: false, confirmDetermination: false })
       await client.close()
     })
 

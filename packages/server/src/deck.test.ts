@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { courage, defineStrategy, defineTrap, defineUnit, dream, friendship, hope, spirit, wit } from '@revolution/engine'
+import { courage, defineStrategy, defineTrap, defineUnit, determination, dream, friendship, hope, spirit, wit } from '@revolution/engine'
 import type { Card } from '@revolution/engine'
 import {
   checkPresets,
@@ -260,12 +260,12 @@ describe('配るカードプール', () => {
   it('カードの定義から絞り込み用の能力名を重複なく渡し、アイコン用の能力名はプラン用だけになる（#227）', () => {
     const card = defineUnit({
       name: '見本・案内係', level: 2, bp: 3000, sp: 1000,
-      abilities: [dream, hope(function* () {}), courage(4000), courage(5000), friendship(1000), spirit, wit],
+      abilities: [dream, hope(function* () {}), courage(4000), courage(5000), friendship(1000), spirit, wit, determination],
       text: ['幸運・苦労・元気に言及する見本文。'],
     })
 
     expect(poolFacesOf({ pool: { sample: card } })[0]).toMatchObject({
-      filterKeywords: ['夢', '希望', '友情', '勇気', '気合', '才気'],
+      filterKeywords: ['夢', '希望', '友情', '勇気', '気合', '才気', '決意'],
       face: { keywords: ['夢', '希望'] },
     })
   })

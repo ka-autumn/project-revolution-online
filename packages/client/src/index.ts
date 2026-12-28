@@ -14,6 +14,7 @@ import type {
   RecipeListOrder,
   RestrictionChoice,
   RoomCode,
+  Square,
   WirePerspective,
   WireRoomRules,
   WireShare,
@@ -157,7 +158,7 @@ import type { ComponentChild } from 'preact'
 import { AwaitingScreen } from './awaiting-screen.js'
 import { LobbyScreen } from './lobby-screen.js'
 import type { ChosenRules, LobbyScreenProps } from './lobby-screen.js'
-import { DuelSettingsWindow, type LobbySettingsControl, type SettingsControl } from './settings-window.js'
+import { DuelSettingsWindow, type LobbySettingsControl, type SettingChoice, type SettingsControl } from './settings-window.js'
 import { NamingScreen } from './naming-screen.js'
 import type { NamingScreenProps } from './naming-screen.js'
 import { StatusLine } from './status-line.js'
@@ -287,6 +288,8 @@ interface Picking {
   /** 選びかけ（カード・山札・聞いて選び終えた手）。何も選んでいなければ空。 */
   readonly selection: PickSelection
   readonly onAim: (aim: AimKind) => void
+  /** 「決意」を使用できるスクエアを押した。使用するかを聞く（ADR-0087）。 */
+  readonly onAskDetermination: (square: Square) => void
   readonly onCard: (card: CardId) => void
   /** 山札を押した（#249）。もう一度押したら外す。 */
   readonly onDeck: () => void
@@ -344,8 +347,10 @@ interface DuelInteraction {
   readonly onPickerPick: (index: number | undefined) => void
   /** 答えて（選ばない・これに決める・戻る・取り消す）次の状況に移る。選びかけを捨てる。 */
   readonly onPickerAnswered: () => void
-  /** 「設定」のボタンと設定の窓（ADR-0087）。繋がっていて、決着が届いておらず、表示する項目がある時だけ渡す。 */
+  /** 「設定」のボタンと設定の窓（ADR-0087）。繋がっていて、決着が届いていない間だけ渡す。 */
   readonly settings: SettingsControl | undefined
+  /** 「決意」を使用するかを聞くか（ADR-0087）。 */
+  readonly confirmDetermination: boolean
   /** 開いている設定の窓の、開いた単位を見分ける元。開いていなければ `undefined`。 */
   readonly settingsOpened: object | undefined
   /** N 枚をまとめて選ぶ一覧（ADR-0052）で、印を付けているカード。 */
@@ -439,8 +444,8 @@ interface Lobby {
   readonly onJoin: (code: RoomCode) => void
   /** 部屋を出てロビーに戻る。断るのはサーバである（`server` の `room.ts` の `canLeave`）。 */
   readonly onLeave: () => void
-  /** 設定の窓（ADR-0087）。表示する項目が 1 つも無ければ `undefined`。 */
-  readonly settings: LobbySettingsControl | undefined
+  /** 設定の窓（ADR-0087）。 */
+  readonly settings: LobbySettingsControl
 }
 
 /**
@@ -859,6 +864,16 @@ function animationsHidden(session: Session, saving: ScreenPreferences | undefine
 }
 
 /**
+ * 「決意」を使用するかを聞くか（ADR-0087）。画面の好みが届く接続では、届いた値（保存の返事を待つ間は
+ * `saving`）を使う。古いサーバは項目を送らないので、聞かない。画面の好みが届かない接続（ログインを
+ * 持たない立て方）では、接続の間だけ画面が覚えている `unsaved` を使う。
+ */
+function confirmsDetermination(session: Session, saving: ScreenPreferences | undefined, unsaved: boolean): boolean {
+  if (session.screenPreferences === undefined) return unsaved
+  return (saving ?? session.screenPreferences).confirmDetermination ?? false
+}
+
+/**
  * 表示している盤面。最後に届いた盤面に追いつくまでは演出の場面の盤面で、追いついたら最新の盤面
  * （ADR-0080）。見せ方に関わる判断（束・カードの詳細・ログの畳み方）は、こちらを参照する。
  */
@@ -921,7 +936,9 @@ function duelOf(
   // 演出の間は手を送れないので、盤面の上でも押せなくする。
   const clicking = connected && clickMode && !animating
   const view =
-    clicking && liveChoice === undefined ? pickView(board, stage.actions, picking.selection, stage.passOutcome, opponentChoosing) : undefined
+    clicking && liveChoice === undefined
+      ? pickView(board, stage.actions, picking.selection, stage.passOutcome, opponentChoosing, duel.confirmDetermination)
+      : undefined
   // 盤面に表示されている候補がどれかは、操作のしかた・繋がりとは関係なく決まる（#207）。
   // 一覧を表示するかどうか（`offBoard` 以下）はここから決定する。
   const structuralPicking = liveChoice !== undefined ? choicePicking(board, liveChoice) : undefined
@@ -995,6 +1012,10 @@ function duelOf(
           onSquare: (square) => {
             const destination = view.destinations.find((each) => indexOfSquare(each.square) === indexOfSquare(square))
             if (destination === undefined) return
+            if (destination.asksDetermination === true) {
+              picking.onAskDetermination(destination.square)
+              return
+            }
             picking.onCancel()
             duel.move({ kind: '行動する', action: destination.action }, true)
           },
@@ -1152,7 +1173,7 @@ function duelOf(
       }),
     )
   } else if (liveChoice === undefined) {
-    const views = actionViews(board, stage.actions, stage.passOutcome)
+    const views = actionViews(board, stage.actions, stage.passOutcome, duel.confirmDetermination)
     actionCount = views.length
     reasonPlaced = true
     controls.push(
@@ -1685,6 +1706,11 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
    * 断り（`行えなかった`）が届いたら捨てる。
    */
   let preferencesSaving: ScreenPreferences | undefined
+  /**
+   * 画面の好みが届かない接続で、「「決意」の使用を確認する」を付けているか（ADR-0087）。保存はしないので、
+   * 接続が切れたら既定の値に戻る。
+   */
+  let unsavedConfirmDetermination = false
   /** ロビーで設定の窓を開いているか（ADR-0087）。 */
   let lobbySettingsOpen = false
   /**
@@ -1867,6 +1893,10 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       selection = { ...selection, aim }
       redraw()
     },
+    onAskDetermination: (square) => {
+      selection = { ...selection, determinationAt: square }
+      redraw()
+    },
     onCard: (card) => {
       // 同じカードをもう一度押したら、選ぶのをやめる。選び直したら、聞いた答えも捨てる。
       selection = selection.card === card ? {} : { card }
@@ -1910,6 +1940,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
     },
     settings: duelSettingsControl(),
     settingsOpened: duelSettingsOpened,
+    confirmDetermination: confirmsDetermination(session, preferencesSaving, unsavedConfirmDetermination),
     viewingPile,
     onOpenPile: (player, zone) => {
       viewingPile = { player, zone }
@@ -2506,8 +2537,8 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
     const shown = stage.kind === 'ロビー' && lobbyIsShown(session, link, builder)
     // ロビーを出した時に取りに行き、離れたら捨てる。描き直しのたびに呼んでよい（変わった時だけ動く）。
     noticesFeed.settle(shown)
-    // 設定の窓は、ロビーを離れるか、表示する項目が無くなったら閉じる。戻った時に開いたままにしない。
-    if (!shown || session.screenPreferences === undefined) lobbySettingsOpen = false
+    // 設定の窓は、ロビーを離れたら閉じる。戻った時に開いたままにしない。
+    if (!shown) lobbySettingsOpen = false
     if (stage.kind !== 'ロビー' || !shown) {
       lobbyMenu = undefined
       return
@@ -2582,7 +2613,12 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
   const settleDuelView = (animation: AnimationFrame): void => {
     const stage = session.stage
     // 設定の窓は、対戦画面を離れた時と、繋がりが切れた時に、何も送らずに閉じる。戻った時に開いたままにしない（ADR-0087）。
-    if (stage.kind !== '打っている' || link.kind !== '繋がっている' || session.screenPreferences === undefined) duelSettingsOpened = undefined
+    if (stage.kind !== '打っている' || link.kind !== '繋がっている') duelSettingsOpened = undefined
+    // 聞かない設定に戻ったら（保存が断られた時など）、使用するかを聞いていたスクエアを忘れる。覚えたままだと、
+    // 確認を有効にし直した時に、押していないのにダイアログが開く（ADR-0087）。
+    if (selection.determinationAt !== undefined && !confirmsDetermination(session, preferencesSaving, unsavedConfirmDetermination)) {
+      selection = { ...selection, determinationAt: undefined }
+    }
     if (stage.kind !== '打っている' || stage.board === undefined) return
     if (payDeferred && animation.caughtUp) {
       payDeferred = false
@@ -2697,55 +2733,65 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
     settings: lobbySettingsControl(),
   })
 
-  /** 設定の窓の項目（ADR-0087）。ロビーと対戦画面で同じもの。画面の好みが届くまでは `undefined`。 */
-  const settingsItems = (): Pick<SettingsControl, 'skipAnimations' | 'onSkipAnimations'> | undefined => {
-    if (session.screenPreferences === undefined) return undefined
+  /** 画面の好みのうち、切り替えた項目の保存を頼む（ADR-0087）。 */
+  const savePreferences = (changes: Partial<ScreenPreferences>): void => {
+    // 返事を待っている間は、押せない状態で表示している（`settings-window.tsx`）。重ねて送らない。
+    if (preferencesSaving !== undefined) return
+    preferencesSaving = { ...screenPreferencesOf(session), ...changes }
+    connection.send({ kind: '画面の好みを保存する', preferences: changes })
+    redraw()
+  }
+
+  /** 設定の窓の項目（ADR-0087）。ロビーと対戦画面で同じもの。 */
+  const settingsItems = (): Omit<SettingsControl, 'onOpen' | 'onClose'> => {
+    const received = session.screenPreferences
+    // 返事を待っている間は、頼んだ値で表示する。断られたら頼んだ値を捨てるので、届いている値に戻る。
+    const shown = preferencesSaving ?? received
+    const choiceOf = (checked: boolean | undefined): SettingChoice | undefined =>
+      checked === undefined ? undefined : { checked, waiting: preferencesSaving !== undefined }
+
     return {
-      // 返事を待っている間は、頼んだ値で表示する。断られたら頼んだ値を捨てるので、届いている値に戻る。
-      skipAnimations: {
-        checked: (preferencesSaving ?? session.screenPreferences).skipAnimations,
-        waiting: preferencesSaving !== undefined,
-      },
-      onSkipAnimations: (skip) => {
-        // 返事を待っている間は、押せない状態で表示している（`settings-window.tsx`）。重ねて送らない。
-        if (preferencesSaving !== undefined) return
-        preferencesSaving = { ...screenPreferencesOf(session), skipAnimations: skip }
-        connection.send({ kind: '画面の好みを保存する', preferences: preferencesSaving })
+      skipAnimations: choiceOf(shown?.skipAnimations),
+      // 画面の好みが届かない接続でも、「決意」の確認は切り替えられる。古いサーバは項目を送らないので表示しない。
+      confirmDetermination:
+        shown === undefined ? { checked: unsavedConfirmDetermination, waiting: false } : choiceOf(shown.confirmDetermination),
+      keptByServer: received !== undefined,
+      onSkipAnimations: (skip) => savePreferences({ skipAnimations: skip }),
+      onConfirmDetermination: (confirm) => {
+        if (session.screenPreferences !== undefined) {
+          savePreferences({ confirmDetermination: confirm })
+          return
+        }
+        unsavedConfirmDetermination = confirm
         redraw()
       },
     }
   }
 
   /** ロビーの設定の窓の状態とメソッド（ADR-0087）。 */
-  const lobbySettingsControl = (): LobbySettingsControl | undefined => {
-    const items = settingsItems()
-    if (items === undefined) return undefined
-
-    return {
-      ...items,
-      open: lobbySettingsOpen,
-      onOpen: () => {
-        lobbySettingsOpen = true
-        redraw()
-      },
-      onClose: () => {
-        lobbySettingsOpen = false
-        redraw()
-      },
-    }
-  }
+  const lobbySettingsControl = (): LobbySettingsControl => ({
+    ...settingsItems(),
+    open: lobbySettingsOpen,
+    onOpen: () => {
+      lobbySettingsOpen = true
+      redraw()
+    },
+    onClose: () => {
+      lobbySettingsOpen = false
+      redraw()
+    },
+  })
 
   /** 対戦画面の設定の窓のメソッド（ADR-0087）。繋がっていて、決着が届いていない間だけ渡す。 */
   const duelSettingsControl = (): SettingsControl | undefined => {
-    const items = settingsItems()
-    if (items === undefined || link.kind !== '繋がっている') return undefined
+    if (link.kind !== '繋がっている') return undefined
     // 決着の帯は設定の窓より手前に重なるので、決着の後に開くと、帯の奥に表示されて「ロビーに戻る」が押せなく
     // なる。表示している盤面ではなく届いた盤面を参照するのは、最後の演出の間に開いた窓も、帯が表示された時に
     // 奥へ隠れるため。
     if (session.stage.kind === '打っている' && session.stage.board?.result !== undefined) return undefined
 
     return {
-      ...items,
+      ...settingsItems(),
       onOpen: () => {
         duelSettingsOpened = {}
         redraw()
@@ -3071,6 +3117,8 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       session = sessionAfterLinkChange(session, value)
       // 保存を頼んでいた分も、繋がりが変化したら返事は来ない。届いた値で表示し直す。
       preferencesSaving = undefined
+      // 画面だけが覚える値は、接続の間だけのものなので、既定の値に戻す（ADR-0087）。
+      unsavedConfirmDetermination = false
       // 切れたら返事を待つのをやめ、繋ぎ直して入り直す部屋があれば、入り直しの返事が届くまで待つ
       // （#253、`reply-wait.ts` の `afterLinkChange`）。入り直す先は `connection.ts` が送るものと同じに決める。
       settleReplyWait(afterLinkChange(value, rejoiningRoom() !== undefined))

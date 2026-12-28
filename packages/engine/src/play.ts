@@ -3,7 +3,7 @@ import type { ActionOutcome, ActionViolation } from './action.js'
 import { triggerAllyAppearance, triggerAppearance } from './bank.js'
 import { areaOf } from './board.js'
 import type { Square } from './board.js'
-import { hasDream, hasGuts } from './card.js'
+import { hasDetermination, hasDream, hasGuts } from './card.js'
 import type { Card, UnitCard } from './card.js'
 import { appliedCard } from './continuous.js'
 import { payEnergyCost, satisfiesLevel } from './cost.js'
@@ -45,6 +45,13 @@ export interface PlayDeclaration {
    * ユニット以外をプレイする時には指定しない。
    */
   readonly square?: Square
+  /**
+   * 「決意」を使用して中央エリアのスクエアへプレイする時に指定する（総合ルール 第5部 第7章 2・3）。
+   *
+   * 使用する時だけ持たせる。使用しない時と「決意」を持たないカードは、プロパティを持たない。
+   * 記録した宣言を打ち直す時に、古い記録が同じ手を指すためである（ADR-0087）。
+   */
+  readonly determination?: true
 }
 
 /**
@@ -88,6 +95,8 @@ export function playCardRecording(state: DuelState, declaration: PlayDeclaration
   const { card } = instance
   if (card.type === 'トラップ') return cannot('トラップとしてしかプレイできない')
 
+  const usesDetermination = declaration.determination === true
+
   if (card.type === 'ユニット') {
     const { square } = declaration
     if (square === undefined) return cannot('指定できないスクエア')
@@ -95,14 +104,22 @@ export function playCardRecording(state: DuelState, declaration: PlayDeclaration
     const violation = checkSquare(state, player, square)
     if (violation !== undefined) return cannot(violation)
 
+    // 「決意」は中央エリアのスクエアへプレイする時だけ使用できる（総合ルール 第5部 第7章 2）。
+    // 与えられた能力も含めるので、継続効果を適用した後のデータで判定する（「夢」と同じ。ADR-0036）。
+    if (usesDetermination && (areaOf(player, square) !== '中央エリア' || !hasDetermination(appliedCard(state, instance.id, card)))) {
+      return cannot('「決意」を使用できない')
+    }
+
     const paid = payUseCost(state, player, card, chooser)
     if (typeof paid === 'string') return cannot(paid)
 
     // プレイされたゾーンは、登場した後には分からなくなる（プランゾーンは無くなる、
     // 総合ルール 第2部 第21章 3-3）。ここで捕まえて誘発の判定まで運ぶ。
     const from: PlayerZone = inHand === undefined ? 'プランゾーン' : '手札'
-    return done(grantPriorityToInactive(placePlayedUnit(paid, instance.id, card, square, player, from)))
+    return done(grantPriorityToInactive(placePlayedUnit(paid, instance.id, card, square, player, from, usesDetermination)))
   }
+
+  if (usesDetermination) return cannot('「決意」を使用できない')
 
   const paid = payUseCost(state, player, card, chooser)
   if (typeof paid === 'string') return cannot(paid)
@@ -265,6 +282,7 @@ function placePlayedUnit(
   square: Square,
   player: Player,
   from: PlayerZone,
+  usesDetermination: boolean,
 ): DuelState {
   const orientation = hasGuts(card) ? 'リリース' : 'フリーズ'
   const moved = recordAction(
@@ -273,6 +291,7 @@ function placePlayedUnit(
     'カードをプレイする',
     id,
     square,
+    usesDetermination,
   )
   const selfTriggered = triggerAppearance(moved, id, { kind: '登場', square, from })
   const placed = triggerAllyAppearance(selfTriggered, id, from)
@@ -281,7 +300,10 @@ function placePlayedUnit(
   // 見て味方エリアか中央エリアなら、あわせて「勇気」の起動条件も満たされる（同 第5部 第2章 2）。
   const unit: UnitOnSquare = { id, square, card, controller: player }
   const invaded = checkCourageCondition(checkIntrusion(placed, unit), unit)
-  if (areaOf(player, square) !== '中央エリア') return invaded
+  // 「決意」を使用して中央エリアにプレイしたユニットは、味方エリアにプレイされた時と同じ扱いを
+  // するので、覚えない（総合ルール 第5部 第7章 2）。スクエアそのものは中央エリアのままなので、
+  // 誘発や起動条件の判定はこの区別を参照しない。
+  if (areaOf(player, square) !== '中央エリア' || usesDetermination) return invaded
 
   // 中央エリアのスクエアを指定してプレイされたユニットは、ルールエフェクトによって捨札に
   // 置かれる（総合ルール 第4部 第14章 4-9）。効果によって中央エリアに置かれたユニットとは

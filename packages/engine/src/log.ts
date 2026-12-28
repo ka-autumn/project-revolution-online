@@ -100,6 +100,11 @@ export type DuelEvent =
       readonly card: CardId | undefined
       /** その行動が指したスクエア。指していなければ `undefined`。 */
       readonly square: Square | undefined
+      /**
+       * 「決意」を使用してプレイした時だけ持つ（ADR-0087）。使用しなかった手と他の手は、
+       * プロパティを持たない。プレイの仕方は両プレイヤーに公開される情報である。
+       */
+      readonly determination?: true
     }
   /**
    * 能力を 1 つ解決し始めた（総合ルール 第4部 第8章 2）。
@@ -689,8 +694,10 @@ export function recordAction(
   action: Exclude<LegalAction['kind'], '優先権を放棄する'>,
   card?: CardId,
   square?: Square,
+  usesDetermination = false,
 ): DuelState {
-  return record(state, { kind: '行動した', player: before.turn.priority, action, card, square }, before)
+  const determination = usesDetermination ? ({ determination: true } as const) : {}
+  return record(state, { kind: '行動した', player: before.turn.priority, action, card, square, ...determination }, before)
 }
 
 /**

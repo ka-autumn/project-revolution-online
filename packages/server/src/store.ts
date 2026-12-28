@@ -8,6 +8,7 @@ import type {
   ShareId,
   ShareKey,
   ShareVisibility,
+  FromClient,
   ToClient,
 } from '@revolution/engine'
 import type { DeckDraft, OwnedDeck } from './owned-deck.js'
@@ -146,8 +147,9 @@ const SCHEMA = `
   create index if not exists connections_by_time on connections (connected_at);
 
   -- 画面の好み（ADR-0083）。ログインした人 1 人につき 1 行。行が無ければ、まだ何も保存して
-  -- いないので、既定の値（演出を表示する）として扱う。表ごと新しく追加するので、すでにある
-  -- 表と中身には触れず、この表を知らない古いサーバに戻しても、表が残るだけで動く。
+  -- いないので、既定の値（演出を表示する、「決意」は聞かない）として扱う。表ごと新しく追加する
+  -- ので、すでにある表と中身には触れず、この表を知らない古いサーバに戻しても、表が残るだけで動く。
+  -- 後から増えた項目の列は、addMissingColumns が追加する。
   create table if not exists screen_preferences (
     identity integer primary key references identities (id),
     skip_animations integer not null
@@ -261,6 +263,9 @@ function addMissingColumns(db: DatabaseSync): void {
   addMissingColumn(db, 'identities', 'last_deck', 'integer')
   // 前に CPU の席に選んだデッキ（ADR-0021、#195）。`last_deck` と同じく、選ぶ前の人には入っていない。
   addMissingColumn(db, 'identities', 'last_cpu_deck', 'integer')
+  // 「決意」の使用を確認するか（ADR-0087）。既定の値を持たせるので、この列を知らない前の版が
+  // `skip_animations` だけを書き込んでも失敗しない。
+  addMissingColumn(db, 'screen_preferences', 'confirm_determination', 'integer not null default 0')
   // 部屋のルール（ADR-0021）。**ルールを持つ前の対戦は、構築戦を制限なしで打ったものである**
   // ——当時は形式という値が無く、禁止／制限リストはどこにも当てていなかった。
   addMissingColumn(db, 'duels', 'format', "text not null default '構築戦'")
@@ -298,8 +303,14 @@ function addMissingColumn(db: DatabaseSync, table: string, column: string, defin
   db.exec(`alter table ${table} add column ${column} ${definition}`)
 }
 
-/** 画面の好み（ADR-0083）。ログインした人ごとに覚える。形式は通信のもの（`protocol.ts`）と同じ。 */
-export type ScreenPreferences = Extract<ToClient, { readonly kind: '画面の好み' }>['preferences']
+/**
+ * 画面の好み（ADR-0083、ADR-0087）。ログインした人ごとに覚える。形式は通信のもの（`protocol.ts`）と
+ * 同じで、置き場から取得する時は全部の項目を持つ。
+ */
+export type ScreenPreferences = Required<Extract<ToClient, { readonly kind: '画面の好み' }>['preferences']>
+
+/** 保存する時は、切り替えた項目だけを渡す（ADR-0087）。渡さなかった項目は、そのまま残る。 */
+export type ScreenPreferenceChanges = Extract<FromClient, { readonly kind: '画面の好みを保存する' }>['preferences']
 
 export interface Store {
   /**
@@ -446,10 +457,10 @@ export interface Store {
    * 書けなかったときに接続を止めるかは呼ぶ側が決める（`serve.ts`）。ここは投げるだけである。
    */
   recordConnection(participant: ParticipantId): void
-  /** その人の画面の好み（ADR-0083）。まだ保存していなければ、既定の値（演出を表示する）。 */
+  /** その人の画面の好み（ADR-0083）。まだ保存していない項目は、既定の値（演出を表示する、「決意」は聞かない）。 */
   screenPreferencesOf(participant: ParticipantId): ScreenPreferences
-  /** 画面の好みを保存する。前に保存したものは置き換わる。 */
-  saveScreenPreferences(participant: ParticipantId, preferences: ScreenPreferences): void
+  /** 画面の好みのうち、渡した項目を保存する。渡さなかった項目は変更しない（ADR-0087）。 */
+  saveScreenPreferences(participant: ParticipantId, changes: ScreenPreferenceChanges): void
   close(): void
 }
 
@@ -550,10 +561,16 @@ export function openStore(path: string, options: OpenStoreOptions = {}): Store {
   const copyCount = db.prepare('select count(*) as n from recipe_copies where recipe = ?')
   const insertCopy = db.prepare('insert into recipe_copies (recipe, copied_at) values (?, ?)')
   const insertConnection = db.prepare('insert into connections (identity, connected_at) values (?, ?)')
-  const preferencesRow = db.prepare('select skip_animations from screen_preferences where identity = ?')
-  const savePreferences = db.prepare(
+  const preferencesRow = db.prepare('select skip_animations, confirm_determination from screen_preferences where identity = ?')
+  // 項目ごとに別の文にする。届かなかった項目を、前の値のまま残すためである（ADR-0087）。
+  // `skip_animations` には既定の値が無いので、行を作成する時は 0（演出を表示する）を入れる。
+  const saveSkipAnimations = db.prepare(
     `insert into screen_preferences (identity, skip_animations) values (?, ?)
      on conflict (identity) do update set skip_animations = excluded.skip_animations`,
+  )
+  const saveConfirmDetermination = db.prepare(
+    `insert into screen_preferences (identity, skip_animations, confirm_determination) values (?, 0, ?)
+     on conflict (identity) do update set confirm_determination = excluded.confirm_determination`,
   )
 
   /**
@@ -854,10 +871,15 @@ export function openStore(path: string, options: OpenStoreOptions = {}): Store {
     },
     screenPreferencesOf: (participant) => {
       const row = preferencesRow.get(identityOf(participant))
-      return { skipAnimations: row !== undefined && int(row, 'skip_animations') !== 0 }
+      return {
+        skipAnimations: row !== undefined && int(row, 'skip_animations') !== 0,
+        confirmDetermination: row !== undefined && int(row, 'confirm_determination') !== 0,
+      }
     },
-    saveScreenPreferences: (participant, preferences) => {
-      savePreferences.run(identityOf(participant), preferences.skipAnimations ? 1 : 0)
+    saveScreenPreferences: (participant, changes) => {
+      const identity = identityOf(participant)
+      if (changes.skipAnimations !== undefined) saveSkipAnimations.run(identity, changes.skipAnimations ? 1 : 0)
+      if (changes.confirmDetermination !== undefined) saveConfirmDetermination.run(identity, changes.confirmDetermination ? 1 : 0)
     },
     close: () => {
       db.close()

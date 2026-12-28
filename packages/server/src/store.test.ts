@@ -1213,12 +1213,17 @@ describe('接続の記録', () => {
   })
 })
 
-/** 画面の好み（ADR-0083）。最初の項目は、CPU とのデュエルで演出を表示しないかである。 */
+/**
+ * 画面の好み（ADR-0083、ADR-0087）。項目は、CPU とのデュエルで演出を表示しないかと、「決意」の使用を
+ * 確認するかである。
+ */
 describe('画面の好み', () => {
-  it('保存していなければ、演出を表示する', () => {
+  const defaults = { skipAnimations: false, confirmDetermination: false }
+
+  it('保存していなければ、演出を表示し、「決意」は聞かない', () => {
     const store = openStore(':memory:')
 
-    expect(store.screenPreferencesOf(store.identify('google', '10001'))).toEqual({ skipAnimations: false })
+    expect(store.screenPreferencesOf(store.identify('google', '10001'))).toEqual(defaults)
     store.close()
   })
 
@@ -1228,12 +1233,57 @@ describe('画面の好み', () => {
     const other = store.identify('google', '10002')
 
     store.saveScreenPreferences(me, { skipAnimations: true })
-    expect(store.screenPreferencesOf(me)).toEqual({ skipAnimations: true })
-    expect(store.screenPreferencesOf(other)).toEqual({ skipAnimations: false })
+    expect(store.screenPreferencesOf(me)).toEqual({ ...defaults, skipAnimations: true })
+    expect(store.screenPreferencesOf(other)).toEqual(defaults)
 
     store.saveScreenPreferences(me, { skipAnimations: false })
-    expect(store.screenPreferencesOf(me)).toEqual({ skipAnimations: false })
+    expect(store.screenPreferencesOf(me)).toEqual(defaults)
     store.close()
+  })
+
+  it('渡した項目だけが書き換わり、渡さなかった項目は残る', () => {
+    const store = openStore(':memory:')
+    const me = store.identify('google', '10001')
+
+    store.saveScreenPreferences(me, { confirmDetermination: true })
+    store.saveScreenPreferences(me, { skipAnimations: true })
+
+    expect(store.screenPreferencesOf(me)).toEqual({ skipAnimations: true, confirmDetermination: true })
+    store.close()
+  })
+
+  /** 置き場は差し替えても消えない（ADR-0018）。前の版が作成した好みの表にも、そのまま通る。 */
+  it('「決意」の列が無い好みの表を開くと、保存したものは残り、前の版の書き込みも通る', () => {
+    const path = `${tmpdir()}/revolution-preferences-${randomUUID()}.sqlite`
+    const before = openStore(path)
+    const me = before.identify('google', '10001')
+    before.close()
+
+    const raw = new DatabaseSync(path)
+    raw.exec('drop table screen_preferences')
+    raw.exec('create table screen_preferences (identity integer primary key references identities (id), skip_animations integer not null)')
+    raw.prepare('insert into screen_preferences (identity, skip_animations) values (?, 1)').run(Number(me))
+    raw.close()
+
+    const opened = openStore(path)
+    expect(opened.screenPreferencesOf(me)).toEqual({ skipAnimations: true, confirmDetermination: false })
+    opened.saveScreenPreferences(me, { confirmDetermination: true })
+    opened.close()
+
+    // 前の版は、この列を知らずに `skip_animations` だけを書き込む。
+    const older = new DatabaseSync(path)
+    older
+      .prepare(
+        `insert into screen_preferences (identity, skip_animations) values (?, 0)
+         on conflict (identity) do update set skip_animations = excluded.skip_animations`,
+      )
+      .run(Number(me))
+    older.close()
+
+    const again = openStore(path)
+    expect(again.screenPreferencesOf(me)).toEqual({ skipAnimations: false, confirmDetermination: true })
+    again.close()
+    for (const suffix of ['', '-wal', '-shm']) rmSync(`${path}${suffix}`, { force: true })
   })
 
   /** 置き場は差し替えても消えない（ADR-0018）。好みの表を持たない置き場にも、そのまま通る。 */
@@ -1261,12 +1311,12 @@ describe('画面の好み', () => {
     expect(opened.decksOf(me)).toEqual([{ id: deck, ...draft }])
     expect(opened.recipeCards('かぎ1')).toEqual(['TEST-0'])
     expect(opened.openDuels()).toEqual(duels)
-    expect(opened.screenPreferencesOf(me)).toEqual({ skipAnimations: false })
+    expect(opened.screenPreferencesOf(me)).toEqual(defaults)
     opened.saveScreenPreferences(me, { skipAnimations: true })
     opened.close()
 
     const again = openStore(path)
-    expect(again.screenPreferencesOf(me)).toEqual({ skipAnimations: true })
+    expect(again.screenPreferencesOf(me)).toEqual({ ...defaults, skipAnimations: true })
     again.close()
     for (const suffix of ['', '-wal', '-shm']) rmSync(`${path}${suffix}`, { force: true })
   })

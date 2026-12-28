@@ -483,6 +483,11 @@ export function hasGuts(card: Card): boolean {
   return hasKeyword(card, '根性')
 }
 
+/** そのカードが「決意」を持つか（総合ルール 第5部 第7章 2）。 */
+export function hasDetermination(card: Card): boolean {
+  return hasKeyword(card, '決意')
+}
+
 /** そのカードが「気合」を持つか（総合ルール 第5部 第9章 2）。 */
 export function hasSpirit(card: Card): boolean {
   return hasKeyword(card, '気合')

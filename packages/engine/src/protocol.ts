@@ -790,7 +790,14 @@ export type FromClient =
    * ログインした人ごとに覚えるので、ログインを持たない立て方では断られる。この種類を知らない
    * 古いサーバは「読めないメッセージ」として断り、何も保存されない。
    */
-  | { readonly kind: '画面の好みを保存する'; readonly preferences: { readonly skipAnimations: boolean } }
+  | {
+      readonly kind: '画面の好みを保存する'
+      /**
+       * 切り替えた項目だけを持つ（ADR-0087）。サーバは届いた項目だけを書き換える。古いタブから
+       * 丸ごと保存すると、ほかの項目が元に戻るためである。項目が 1 つも無いものは断る。
+       */
+      readonly preferences: { readonly skipAnimations?: boolean; readonly confirmDetermination?: boolean }
+    }
 
 /** サーバからクライアントへ送るもの。 */
 export type ToClient =
@@ -1053,13 +1060,17 @@ export type ToClient =
   | { readonly kind: 'レシピの一覧'; readonly order: RecipeListOrder; readonly recipes: readonly WireRecipeSummary[] }
   | { readonly kind: '行えなかった'; readonly reason: string }
   /**
-   * その人の画面の好み（ADR-0083）。ログインした人にだけ、入った直後と、`画面の好みを保存する`
-   * への返事として届く。`skipAnimations` は、CPU とのデュエルで演出を表示しないかである。
+   * その人の画面の好み（ADR-0083、ADR-0087）。ログインした人にだけ、入った直後と、`画面の好みを保存する`
+   * への返事として届く。保存した後の全部の項目を持つ。
+   *
+   * - `skipAnimations` は、CPU とのデュエルで演出を表示しないかである。
+   * - `confirmDetermination` は、「決意」を持つユニットを中央エリアにプレイする時に、使用するかを
+   *   聞くかである。画面とサーバは別々にデプロイされるので、古いサーバからは届かない。
    *
    * 画面から尋ねる方式にしないのは、古いサーバに尋ねると断りの文が画面に表示されるためである。
-   * 届かなければ、画面は既定の値（演出を表示する）のまま動く。
+   * 届かなければ、画面は既定の値（演出を表示する、「決意」は聞かない）のまま動く。
    */
-  | { readonly kind: '画面の好み'; readonly preferences: { readonly skipAnimations: boolean } }
+  | { readonly kind: '画面の好み'; readonly preferences: { readonly skipAnimations: boolean; readonly confirmDetermination?: boolean } }
 
 /**
  * ログインしていないので繋げない（ADR-0019）。`行えなかった` の `reason` に載る。

@@ -155,6 +155,7 @@ button.b:disabled { opacity: 0.5; cursor: default; }
   <button data-v="confirm">確認</button>
   <button data-v="choose">選ぶ</button>
   <button data-v="plan-zone">プランゾーンのカード</button>
+  <button data-v="determination">「決意」の使用</button>
   <button data-v="deck">山札</button>
   <button data-v="sending">通信中</button>
   <button data-v="ability">能力を選ぶ</button>
@@ -210,6 +211,15 @@ const variants = {
       <p class="dialog__subject">見本・夢見るユニット</p>
       <p class="dialog__lead">どれにしますか？</p><p class="dialog__sending" role="status"></p>
       <div class="dialog__actions"><button class="b focus">プレイする</button><button class="b">プランする</button></div>
+      <div class="dialog__cancel"><button class="b">キャンセル</button></div></div></div>`,
+  },
+  determination: {
+    detail: '<h3>見本・旗手</h3><p>ユニット／緑／レベル3</p><p>ＢＰ 4500／ＳＰ 1000</p><p>決意（キーワード能力）</p>',
+    note: '「決意」の使用を確認する設定の時に、「決意」を持つユニットを選んで中央エリアのスクエアを押したとき（ADR-0087）。見た目は選ぶダイアログと同じで、2 つの手を同じ重みで並べる。見出しはカード名（プランゾーンから「夢」でプレイする時も同じ）。フォーカスは「使用する」に置く。',
+    html: `<div class="dialog"><div class="dialog__box" role="dialog" aria-labelledby="t"><h2 class="dialog__title" id="t">見本・旗手</h2>
+      <p class="dialog__subject">中央エリアの左ラインにプレイ</p>
+      <p class="dialog__lead">「決意」を使用しますか？</p><p class="dialog__sending" role="status"></p>
+      <div class="dialog__actions"><button class="b focus">使用する（中央エリアに残る）</button><button class="b">使用しない（捨札に置かれる）</button></div>
       <div class="dialog__cancel"><button class="b">キャンセル</button></div></div></div>`,
   },
   deck: {

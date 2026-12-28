@@ -519,6 +519,18 @@ export interface GutsAbility {
 }
 
 /**
+ * キーワード能力「決意」（総合ルール 第5部 第7章）。
+ *
+ * 「あなたは、このカードを中央エリアのスクエアに味方エリアであるかのようにプレイできる」という
+ * 常在型能力である（同 2）。使用しないことも選べる（同 3）ので、能力を持つことと使用することは
+ * 別で、使用するかはプレイの宣言（`PlayDeclaration.determination`）で伝える（ADR-0087）。
+ */
+export interface DeterminationAbility {
+  readonly kind: '常在型能力'
+  readonly keyword: '決意'
+}
+
+/**
  * キーワード能力「希望」（総合ルール 第5部 第3章）。
  *
  * 「このカードがスマッシュゾーンに表向きで置かれた時、このカードと同じ色のカードがあなたの
@@ -601,7 +613,13 @@ export interface FriendshipAbility extends ModifyingAbility {
  * `DuelView.hasKeyword`）が、尋ねられるキーワードの範囲として使う。「希望」「勇気」は常在型
  * ではないのでここに含めない。
  */
-export type PassiveKeywordAbility = DreamAbility | PepAbility | TrustAbility | GutsAbility | FriendshipAbility
+export type PassiveKeywordAbility =
+  | DreamAbility
+  | PepAbility
+  | TrustAbility
+  | GutsAbility
+  | FriendshipAbility
+  | DeterminationAbility
 
 export type PassiveKeyword = PassiveKeywordAbility['keyword']
 
@@ -954,6 +972,7 @@ export type Ability =
   | PepAbility
   | TrustAbility
   | GutsAbility
+  | DeterminationAbility
   | HopeAbility
   | ModifyingAbility
   | FriendshipAbility
@@ -1062,6 +1081,9 @@ export const trust: TrustAbility = { kind: '常在型能力', keyword: '信頼' 
 
 /** 「根性」。「夢」と同じく 1 つを使い回す。 */
 export const guts: GutsAbility = { kind: '常在型能力', keyword: '根性' }
+
+/** 「決意」。「夢」と同じく 1 つを使い回す。 */
+export const determination: DeterminationAbility = { kind: '常在型能力', keyword: '決意' }
 
 /**
  * キーワード能力「気合」（総合ルール 第5部 第9章）。

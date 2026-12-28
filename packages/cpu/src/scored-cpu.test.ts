@@ -9,6 +9,7 @@ import {
   defineTrap,
   defineUnit,
   destroy,
+  determination,
   dream,
   emptyDuelState,
   granting,
@@ -284,6 +285,141 @@ describe('メインフェイズ', () => {
     expect(action?.kind).toBe('カードをプレイする')
     if (action?.kind !== 'カードをプレイする') return
     expect(action.declaration.square?.row).toBe(OWN_AREA)
+  })
+
+  /**
+   * 総合ルール 第5部 第7章 2・3。「決意」を使用したユニットは中央エリアに残り、使用しなければ捨札に置かれる
+   * （ADR-0087）。
+   */
+  it.each([
+    ['空いている中央エリア', undefined],
+    ['勝てる敵がいる中央エリア', at(CENTER, 0)],
+  ])('味方エリアが自分のユニットで埋まっていれば、%s には「決意」を使用してプレイする', (_, enemySquare) => {
+    const determined = defineUnit({ name: 'テスト・決意', level: 0, bp: 3000, sp: 1000, moveIcon: ['上'], abilities: [determination] })
+    let state = withZone(sceneAt('メインフェイズ'), '先攻', '手札', [instantiate({ id: 'h', card: determined, owner: '先攻' })])
+    // 味方エリアは埋まっていて、プレイできるのは中央エリアだけにする。
+    for (const column of [0, 1, 2]) state = onSquare(state, at(OWN_AREA, column), `a${column}`, unit('味方', 1000, 0), '先攻')
+    if (enemySquare !== undefined) state = onSquare(state, enemySquare, 'e', unit('弱い敵', 1000, 1000), '後攻')
+
+    const action = picked(state)
+
+    expect(action?.kind).toBe('カードをプレイする')
+    if (action?.kind !== 'カードをプレイする') return
+    expect(action.declaration.determination).toBe(true)
+    expect(action.declaration.square?.row).toBe(CENTER)
+  })
+
+  /** ADR-0087。中央エリアは相手もユニットをプレイできて倒されやすく、味方エリアからは次のターンに移動できる。 */
+  it('味方エリアに空きがあり、手札のユニットが「決意」を持つ 1 枚だけなら、味方エリアへプレイする', () => {
+    const determined = defineUnit({ name: 'テスト・決意', level: 0, bp: 3000, sp: 1000, moveIcon: ['上'], abilities: [determination] })
+    const state = withZone(sceneAt('メインフェイズ'), '先攻', '手札', [instantiate({ id: 'h', card: determined, owner: '先攻' })])
+
+    const action = picked(state)
+
+    expect(action?.kind).toBe('カードをプレイする')
+    if (action?.kind !== 'カードをプレイする') return
+    expect(action.declaration.square?.row).toBe(OWN_AREA)
+  })
+
+  /** 総合ルール 第5部 第7章 2、第3部 第15章 1。 */
+  it('味方エリアに空きがあっても、中央エリアの敵を倒して残れるなら、「決意」を使用してそのスクエアへプレイする', () => {
+    const determined = defineUnit({ name: 'テスト・決意', level: 0, bp: 3000, sp: 1000, moveIcon: ['上'], abilities: [determination] })
+    let state = withZone(sceneAt('メインフェイズ'), '先攻', '手札', [instantiate({ id: 'h', card: determined, owner: '先攻' })])
+    state = onSquare(state, at(CENTER, 0), 'e', unit('弱い敵', 1000, 1000), '後攻')
+
+    expect(picked(state)).toEqual({
+      kind: 'カードをプレイする',
+      declaration: { card: 'h', square: at(CENTER, 0), determination: true },
+    })
+  })
+
+  /**
+   * 総合ルール 第5部 第7章 2、第1部 第2章 3-1・3-2・3-4、ADR-0087。味方エリアは 3 スクエアしか無いので、
+   * 手札のほかのユニットで埋められる時は、中央エリアにもプレイできることが得になる。
+   */
+  describe('味方エリアに空きがある時の、敵のいない中央エリアへの「決意」を使用するプレイ', () => {
+    const determined = defineUnit({ name: 'テスト・決意', level: 1, bp: 3000, sp: 1000, moveIcon: ['上'], abilities: [determination] })
+    const paidUnit = unit('レベル1', 2000, 1000, 1)
+    const freeUnit = unit('レベル0', 2000, 1000)
+    const highLevelUnit = unit('レベル5', 2000, 1000, 5)
+    const blueUnit = defineUnit({ name: 'テスト・青のユニット', level: 1, colors: ['青'], bp: 2000, sp: 1000, moveIcon: ['上'] })
+    const colorless = unit('エネルギー', 0, 0)
+    const blue = defineUnit({ name: 'テスト・青のエネルギー', level: 0, colors: ['青'], bp: 0, sp: 0 })
+    const use: LegalAction = { kind: 'カードをプレイする', declaration: { card: 'h', square: at(CENTER, 0), determination: true } }
+
+    interface HandAndEnergy {
+      readonly others: readonly Card[]
+      readonly released: readonly Card[]
+      readonly frozen?: readonly Card[]
+      /** 味方エリアに敵がいるか。 */
+      readonly invaded?: boolean
+    }
+
+    /** 中央エリアへの「決意」を使用するプレイと、放棄だけから選ばせる。 */
+    function pickedBetweenUseAndPass({ others, released, frozen = [], invaded = false }: HandAndEnergy): LegalAction | undefined {
+      const hand = [determined, ...others].map((card, index) =>
+        instantiate({ id: index === 0 ? 'h' : `h${index}`, card, owner: '先攻' }),
+      )
+      const energy = [...released, ...frozen].map((card, index) => ({
+        ...instantiate({ id: `energy${index}`, card, owner: '先攻' }),
+        orientation: index < released.length ? ('リリース' as const) : ('フリーズ' as const),
+      }))
+      let state = withZone(withZone(sceneAt('メインフェイズ'), '先攻', '手札', hand), '先攻', 'エネルギーゾーン', energy)
+      if (invaded) state = onSquare(state, at(OWN_AREA, 2), 'e', unit('強い敵', 9000, 0), '後攻')
+
+      expect(legalActions(state)).toContainEqual(use)
+      const view = { ...actionViewOf(state, state.turn.priority), actions: [PASS, use] }
+      return scoredCpu.pickAction(view, randomFromSeed(1))?.action
+    }
+
+    it.each<[string, HandAndEnergy]>([
+      [
+        '支払った後のエネルギーで、残りの 3 枚をプレイできる',
+        { others: [paidUnit, paidUnit, paidUnit], released: [colorless, colorless, colorless, colorless] },
+      ],
+      ['残りの 3 枚がレベル 0 で、エネルギーが要らない', { others: [freeUnit, freeUnit, freeUnit], released: [colorless] }],
+      [
+        '味方エリアの 1 スクエアに敵がいて、残りの 2 枚で空きを埋められる',
+        { others: [freeUnit, freeUnit], released: [colorless], invaded: true },
+      ],
+    ])('%s なら、使用してプレイする', (_, situation) => {
+      expect(pickedBetweenUseAndPass(situation)).toEqual(use)
+    })
+
+    it.each<[string, HandAndEnergy]>([
+      [
+        'エネルギーが 1 枚足りず、残りを 2 枚しかプレイできない',
+        { others: [paidUnit, paidUnit, paidUnit], released: [colorless, colorless, colorless], frozen: [colorless] },
+      ],
+      ['手札のほかのユニットが 2 枚しか無い', { others: [freeUnit, freeUnit], released: [colorless] }],
+      [
+        '手札のほかのユニットが、レベルの条件を満たさない',
+        { others: [highLevelUnit, highLevelUnit, highLevelUnit], released: [colorless, colorless, colorless, colorless] },
+      ],
+      [
+        '手札のほかのユニットの色のエネルギーが、すべてフリーズ状態',
+        { others: [blueUnit, blueUnit, blueUnit], released: [colorless, colorless, colorless, colorless], frozen: [blue] },
+      ],
+    ])('%s なら、使用するプレイを選ばない', (_, situation) => {
+      expect(pickedBetweenUseAndPass(situation)).toEqual(PASS)
+    })
+  })
+
+  /**
+   * 総合ルール 第5部 第7章 3、ADR-0087。中央エリアで倒される予測なら、使用してもしなくても点数は同じになる。
+   * その時は、シードによらず使用する手を選ぶ。
+   */
+  it('2 つの手が同じ点数なら、「決意」を使用する手を選ぶ', () => {
+    const determined = defineUnit({ name: 'テスト・決意', level: 0, bp: 1000, sp: 1000, moveIcon: ['上'], abilities: [determination] })
+    let state = withZone(sceneAt('メインフェイズ'), '先攻', '手札', [instantiate({ id: 'h', card: determined, owner: '先攻' })])
+    state = onSquare(state, at(CENTER, 0), 'e', unit('強い敵', 5000, 0), '後攻')
+    const use: LegalAction = { kind: 'カードをプレイする', declaration: { card: 'h', square: at(CENTER, 0), determination: true } }
+    const decline: LegalAction = { kind: 'カードをプレイする', declaration: { card: 'h', square: at(CENTER, 0) } }
+    const view = { ...actionViewOf(state, state.turn.priority), actions: [decline, use] }
+
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      expect(scoredCpu.pickAction(view, randomFromSeed(seed))?.action).toEqual(use)
+    }
   })
 
   /** 総合ルール 第3部 第9章 1。敵エリアからスマッシュすると＋500 になるので、空いた敵エリアへ進む。 */

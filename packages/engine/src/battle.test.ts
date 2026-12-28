@@ -8,6 +8,7 @@ import {
   cardsOn,
   defineTrap,
   defineUnit,
+  determination,
   emptyDuelState,
   instantiate,
   passOutcome,
@@ -276,7 +277,7 @@ function stateOf(outcome: ActionOutcome): DuelState {
  * ことで、フェイズや優先権、待機中のバンクが実際の進行どおりになる。手札にはトラップも
  * 1 枚あり、バトル中に行動できるかどうかを試せるようにしてある。
  */
-function battleByPlaying(square: Square, played: UnitCard = vanilla): DuelState {
+function battleByPlaying(square: Square, played: UnitCard = vanilla, declared: { readonly determination?: true } = {}): DuelState {
   let current = stockedDuelState()
   while (current.turn.phase !== 'メインフェイズ') current = pass(current)
 
@@ -285,7 +286,7 @@ function battleByPlaying(square: Square, played: UnitCard = vanilla): DuelState 
   const ready = putInZone(putInZone(pass(current), '先攻', '手札', hand), '先攻', 'エネルギーゾーン', energies)
   const board = putOnSquare(ready, square, unitOf('攻撃された', vanilla, '後攻'))
 
-  return stateOf(playCard(board, { card: '攻撃した', square }, chooseFirst))
+  return stateOf(playCard(board, { card: '攻撃した', square, ...declared }, chooseFirst))
 }
 
 // 総合ルール 第3部 第11章 1、第4部 第14章 4-4（ADR-0006）
@@ -682,6 +683,24 @@ describe('中央エリアを指定してプレイされたユニット', () => {
 
     expect(cardsOn(ended, centerSquare)).toEqual([])
     expect(idsOf(cardsIn(ended, '先攻', '捨札'))).toEqual(['攻撃した'])
+  })
+
+  // 総合ルール 第5部 第7章 2（ADR-0006）
+  it('「決意」を使用してプレイし、バトルに勝って残ったユニットは、中央エリアに残る', () => {
+    const determined = defineUnit({
+      name: 'テスト・大ＢＰの決意',
+      level: 1,
+      colors: ['赤'],
+      bp: 5000,
+      sp: 1000,
+      abilities: [determination],
+    })
+
+    const ended = afterBattle(battleByPlaying(centerSquare, determined, { determination: true }))
+
+    expect(idsOf(cardsOn(ended, centerSquare))).toEqual(['攻撃した'])
+    expect(cardsIn(ended, '先攻', '捨札')).toEqual([])
+    expect(discardedByRule(ended)).toEqual([['攻撃された']])
   })
 
   // 総合ルール 第4部 第14章 4-6・4-10（ADR-0006）

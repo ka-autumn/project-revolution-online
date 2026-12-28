@@ -1,4 +1,4 @@
-import { activatedAbilitiesOf, courageOf, hasDream, hopeOf, nextInt, squareInDirection } from '@revolution/engine'
+import { activatedAbilitiesOf, courageOf, hasDetermination, hasDream, hopeOf, nextInt, squareInDirection } from '@revolution/engine'
 import type {
   Card,
   CardId,
@@ -15,7 +15,7 @@ import type {
   WireCandidate,
   WireChoice,
 } from '@revolution/engine'
-import { NEVER, arrivalScore, moveGain, threatOf } from './arrival.js'
+import { NEVER, arrivalScore, moveGain, playCostOf, threatOf } from './arrival.js'
 import type { Arrival, Viewpoint } from './arrival.js'
 import { movePrevented, onSquare } from './effect-view.js'
 import type { ProbeSetting } from './effect-view.js'
@@ -126,14 +126,6 @@ function keepBasePoints(card: Card): number {
 // ユニットのプレイと移動
 // ---------------------------------------------------------------------------------------------
 
-/**
- * そのカードをプレイする・発動する時に、フリーズするエネルギーの枚数（総合ルール 第2部 第20章 1-3・2-3・3-10）。
- * レベル 0 のカードは、エネルギーをフリーズしない（同 第1部 第2章 3-4）。
- */
-function playCostOf(card: Card): number {
-  return card.level === 0 ? 0 : 1
-}
-
 /** 登場した時に誘発する能力の損得。登場させたものとして効果を回す。 */
 function appearanceScore(context: Context, card: UnitCard, square: Square, id: CardId): number {
   const arriving: SeenUnit = {
@@ -162,7 +154,7 @@ function appearanceScore(context: Context, card: UnitCard, square: Square, id: C
   }, 0)
 }
 
-function playScore(context: Context, id: CardId, square: Square | undefined): number {
+function playScore(context: Context, id: CardId, square: Square | undefined, usesDetermination = false): number {
   const card = cardOf(context.perspective, id)
   if (card === undefined) return NEVER
 
@@ -175,6 +167,7 @@ function playScore(context: Context, id: CardId, square: Square | undefined): nu
       fighter: fighterOfCard(card),
       from: { card: id, energyUsed: playCostOf(card) },
       played: true,
+      usesDetermination,
     }
     return arrivalScore(context, arrival, square) + appearanceScore(context, card, square, id) - ENERGY_USE
   }
@@ -241,7 +234,11 @@ function bestUnitPlay(context: Context): number {
     for (const square of SQUARES) {
       if (areaFor(me, square) === '敵エリア') continue
       if (context.units.some((unit) => unit.controller === me && sameSquare(unit.square, square))) continue
-      best = Math.max(best, playScore(context, each.id, square))
+      // 「決意」を持つユニットは、中央エリアへは使用してプレイすると見込む。
+      // 継続効果で与えられた「決意」を参照せず、カードに書かれた能力だけで判定するのは、自分の射影が、手札の
+      // カードに与えられたキーワード能力を持たないため（持つのは、プランゾーンのカードの「夢」などだけ）。
+      // 「決意」を与える効果を実装する時は、射影に持たせて、ここでも参照する。
+      best = Math.max(best, playScore(context, each.id, square, hasDetermination(each.card)))
     }
   }
   return best
@@ -485,7 +482,7 @@ function scoreAction(context: Context, action: LegalAction): number {
     case 'トラップを廃棄する':
       return NEVER
     case 'カードをプレイする':
-      return playScore(context, action.declaration.card, action.declaration.square)
+      return playScore(context, action.declaration.card, action.declaration.square, action.declaration.determination === true)
     case 'トラップとしてプレイする':
       return cardOf(context.perspective, action.card)?.type === 'トラップ' ? SET_TRAP : NEVER
     case 'トラップを発動する':
@@ -499,21 +496,44 @@ function scoreAction(context: Context, action: LegalAction): number {
   }
 }
 
-/** いちばん点数の高い手。同じ点数なら乱数で選ぶ。 */
+/**
+ * 同じカードを同じスクエアへプレイする 2 つの手が、どちらもいちばん高い点数なら、「決意」を使用する手を残す
+ * （ADR-0087）。人の操作の既定と向きをそろえる。相手の見えない情報で予測が外れても、使用していれば、
+ * ユニットは捨札に置かれずに済む。
+ */
+function preferDetermination(best: readonly LegalAction[]): readonly LegalAction[] {
+  const used = best.flatMap((action) =>
+    action.kind === 'カードをプレイする' && action.declaration.determination === true ? [action.declaration] : [],
+  )
+  // 使用する手が無ければ突き合わせない。「決意」を持つカードの無いデュエルに、判断のたびの比較を追加しない。
+  if (used.length === 0) return best
+
+  return best.filter((action) => {
+    if (action.kind !== 'カードをプレイする' || action.declaration.determination === true) return true
+    const { card, square } = action.declaration
+    return !used.some(
+      (other) => other.card === card && other.square !== undefined && square !== undefined && sameSquare(other.square, square),
+    )
+  })
+}
+
+/** いちばん点数の高い手。同じ点数なら、`narrow` で絞ってから乱数で選ぶ。 */
 function pickBest<T>(
   items: readonly T[],
   scoreOf: (item: T) => number,
   random: Random,
+  narrow: (best: readonly T[]) => readonly T[] = (best) => best,
 ): { readonly item: T; readonly random: Random } | undefined {
   const scored = items.map((item) => ({ item, score: scoreOf(item) }))
   const top = Math.max(...scored.map((each) => each.score))
-  const best = scored.filter((each) => each.score >= top - EPSILON)
-  if (best.length === 0) return undefined
-  if (best.length === 1) return best[0] === undefined ? undefined : { item: best[0].item, random }
+  const best = narrow(scored.filter((each) => each.score >= top - EPSILON).map((each) => each.item))
+  const [first] = best
+  if (first === undefined) return undefined
+  if (best.length === 1) return { item: first, random }
 
   const picked = nextInt(random, best.length)
   const chosen = best[picked.value]
-  return chosen === undefined ? undefined : { item: chosen.item, random: picked.random }
+  return chosen === undefined ? undefined : { item: chosen, random: picked.random }
 }
 
 function pickAction(view: ActionView, random: Random): { readonly action: LegalAction; readonly random: Random } | undefined {
@@ -529,7 +549,7 @@ function pickAction(view: ActionView, random: Random): { readonly action: LegalA
     if (action !== undefined) return { action, random }
   }
 
-  const picked = pickBest(view.actions, (action) => scoreAction(context, action), random)
+  const picked = pickBest(view.actions, (action) => scoreAction(context, action), random, preferDetermination)
   return picked === undefined ? undefined : { action: picked.item, random: picked.random }
 }
 

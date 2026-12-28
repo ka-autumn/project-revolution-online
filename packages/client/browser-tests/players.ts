@@ -89,16 +89,19 @@ function nextOfKind(socket: WebSocket, wanted: string): Promise<Record<string, u
 }
 
 /**
- * 画面の好み（ADR-0083）を既定の「演出を表示する」に戻す。サーバは人ごとに覚えるので、筋書きが有効にしたまま
- * 終わると、同じ人を使う後の筋書きで演出が表示されなくなる。サーバは接続した直後に画面の好みを送ってくる。
+ * 画面の好み（ADR-0083・ADR-0087）を既定の値（演出を表示する・「決意」の使用を確認しない）に戻す。サーバは人ごとに
+ * 覚えるので、筋書きが有効にしたまま終わると、同じ人を使う後の筋書きの動きが変化する。サーバは接続した直後に画面の
+ * 好みを送ってくる。
  */
 async function resetScreenPreferences(server: GameServer, token: string): Promise<void> {
   const socket = connect(server, token)
   try {
-    const { preferences } = (await nextOfKind(socket, '画面の好み')) as { readonly preferences: { readonly skipAnimations: boolean } }
-    if (preferences.skipAnimations) {
+    const { preferences } = (await nextOfKind(socket, '画面の好み')) as {
+      readonly preferences: { readonly skipAnimations: boolean; readonly confirmDetermination: boolean }
+    }
+    if (preferences.skipAnimations || preferences.confirmDetermination) {
       const saved = nextOfKind(socket, '画面の好み')
-      socket.send(JSON.stringify({ kind: '画面の好みを保存する', preferences: { ...preferences, skipAnimations: false } }))
+      socket.send(JSON.stringify({ kind: '画面の好みを保存する', preferences: { skipAnimations: false, confirmDetermination: false } }))
       await saved
     }
   } finally {

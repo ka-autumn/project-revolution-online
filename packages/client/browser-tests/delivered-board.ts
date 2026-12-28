@@ -37,9 +37,15 @@ async function startDuel(page: Page): Promise<WirePerspective> {
   return boards.at(-1)!.perspective as WirePerspective
 }
 
-/** 対戦画面を開く。画面の時計は差し替えてある。 */
-export async function openDuel(browser: Parameters<typeof join>[0], width: number, height: number): Promise<{ page: Page; board: WirePerspective }> {
+/** 対戦画面を開く。画面の時計は差し替えてある。`touch` を付けると、`tap` を使える端末として開く。 */
+export async function openDuel(
+  browser: Parameters<typeof join>[0],
+  width: number,
+  height: number,
+  { touch = false }: { readonly touch?: boolean } = {},
+): Promise<{ page: Page; board: WirePerspective }> {
   const page = await join(browser, SCENARIO_SERVER, {
+    touch,
     // スマートフォンの幅のロビーはタブに分かれているので、PC の幅で始めてから、幅を変更する。
     viewport: { width: 1280, height },
     prepare: async (opened) => {

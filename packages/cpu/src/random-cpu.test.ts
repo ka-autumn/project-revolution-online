@@ -191,6 +191,18 @@ describe('CPU がユニットを登場させる場所', () => {
     expect(placingIn(state, candidatesOf(state), '味方エリア')).toBeGreaterThan(0)
   })
 
+  // ADR-0087。「決意」を使用したユニットは中央エリアに残る（総合ルール 第5部 第7章 2）ので、置き先にしてよい。
+  it('「決意」を使用する手は、味方エリアが空いていても中央エリアへプレイする', () => {
+    const state = readyToPlay()
+    const [card] = cardsIn(state, state.turn.active, '手札')
+    const [square] = squaresIn(state.turn.active, '中央エリア')
+    if (card === undefined || square === undefined) throw new Error('手札か中央エリアのスクエアが無い')
+    const use: LegalAction = { kind: 'カードをプレイする', declaration: { card: card.id, square, determination: true } }
+    const decline: LegalAction = { kind: 'カードをプレイする', declaration: { card: card.id, square } }
+
+    expect(randomCandidates({ ...viewOf(state), actions: [use, decline] })).toEqual([use])
+  })
+
   /** そこへ出すのは攻め込む手であって、空いた中央へ置きに行く手ではない。 */
   it('敵ユニットがいる中央エリアのスクエアには出す', () => {
     const ready = readyToPlay()

@@ -705,6 +705,7 @@ const state = {
   picked: 'd1', // 使用するデッキ。undefined = 選んでいない（#194）
   cpuPicked: 'd2',
   skipAnimations: false, // 「演出を表示しない」（サーバから届く画面の好み）
+  confirmDetermination: false, // 「決意」の使用を確認する（サーバから届く画面の好み。届かない立て方では画面が覚える）
   settingsOpen: false, // 上の帯の「設定」の窓
   deckPage: 0,
   unusable: true, // 確認用：使えないカード入りのデッキを並べるか
@@ -881,11 +882,9 @@ function topbar() {
   const me = el('div', 'me')
   me.append(avatar(), el('span', 'me__name', 'ヒヨリ'))
   me.setAttribute('aria-label', '名前：ヒヨリ')
-  // 画面の好みが届かない立て方（ログインなし）では、窓に表示する項目が無いのでボタンも表示しない
-  if (state.standing === 'ログインあり') {
-    const open = btn('⚙ 設定', () => set({ settingsOpen: true }), 'topbar__settings'); open.setAttribute('aria-haspopup', 'dialog')
-    n.append(open)
-  }
+  // 画面の好みが届かない立て方（ログインなし）でも、窓に「決意」の項目があるのでボタンを表示する
+  const open = btn('⚙ 設定', () => set({ settingsOpen: true }), 'topbar__settings'); open.setAttribute('aria-haspopup', 'dialog')
+  n.append(open)
   n.append(me)
   return n
 }
@@ -1341,21 +1340,28 @@ function settingsModal() {
   head.append(el('h2', 'panel__title', '設定'), x)
   const body = el('div', 'modal__body settings')
   // 切り替えたら、すぐ保存する。保存のボタンは置かない
-  const option = el('label', 'settings__option')
-  const check = document.createElement('input')
-  check.type = 'checkbox'
-  check.checked = state.skipAnimations
-  check.setAttribute('aria-describedby', 'setting-skip-note')
-  check.addEventListener('change', () => { state.skipAnimations = check.checked })
-  const note = el('span', 'mode__note', 'CPU戦で、フェイズの切り替わりなどの演出を表示せずに進めます')
-  note.id = 'setting-skip-note'
-  option.append(check, el('span', '', '演出を表示しない'), note)
-  body.append(option, el('p', 'mode__note settings__saved', '切り替えると、すぐ保存されます。別の端末でログインしても同じ設定になります'))
+  const settingOption = (key, label, noteText, noteId) => {
+    const option = el('label', 'settings__option')
+    const check = document.createElement('input')
+    check.type = 'checkbox'
+    check.checked = state[key]
+    check.setAttribute('aria-describedby', noteId)
+    check.addEventListener('change', () => { state[key] = check.checked })
+    const note = el('span', 'mode__note', noteText)
+    note.id = noteId
+    option.append(check, el('span', '', label), note)
+    return option
+  }
+  // 画面の好みが届かない立て方（ログインなし）では「決意」だけを表示し、保存しないので下の注記も表示しない
+  const saved = state.standing === 'ログインあり'
+  if (saved) body.append(settingOption('skipAnimations', '演出を表示しない', 'CPU戦で、フェイズの切り替わりなどの演出を表示せずに進めます', 'setting-skip-note'))
+  body.append(settingOption('confirmDetermination', '「決意」の使用を確認する', '「決意」を持つユニットを中央エリアにプレイする時に、使用するかを選びます。チェックを外している間は、確認せずに使用します', 'setting-determination-note'))
+  if (saved) body.append(el('p', 'mode__note settings__saved', '切り替えると、すぐ保存されます。別の端末でログインしても同じ設定になります'))
   const buttons = el('div', 'modal__buttons')
   buttons.append(el('span', 'modal__spacer'), btn('閉じる', close))
   box.append(head, body, buttons)
   back.append(box)
-  queueMicrotask(() => check.focus())
+  queueMicrotask(() => box.querySelector('input')?.focus())
   return back
 }
 
@@ -1379,7 +1385,7 @@ function render() {
   if (state.deckSheet) { const back = el('div', 'phone-only sheet-backdrop'); back.addEventListener('click', () => set({ deckSheet: false, menu: undefined })); lobby.append(back) }
   if (state.newsView) lobby.append(newsModal())
   if (state.joining) lobby.append(passwordModal())
-  if (state.settingsOpen && state.standing === 'ログインあり') lobby.append(settingsModal())
+  if (state.settingsOpen) lobby.append(settingsModal())
   app.replaceChildren(lobby)
   if (state.toast) app.append(el('div', 'toast', state.toast))
   renderSwitch()

@@ -96,6 +96,16 @@ const viewOf = (changed: Partial<LobbyView> = {}): LobbyView => ({
   waiting: false,
   phone: undefined,
   notices: { state: initialNotices(), pending: undefined, send: vi.fn() },
+  settings: {
+    open: false,
+    skipAnimations: undefined,
+    confirmDetermination: { checked: false, waiting: false },
+    keptByServer: false,
+    onOpen: vi.fn(),
+    onClose: vi.fn(),
+    onSkipAnimations: vi.fn(),
+    onConfirmDetermination: vi.fn(),
+  },
   ...changed,
 })
 
