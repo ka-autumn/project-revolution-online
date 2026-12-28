@@ -471,6 +471,11 @@ export type Instruction =
       readonly square: Square
       readonly orientation: '変えない'
     }
+  /**
+   * スクエアにいる 2 枚のユニットを、互いがいたスクエアに入れ替える（ADR-0088）。向きと支配者は
+   * 変更しない。名指しを隠す処理（`perspective.ts`）が `cards` を参照するので、プロパティ名を変更しない。
+   */
+  | { readonly kind: '入れ替える'; readonly cards: readonly [UnitOnSquare, UnitOnSquare] }
   | { readonly kind: '対象を持たない誘発型能力を作る'; readonly ability: CreatedUntargetedAbility }
   | {
       readonly kind: '誘発型能力を作る'
@@ -1149,7 +1154,11 @@ export function* letOpponentChooseFromMyHand(duel: DuelView): EffectStep<CardInZ
 }
 
 /**
- * カードを、能力の支配者の支配下でスクエアに置く。向きを指定する。
+ * カードをスクエアに置く。向きを指定する。
+ *
+ * 支配者は、置くカードがいまある場所で決まる（ADR-0088）。スクエアにいるユニットを別のスクエアに
+ * 置き直す時は、そのユニットの支配者のまま変更しない。敵のユニットを置き直しても、相手のユニット
+ * のままである。ゾーンにあるカードを置く時は、能力の支配者のユニットになる。
  *
  * これは「登場」ではない。プレイされたユニットがスクエアに置かれることだけを「登場」と
  * 呼ぶ（総合ルール 第2部 第20章 1-4-a）。効果によって置かれるこの経路では、
@@ -1188,6 +1197,19 @@ export function* placeOnSquare(card: CardInZone | UnitOnSquare, square: Square, 
   }
 
   yield { kind: 'スクエアへ置く', card, action, square, orientation: action === 'フリーズして置く' ? 'フリーズ' : 'リリース' }
+}
+
+/**
+ * スクエアにいる 2 枚のユニットを、同時に、互いがいたスクエアに入れ替える。向きと支配者は
+ * 変更しない（ADR-0088）。
+ *
+ * `placeOnSquare` を 2 回続けないのは、途中で 2 枚が同じスクエアに重なった盤面が画面の演出に
+ * 表示され、ログも 2 行になるためである。
+ *
+ * どちらかがもうスクエアにいなければ、この行動は実行されない（総合ルール 第1部 第1章 3）。
+ */
+export function* swapSquares(first: UnitOnSquare, second: UnitOnSquare): EffectStep<void> {
+  yield { kind: '入れ替える', cards: [first, second] }
 }
 
 /**

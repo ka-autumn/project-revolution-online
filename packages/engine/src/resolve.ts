@@ -15,6 +15,7 @@ import {
   putInZone,
   setOrientationInEnergyZone,
   setOrientationOnSquare,
+  swapOnSquares,
   topOfLibrary,
   withEventBreak,
   withoutEventBreaks,
@@ -106,6 +107,11 @@ export const CHOICE_PURPOSES = [
   '移動のコスト',
   /** 起動型能力のコストの支払い（同 第4部 第2章 1）。 */
   '起動のコスト',
+  /**
+   * 起動型能力のコストとして、味方を 1 枚選んでフリーズする（ADR-0088）。候補はスクエアにいる味方で、
+   * エネルギーを選ぶ `起動のコスト` と分けるのは、画面の問いの文と CPU の選び方が違うためである。
+   */
+  '起動のコストの味方',
   /** バンクから解決する能力を選ぶ（同 第2部 第21章 11-3）。 */
   '解決する能力',
   /** プランのめくりを置き換える能力を適用するか（同 第4部 第13章）。 */
@@ -812,17 +818,28 @@ function apply(
       // （総合ルール 第5部 第6章 3）も起こらない。指定された向きがそのまま使われる。
       // 「向きを変えない」なら、置く瞬間にスクエアにいるユニットの向きを使う。スクエアにいなければ
       // 実行されない（総合ルール 第1部 第1章 3）。
-      const orientation =
-        instruction.orientation === '変えない'
-          ? locateOnSquares(state, instruction.card.id)?.instance.orientation
-          : instruction.orientation
+      const located = locateOnSquares(state, instruction.card.id)
+      const orientation = instruction.orientation === '変えない' ? located?.instance.orientation : instruction.orientation
       if (orientation === undefined) return { state, value: undefined }
 
+      // スクエアにいるユニットを置き直す時は、支配者を変更しない。ゾーンから置くカードは、能力の
+      // 支配者のユニットになる（ADR-0088）。
       const moved = moveToSquare(state, instruction.card.id, instruction.square, {
-        controller: context.controller,
+        controller: located?.instance.controller ?? context.controller,
         orientation,
       })
       return { state: checkPlacedByEffect(moved, instruction.card.id), value: undefined }
+    }
+    case '入れ替える': {
+      const [first, second] = instruction.cards
+      if (!shown.has(first.id) || !shown.has(second.id)) {
+        throw new Error('効果に見せていないカードが対象にされた')
+      }
+      // 2 枚を同時に置き直す。どちらも置いた後に、侵入と「勇気」の起動条件を確認する（ADR-0039）。
+      // 置かれる順番は選ばせない（ADR-0088）。
+      const swapped = swapOnSquares(state, first.id, second.id)
+      if (swapped === state) return { state, value: undefined }
+      return { state: checkPlacedByEffect(checkPlacedByEffect(swapped, first.id), second.id), value: undefined }
     }
     case '対象を持たない誘発型能力を作る': {
       // 作成された能力の支配者は、作成した効果の支配者である（総合ルール 第4部 第7章 1）。対象が無いので、

@@ -933,6 +933,33 @@ export function moveToSquare(
 }
 
 /**
+ * スクエアにいる 2 枚を、同時に、互いがいたスクエアに置き直す。支配者も向きも、そのまま持っていく
+ * （ADR-0088）。どちらかがスクエアにいない、または 2 枚が同じスクエアにいる場合は、盤面はそのまま。
+ *
+ * 置く操作を 2 回続けない。途中で 2 枚が同じスクエアに重なった盤面ができ、演出に表示されてしまう
+ * ためである。「スクエアからスクエア」のゾーン移動なので、受けているダメージや、そのカードに影響を
+ * 与える効果は残る（`moveToSquare` と同じ、総合ルール 第2部 第21章 1-4）。
+ */
+export function swapOnSquares(state: DuelState, first: CardId, second: CardId): DuelState {
+  const a = locateOnSquares(state, first)
+  const b = locateOnSquares(state, second)
+  if (a === undefined || b === undefined) return state
+
+  const from = indexOfSquare(a.square)
+  const to = indexOfSquare(b.square)
+  if (from === to) return state
+
+  return {
+    ...state,
+    squares: state.squares.map((cards, index) => {
+      if (index === from) return [...cards.filter((each) => each !== a.instance), b.instance]
+      if (index === to) return [...cards.filter((each) => each !== b.instance), a.instance]
+      return cards
+    }),
+  }
+}
+
+/**
  * カードをいまある場所から取り除く。どのゾーンにもスクエアにもなければ `undefined`。
  *
  * カードが同時に 2 か所にあることはないので、見つかったところから取り除けばよい。
