@@ -15,7 +15,7 @@ import type {
   WireCandidate,
   WireChoice,
 } from '@revolution/engine'
-import { NEVER, arrivalScore, moveGain, threatOf } from './arrival.js'
+import { NEVER, arrivalScore, moveGain, playCostOf, threatOf } from './arrival.js'
 import type { Arrival, Viewpoint } from './arrival.js'
 import { movePrevented, onSquare } from './effect-view.js'
 import type { ProbeSetting } from './effect-view.js'
@@ -125,14 +125,6 @@ function keepBasePoints(card: Card): number {
 // ---------------------------------------------------------------------------------------------
 // ユニットのプレイと移動
 // ---------------------------------------------------------------------------------------------
-
-/**
- * そのカードをプレイする・発動する時に、フリーズするエネルギーの枚数（総合ルール 第2部 第20章 1-3・2-3・3-10）。
- * レベル 0 のカードは、エネルギーをフリーズしない（同 第1部 第2章 3-4）。
- */
-function playCostOf(card: Card): number {
-  return card.level === 0 ? 0 : 1
-}
 
 /** 登場した時に誘発する能力の損得。登場させたものとして効果を回す。 */
 function appearanceScore(context: Context, card: UnitCard, square: Square, id: CardId): number {

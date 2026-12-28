@@ -8,6 +8,7 @@ import {
   positionBasePoints,
   seenBasePoints,
   smashDamageFrom,
+  SQUARES,
   unitBasePoints,
 } from './forecast.js'
 import type { Fighter } from './forecast.js'
@@ -69,6 +70,14 @@ export function moveCostOf(perspective: DuelPerspective, unit: SeenUnit, destina
     }
   }
   return total
+}
+
+/**
+ * そのカードをプレイする・発動する時に、フリーズするエネルギーの枚数（総合ルール 第2部 第20章 1-3・2-3・3-10）。
+ * レベル 0 のカードは、エネルギーをフリーズしない（同 第1部 第2章 3-4）。
+ */
+export function playCostOf(card: Card): number {
+  return card.level === 0 ? 0 : 1
 }
 
 /** プレイするためのコストを、残りのリリース状態のエネルギーで支払えるか（総合ルール 第1部 第2章 3-2・3-4）。 */
@@ -147,6 +156,34 @@ export interface Arrival {
 }
 
 /**
+ * そのカードをプレイした後に、手札のほかのユニットで、味方エリアの空きのスクエア（どちらのユニットもいない
+ * スクエア）をすべて埋められる見込みがあるか。空きが無ければ、埋めるものが無いので、見込みがある。
+ *
+ * 残りのリリース状態のエネルギーで、コストの小さい順にプレイする。色の条件は `canFinish` と同じ判定で、
+ * どのエネルギーをフリーズするかは追跡しない。プランゾーンのカードは含めない。
+ */
+function canFillOwnAreaWithRestOfHand(viewpoint: Viewpoint, from: Arrival['from']): boolean {
+  const { perspective, me } = viewpoint
+  const emptyCount = SQUARES.filter(
+    (square) => areaFor(me, square) === '味方エリア' && !viewpoint.units.some((unit) => sameSquare(unit.square, square)),
+  ).length
+
+  const released = releasedEnergyOf(perspective, me)
+  const energyLeft = released.length - from.energyUsed
+  const playable = visibleIn(perspective, me, '手札').filter(
+    (each) =>
+      each.id !== from.card &&
+      each.card.type === 'ユニット' &&
+      levelSatisfied(perspective, me, each.card) &&
+      payableBy(each.card, released, energyLeft),
+  )
+  const paidCount = playable.filter((each) => playCostOf(each.card) > 0).length
+  const freeCount = playable.length - paidCount
+
+  return freeCount + Math.min(paidCount, energyLeft) >= emptyCount
+}
+
+/**
  * ユニットがそのスクエアに入る手の点数。プレイも移動も同じ。
  *
  * 敵がいればバトルになる（総合ルール 第3部 第11章 1）。倒せる敵の基礎点から、失う味方の基礎点を
@@ -158,8 +195,12 @@ export interface Arrival {
  *
  * 中央エリアにプレイしたユニットは、バトルが発生しなければすぐに、発生すればバトルの終了時に、
  * 捨札に置かれる（総合ルール 第2部 第20章 1-5）。中央エリアへのプレイは、敵を倒すためにユニットを
- * 手放す手である。「決意」を使用したプレイは捨札に置かれない（同 第5部 第7章 2）ので、味方エリアへの
- * プレイと同じに見積もる。
+ * 手放す手である。
+ *
+ * 「決意」を使用したプレイは捨札に置かれない（同 第5部 第7章 2）ので、敵がいれば、残るものとしてバトルを
+ * 見積もる。敵がいなければ、手札のほかのユニットで味方エリアを埋められる時にだけ点数を付ける
+ * （`canFillOwnAreaWithRestOfHand`）。それ以外の時に中央エリアを選ばないのは、中央エリアは相手もユニットを
+ * プレイできて倒されやすく、味方エリアのユニットは次のターンに移動できるためである（ADR-0087）。
  */
 export function arrivalScore(viewpoint: Viewpoint, arrival: Arrival, square: Square): number {
   const { perspective, me } = viewpoint
@@ -172,7 +213,12 @@ export function arrivalScore(viewpoint: Viewpoint, arrival: Arrival, square: Squ
     ...(arrival.from.unit === undefined ? {} : { moving: arrival.from.unit }),
   }
   const discarded = arrival.played && arrival.usesDetermination !== true && areaFor(me, square) === '中央エリア'
-  if (enemy === undefined) return discarded ? NEVER : positionBasePoints(perspective, me, square, staying)
+  if (enemy === undefined) {
+    if (discarded) return NEVER
+    const determinedIntoCenter = arrival.usesDetermination === true && areaFor(me, square) === '中央エリア'
+    if (determinedIntoCenter && !canFillOwnAreaWithRestOfHand(viewpoint, arrival.from)) return NEVER
+    return positionBasePoints(perspective, me, square, staying)
+  }
 
   const forecast = forecastBattle(arrival.fighter, fighterOf(enemy))
   const own = unitBasePoints(arrival.bp, arrival.sp)
