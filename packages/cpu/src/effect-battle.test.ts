@@ -13,8 +13,10 @@ import {
   defineUnit,
   destroy,
   emptyDuelState,
+  freeze,
   grantedTriggeredAbility,
   granting,
+  guts,
   indexOfSquare,
   instantiate,
   legalActions,
@@ -32,15 +34,17 @@ import type {
   ChoiceAnswer,
   DuelState,
   DuelView,
+  Effect,
   LegalAction,
   Phase,
   Player,
   PlayerZone,
   Square,
+  UnitCard,
   WireCandidate,
 } from '@revolution/engine'
 import { actionViewOf, choiceViewOf } from './player.js'
-import { probeEffect } from './probe.js'
+import { keyOfWire, probeChoice, probeEffect } from './probe.js'
 import { scoredCpu } from './scored-cpu.js'
 
 /**
@@ -535,6 +539,118 @@ describe('スクエアにいる相手のユニットを置く効果', () => {
 })
 
 // ADR-0088
+describe('フリーズ状態の味方を、効果で味方エリアから敵のいない中央エリアへ置く', () => {
+  const advancing = function* (duel: DuelView) {
+    const ally = duel.allies().find((each) => each.id === 'a' || each.id === 'new')
+    if (ally !== undefined) yield* placeOnSquare(ally, at(CENTER, 1), '向きを変えずに置く')
+  }
+  const settingOf = (state: DuelState) => ({ perspective: perspectiveOf(state, '先攻'), controller: '先攻' }) as const
+
+  /** 味方エリアの中央の味方を置く盤面。味方エリアのほかの 2 つのスクエアには、別の味方がいる。 */
+  function boardWith(orientation: 'リリース' | 'フリーズ'): DuelState {
+    let state = putOnSquare(
+      sceneAt('メインフェイズ'),
+      at(OWN_AREA, 1),
+      instantiate({ id: 'a', card: unit('置く味方', 3000, 1000), owner: '先攻', orientation }),
+    )
+    state = onSquare(state, at(OWN_AREA, 0), 'b', unit('左の味方', 3000, 1000), '先攻')
+    return onSquare(state, at(OWN_AREA, 2), 'c', unit('右の味方', 3000, 1000), '先攻')
+  }
+
+  it('手札のユニットで味方エリアの空きを埋められなければ、選ばない点数にする', () => {
+    expect(probeEffect(settingOf(boardWith('フリーズ')), advancing)).toBe(-Infinity)
+  })
+
+  it('手札のユニットで味方エリアの空きを埋められるなら、点数を付ける', () => {
+    const state = inHand(boardWith('フリーズ'), 'h', unit('手札のユニット', 1000, 1000))
+
+    expect(probeEffect(settingOf(state), advancing)).toBe(probeEffect(settingOf(boardWith('リリース')), advancing))
+  })
+
+  it('リリース状態の味方を置く点数と、敵を置く点数は、手札に左右されない', () => {
+    const movingEnemy = function* (duel: DuelView) {
+      const [enemy] = duel.enemies()
+      if (enemy !== undefined) yield* placeOnSquare(enemy, at(CENTER, 1), '向きを変えずに置く')
+    }
+    const enemyBoard = putOnSquare(
+      sceneAt('メインフェイズ'),
+      at(ENEMY_AREA, 1),
+      instantiate({ id: 'x', card: unit('敵', 3000, 1000), owner: '後攻', orientation: 'フリーズ' }),
+    )
+
+    expect([
+      probeEffect(settingOf(boardWith('リリース')), advancing),
+      probeEffect(settingOf(enemyBoard), movingEnemy),
+    ]).toMatchInlineSnapshot(`
+      [
+        950,
+        -950,
+      ]
+    `)
+  })
+
+  // 総合ルール 第2部 第20章 1-4、第5部 第6章 2
+  it('これからプレイするユニット自身を置く時は、「根性」を持たなければ、フリーズ状態として見積もる', () => {
+    const arrivingSetting = (card: Card) => {
+      const arriving = {
+        id: 'new',
+        card: card as UnitCard,
+        square: at(OWN_AREA, 1),
+        controller: '先攻' as const,
+        bp: 3000,
+        sp: 1000,
+        moveIcon: [],
+        grantedKeywords: [],
+        damage: 0,
+        released: true,
+      }
+      return { perspective: perspectiveOf(sceneAt('メインフェイズ'), '先攻'), controller: '先攻' as const, arriving }
+    }
+    const spirited = defineUnit({ name: 'テスト・根性', level: 0, bp: 3000, sp: 1000, moveIcon: [], abilities: [guts] })
+
+    expect(probeEffect(arrivingSetting(unit('根性を持たない', 3000, 1000)), advancing)).toBe(-Infinity)
+    expect(probeEffect(arrivingSetting(spirited), advancing)).toBeGreaterThan(0)
+  })
+})
+
+// 置くユニットを選んでから置き先を選ぶ効果は、どのユニットを選んでも、置き先の候補が同じになることがある。
+describe('置くユニットを選んだ後に、置き先の点数を出す', () => {
+  const destinations = [at(OWN_AREA, 1), at(CENTER, 0)]
+  const moving: Effect = function* (duel) {
+    const target = yield* choose([...duel.allies(), ...duel.enemies()])
+    if (target === undefined) return
+
+    const square = yield* choose(destinations)
+    if (square !== undefined) yield* placeOnSquare(target, square, '向きを変えずに置く')
+  }
+
+  it('実際に選んだユニットを置いた時の点数を返す', () => {
+    let state = inHand(sceneAt('メインフェイズ'), 's', defineStrategy({ name: 'テスト・ユニットを置く', level: 0, effect: moving }))
+    state = onSquare(state, at(OWN_AREA, 0), 'a', unit('味方', 3000, 1000), '先攻')
+    state = onSquare(state, at(CENTER, 1), 'x', unit('敵1', 1000, 2000), '後攻')
+    state = onSquare(state, at(CENTER, 2), 'y', unit('敵2', 3000, 1000), '後攻')
+    state = onSquare(state, at(ENEMY_AREA, 1), 'z', unit('敵3', 3000, 1000), '後攻')
+    const action = play(state, 's')
+    const first = applyWithAnswers(state, action, [])
+    if (first.kind !== '選んでほしい') throw new Error('置くユニットを聞かれるはずだった')
+    const second = applyWithAnswers(state, action, [
+      first.choice.candidates.findIndex((each) => each.kind === '見えている' && each.card === 'x'),
+    ])
+    if (second.kind !== '選んでほしい') throw new Error('置き先を聞かれるはずだった')
+    const setting = { perspective: perspectiveOf(second.board, '先攻'), controller: '先攻' } as const
+    const placingEnemy = (square: Square) =>
+      probeEffect(setting, function* (duel) {
+        const target = duel.enemies().find((each) => each.id === 'x')
+        if (target !== undefined) yield* placeOnSquare(target, square, '向きを変えずに置く')
+      })
+
+    const probed = probeChoice(setting, moving, second.choice.candidates.map(keyOfWire))
+
+    expect(probed?.scores).toEqual(destinations.map(placingEnemy))
+  })
+})
+
+// ADR-0088
 describe('2 枚のユニットを入れ替える効果', () => {
   const settingOf = (state: DuelState) => ({ perspective: perspectiveOf(state, '先攻'), controller: '先攻' }) as const
   const swapping = function* (duel: DuelView) {
@@ -683,5 +799,27 @@ describe('味方をフリーズすることをコストにする起動型能力�
     const chosen = chosenBy(state, action).map((candidate) => (candidate?.kind === '見えている' ? candidate.card : undefined))
 
     expect(chosen).toEqual(['still'])
+  })
+
+  it('敵の向きを変更する分は、敵の支配者から見た移動方向とスマッシュで見積もる', () => {
+    const freezingEnemy = defineUnit({
+      name: 'テスト・味方をフリーズして敵をフリーズする',
+      level: 0,
+      bp: 3000,
+      sp: 1000,
+      moveIcon: [],
+      abilities: [
+        activatedAbility({ energiesOfOwnColor: 0, discardsSelf: false, freezesAlly: (ally, self) => ally.id !== self.id }, function* (duel) {
+          const [enemy] = duel.enemies()
+          if (enemy !== undefined) yield* freeze(enemy)
+        }),
+      ],
+    })
+    let state = onSquare(sceneAt('メインフェイズ'), at(OWN_AREA, 1), 'self', freezingEnemy, '先攻')
+    state = onSquare(state, at(OWN_AREA, 0), 'still', still, '先攻')
+    // 先攻の味方エリアにいる敵。後攻から見れば敵エリアなので、スマッシュできる。
+    state = onSquare(state, at(OWN_AREA, 2), 'x', unit('入り込んだ敵', 3000, 1000), '後攻')
+
+    expect(picked(state)).toEqual(activation(state))
   })
 })

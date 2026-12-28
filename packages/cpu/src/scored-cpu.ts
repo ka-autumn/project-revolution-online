@@ -362,7 +362,8 @@ function activationScore(context: Context, id: CardId, index: number): number {
       controller: me,
       self: onSquare(unit),
       unpaidEnergy: ability.cost.energiesOfOwnColor,
-      ...(freezesAlly === undefined ? {} : { releaseWorth: worth }),
+      // 効果が向きを変更するユニットは、敵であることもある。移動方向とスマッシュは、そのユニットの支配者から見る。
+      ...(freezesAlly === undefined ? {} : { releaseWorth: (each) => actionWorth(perspective, each.controller, units, each) }),
     },
     ability.effect,
   )

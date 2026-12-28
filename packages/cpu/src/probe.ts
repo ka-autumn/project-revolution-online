@@ -1,4 +1,4 @@
-import { UNTARGETED_MAY_ACTIONS, ZONE_PLACE_SPECS, defineTrap, defineUnit } from '@revolution/engine'
+import { UNTARGETED_MAY_ACTIONS, ZONE_PLACE_SPECS, defineTrap, defineUnit, hasKeyword } from '@revolution/engine'
 import type {
   Card,
   CardId,
@@ -14,15 +14,16 @@ import type {
   Player,
   PlayerZone,
   SmashCard,
+  Square,
   UnitOnSquare,
   WireCandidate,
 } from '@revolution/engine'
-import { arrivalScore, winningAdvances } from './arrival.js'
+import { NEVER, arrivalScore, canFillOwnAreaWithRestOfHand, winningAdvances } from './arrival.js'
 import type { Arrival, Viewpoint } from './arrival.js'
 import { hiddenId, onSquare, viewFrom } from './effect-view.js'
 import type { ProbeSetting } from './effect-view.js'
 import { fighterOf, fighterOfCard, positionBasePoints, seenBasePoints, unitBasePoints } from './forecast.js'
-import { unitsOf } from './sight.js'
+import { areaFor, sameSquare, unitsOf } from './sight.js'
 import type { SeenUnit } from './sight.js'
 
 /**
@@ -65,6 +66,9 @@ export function keyOfProbe(candidate: unknown): string | undefined {
 /** 答えの並びの 1 つ。候補の番号か、選ばないこと。 */
 export type ScriptStep = number | '選ばない'
 
+/** 選んだものの並びで、何も選ばなかったことと、見分けられないものを表す値。 */
+const UNCHOSEN = 'none'
+
 type Run =
   | { readonly kind: '終わった'; readonly instructions: readonly Instruction[] }
   | {
@@ -72,6 +76,8 @@ type Run =
       readonly candidates: readonly unknown[]
       readonly mayDecline: boolean
       readonly picker: '支配者' | '相手'
+      /** この選択より前に選んだものの並び。エンジンが操作ログに積む `選ぶ` の行 1 つにつき 1 つ。 */
+      readonly past: readonly string[]
     }
   // 見えていないことで続きが分かれる所。誰も選ばないので、分かれた先それぞれの見込みを持つ。答えの並びには、
   // 分かれた先の番号を入れて回し直す。
@@ -134,6 +140,10 @@ function runScripted(
   { controller, perspective }: Pick<Budget, 'controller' | 'perspective'>,
 ): Run {
   const instructions: Instruction[] = []
+  const past: string[] = []
+  const chose = (chosen: unknown): void => {
+    past.push(keyOfProbe(chosen) ?? UNCHOSEN)
+  }
   let used = 0
   try {
     const effect = start()
@@ -152,28 +162,34 @@ function runScripted(
               candidates: instruction.candidates,
               mayDecline: instruction.mayDecline || instruction.candidates.length === 0,
               picker: instruction.picker ?? '支配者',
+              past,
             }
           }
           const answer = script[used]
           used += 1
           reply = answer === '選ばない' || answer === undefined ? undefined : instruction.candidates[answer]
+          chose(reply)
           break
         }
         case '複数を選ぶ': {
           // エンジンと同じに、候補が枚数以下なら、選ぶ余地が無いので全部を選ぶ（ADR-0055）。
           if (instruction.candidates.length <= instruction.count || !allUnitsOnSquares(instruction.candidates)) {
-            reply = instruction.candidates.slice(0, instruction.count)
+            const taken = instruction.candidates.slice(0, instruction.count)
+            taken.forEach(chose)
+            reply = taken
             break
           }
           const remaining = [...instruction.candidates]
           const picked: unknown[] = []
           while (picked.length < instruction.count) {
-            if (used >= script.length) return { kind: '選ぶ', candidates: remaining, mayDecline: false, picker: '支配者' }
+            if (used >= script.length) return { kind: '選ぶ', candidates: remaining, mayDecline: false, picker: '支配者', past }
             const answer = script[used]
             used += 1
             if (typeof answer !== 'number') return { kind: '回せない' }
             picked.push(...remaining.splice(answer, 1))
           }
+          // 操作ログの行は、全部を選び終えてから積まれる。
+          picked.forEach(chose)
           reply = picked
           break
         }
@@ -184,7 +200,7 @@ function runScripted(
           // 対象を持たない動き（「1枚引く」など。ADR-0065）は、対象が無くても聞く。
           const untargeted = UNTARGETED_MAY_ACTIONS.includes(instruction.action)
           if (instruction.targets.length === 0 && !untargeted) break
-          if (used >= script.length) return { kind: '選ぶ', candidates: [{ kind: '確認' }], mayDecline: true, picker: '支配者' }
+          if (used >= script.length) return { kind: '選ぶ', candidates: [{ kind: '確認' }], mayDecline: true, picker: '支配者', past }
 
           const answer = script[used]
           used += 1
@@ -289,7 +305,9 @@ function best(
   for (const step of stepsOf(run)) {
     const each = best(start, [...script, step], score, budget)
     if (each === undefined) continue
-    const better = run.picker === '支配者' ? each.score > (found?.score ?? -Infinity) : each.score < (found?.score ?? Infinity)
+    // 選ばない点数（`NEVER`）にしかならない答えの並びも、回せた結果として残す。回せなかった扱いにすると、
+    // 呼ぶ側が、見積もれない手として別の点数を付ける。
+    const better = found === undefined || (run.picker === '支配者' ? each.score > found.score : each.score < found.score)
     if (better) found = each
   }
   return found
@@ -311,10 +329,31 @@ export function probeEffect(setting: ProbeSetting, start: (view: DuelView) => Ef
 }
 
 /**
+ * いま解決している能力で、ここまでに選んだものの並び。操作ログの、最後の解決の始まりより後の `選ぶ` の行から作る。
+ */
+function chosenSoFar(perspective: DuelPerspective): readonly string[] {
+  let chosen: string[] = []
+  for (const { event } of perspective.log) {
+    if (event.kind === '能力を解決した') chosen = []
+    if (event.kind !== '命令を実行した' || event.instruction.kind !== '選ぶ') continue
+
+    const { card, square, areaRow } = event.instruction
+    if (card !== undefined) chosen.push(`card:${card}`)
+    else if (square !== undefined) chosen.push(`square:${square.row},${square.column}`)
+    else chosen.push(areaRow === undefined ? UNCHOSEN : `area:${areaRow}`)
+  }
+  return chosen
+}
+
+/**
  * 効果を回して、いま聞かれている選択の候補ごとの点数を返す。
  *
  * 効果が出す選択のうち、候補が `keys` と同じものを探し、そこで候補を 1 つずつ選んだ時の点数を
  * 返す。並びは `keys` の並び、`選ばない` の点数は `declined` に入る。見つからなければ `undefined`。
+ *
+ * 前の選択で違うものを選んでも、次の選択の候補が同じになることがある（置くユニットを選んでから、置き先を
+ * 選ぶ効果など）。そのため、まず、操作ログに残っている、実際に選んだものの並びに沿って探す。見つからなければ
+ * （ログから並びを読み取れない時）、並びを参照せずに探し直す。
  */
 export function probeChoice(
   setting: ProbeSetting,
@@ -326,43 +365,51 @@ export function probeChoice(
   const view = viewFrom(setting)
   const begin = (): EffectStep<void> => start(view)
   const score = (instructions: readonly Instruction[]): number => scoreInstructions(setting, instructions)
-  const budget: Budget = { remaining: BUDGET, controller: setting.controller, perspective: setting.perspective }
   const wanted = [...keys].sort().join('|')
 
-  const search = (script: readonly ScriptStep[]): ReturnType<typeof probeChoice> => {
-    if (budget.remaining <= 0) return undefined
-    budget.remaining -= 1
+  /** `chosen` を渡した時は、その並びに沿う答えだけを探し、並びを全部たどった所の選択を探す。 */
+  const searchAlong = (chosen: readonly string[] | undefined): ReturnType<typeof probeChoice> => {
+    const budget: Budget = { remaining: BUDGET, controller: setting.controller, perspective: setting.perspective }
 
-    const run = runScripted(begin, script, budget)
-    // いま聞かれている選択は、見えていないことで分かれた先にあることがある。分かれた先を順に探す。
-    if (run.kind === '見込み') {
-      for (const index of run.chances.keys()) {
-        const found = search([...script, index])
+    const search = (script: readonly ScriptStep[]): ReturnType<typeof probeChoice> => {
+      if (budget.remaining <= 0) return undefined
+      budget.remaining -= 1
+
+      const run = runScripted(begin, script, budget)
+      // いま聞かれている選択は、見えていないことで分かれた先にあることがある。分かれた先を順に探す。
+      if (run.kind === '見込み') {
+        for (const index of run.chances.keys()) {
+          const found = search([...script, index])
+          if (found !== undefined) return found
+        }
+        return undefined
+      }
+      if (run.kind !== '選ぶ') return undefined
+      if (chosen !== undefined && !run.past.every((key, index) => key === chosen[index])) return undefined
+
+      const probeKeys = run.candidates.map(keyOfProbe)
+      const reached = chosen === undefined || run.past.length === chosen.length
+      if (reached && [...probeKeys].sort().join('|') === wanted) {
+        return {
+          scores: keys.map((key) => {
+            const index = probeKeys.indexOf(key)
+            return index < 0 ? undefined : best(begin, [...script, index], score, budget)?.score
+          }),
+          declined: run.mayDecline ? best(begin, [...script, '選ばない'], score, budget)?.score : undefined,
+        }
+      }
+
+      for (const step of stepsOf(run)) {
+        const found = search([...script, step])
         if (found !== undefined) return found
       }
       return undefined
     }
-    if (run.kind !== '選ぶ') return undefined
 
-    const probeKeys = run.candidates.map(keyOfProbe)
-    if ([...probeKeys].sort().join('|') === wanted) {
-      return {
-        scores: keys.map((key) => {
-          const index = probeKeys.indexOf(key)
-          return index < 0 ? undefined : best(begin, [...script, index], score, budget)?.score
-        }),
-        declined: run.mayDecline ? best(begin, [...script, '選ばない'], score, budget)?.score : undefined,
-      }
-    }
-
-    for (const step of stepsOf(run)) {
-      const found = search([...script, step])
-      if (found !== undefined) return found
-    }
-    return undefined
+    return search([])
   }
 
-  return search([])
+  return searchAlong(chosenSoFar(setting.perspective)) ?? searchAlong(undefined)
 }
 
 /** 支配者から見て、そのユニットが味方なら -1、敵なら 1。失うと損、倒すと得。 */
@@ -644,6 +691,25 @@ type Relocation = Placement | Swap
 const NEW_UNIT_RATIO = 0.8
 
 /**
+ * そのユニットが、置く時にフリーズ状態か。これからプレイするユニット（`ProbeSetting.arriving`）は、まだ盤面に
+ * 無いので、プレイされたユニットが置かれる向きで判定する。「根性」を持たなければフリーズ状態で置かれる
+ * （総合ルール 第2部 第20章 1-4、第5部 第6章 2）。
+ */
+function isFrozenAt(setting: ProbeSetting, unit: SeenUnit): boolean {
+  if (unit.id === setting.arriving?.id) return !hasKeyword(unit.card, '根性')
+  return !unit.released
+}
+
+/** 味方エリアのユニットを、敵のいない中央エリアのスクエアへ置くか。`viewpoint` は、置くユニットを除いた盤面。 */
+function advancesIntoEmptyCenter({ me, units }: Viewpoint, from: Square, to: Square): boolean {
+  return (
+    areaFor(me, from) === '味方エリア' &&
+    areaFor(me, to) === '中央エリア' &&
+    !units.some((unit) => unit.controller !== me && sameSquare(unit.square, to))
+  )
+}
+
+/**
  * ユニットをスクエアへ置く命令の点数。支配者から見た損得で返し、置いた後の場所を `settled` に反映する。
  *
  * 置いた先の損得は、プレイ・移動と同じ見積もりで出す（`arrival.ts` の `arrivalScore`、ADR-0086）。置いた先に
@@ -653,6 +719,10 @@ const NEW_UNIT_RATIO = 0.8
  *
  * スクエアにいるユニットの支配者は変わらない（engine の `resolve.ts`、ADR-0088）。相手のユニットを置いた時は、
  * 相手から見た見積もりを出して、向きを反対にする。ゾーンから置くカードは、効果の支配者のユニットになる。
+ *
+ * フリーズ状態の自分のユニットを、味方エリアから敵のいない中央エリアへ置く命令は、手札のほかのユニットで
+ * 味方エリアの空きを埋められる見込みがある時にだけ点数を付け、無ければ選ばない点数にする（ADR-0088）。
+ * 「決意」を使用して中央エリアへプレイする時（`arrival.ts` の `arrivalScore`）と同じ条件である。
  */
 function scorePlacement(setting: ProbeSetting, settled: Map<CardId, SeenUnit>, placement: Placement): number {
   const { card } = placement.card
@@ -671,6 +741,15 @@ function scorePlacement(setting: ProbeSetting, settled: Map<CardId, SeenUnit>, p
     units: [...settled.values()].filter((unit) => unit.id !== id),
   }
   const energyUsed = owner === controller ? (setting.unpaidEnergy ?? 0) : 0
+  if (
+    standing !== undefined &&
+    owner === controller &&
+    isFrozenAt(setting, standing) &&
+    advancesIntoEmptyCenter(viewpoint, standing.square, placement.square) &&
+    !canFillOwnAreaWithRestOfHand(viewpoint, { card: id, energyUsed })
+  ) {
+    return NEVER
+  }
   const arrival: Arrival = {
     card,
     bp,

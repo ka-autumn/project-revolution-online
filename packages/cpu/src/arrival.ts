@@ -162,7 +162,7 @@ export interface Arrival {
  * 残りのリリース状態のエネルギーで、コストの小さい順にプレイする。色の条件は `canFinish` と同じ判定で、
  * どのエネルギーをフリーズするかは追跡しない。プランゾーンのカードは含めない。
  */
-function canFillOwnAreaWithRestOfHand(viewpoint: Viewpoint, from: Arrival['from']): boolean {
+export function canFillOwnAreaWithRestOfHand(viewpoint: Viewpoint, from: Arrival['from']): boolean {
   const { perspective, me } = viewpoint
   const emptyCount = SQUARES.filter(
     (square) => areaFor(me, square) === '味方エリア' && !viewpoint.units.some((unit) => sameSquare(unit.square, square)),
