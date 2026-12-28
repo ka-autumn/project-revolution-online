@@ -12,6 +12,8 @@ import {
   destroy,
   emptyDuelState,
   instantiate,
+  legalActions,
+  passPriority,
   placeOnSquare,
   putOnSquare,
   resolveEffect,
@@ -23,6 +25,7 @@ import type {
   DuelState,
   Effect,
   Orientation,
+  Phase,
   Player,
   ResolutionVia,
   Square,
@@ -104,6 +107,29 @@ function withCourage(state: DuelState, owner: Player): DuelState {
 
 const onSquare = (state: DuelState, square: Square) => cardsOn(state, square)
 
+/** 優先権を放棄して、そのフェイズのアクティブプレイヤーが行動できる盤面まで進める。 */
+function advanceTo(state: DuelState, phase: Phase): DuelState {
+  let current = state
+  while (current.turn.phase !== phase) current = passPriority(current, chooseFirst)
+  // フェイズの始めには非アクティブプレイヤーに優先権が発生する（総合ルール 第3部 第7章 1・第8章 1）。
+  return passPriority(current, chooseFirst)
+}
+
+/** 先攻が行動できる、第 1 ターンのメインフェイズの盤面。どちらの山札にもカードがある。 */
+function mainPhaseOfFirstPlayer(): DuelState {
+  const stocked = (['先攻', '後攻'] as const).reduce(
+    (state, player) =>
+      putInZone(
+        state,
+        player,
+        '山札',
+        Array.from({ length: 10 }, (_, index) => unit(`${player}の山札${index}`, player)),
+      ),
+    emptyDuelState(),
+  )
+  return advanceTo(stocked, 'メインフェイズ')
+}
+
 // ADR-0088、総合ルール 第2部 第20章 1-4-a（ADR-0006）。敵は相手のユニットである。
 describe('スクエアにいるユニットを効果で別のスクエアへ置く', () => {
   it('敵を置いても、相手のユニットのままである', () => {
@@ -111,6 +137,29 @@ describe('スクエアにいるユニットを効果で別のスクエアへ置�
 
     expect(onSquare(after, middleSquare).map((card) => card.controller)).toEqual(['後攻'])
     expect(onSquare(after, farSquare)).toEqual([])
+  })
+
+  // 第3部 第8章 2・第11章 2。どちらも、ユニットの支配者がアクティブの時に行える行動である。
+  it('相手の効果で置かれた後も、移動とスマッシュを行えるのは支配者である', () => {
+    const resolveByOpponent = (state: DuelState): DuelState =>
+      resolveEffect(state, moveEnemyTo(farSquare), { controller: '後攻', via: VIA, chooser: chooseFirst })
+    const walker = defineUnit({
+      name: 'テスト・移動できる',
+      level: 1,
+      colors: ['赤'],
+      bp: 1000,
+      sp: 1000,
+      moveIcon: ['上', '下', '左', '右'],
+    })
+    const card = instantiate({ id: 'ユニット', card: walker, owner: '先攻' })
+    // 先攻のユニットを、後攻の効果で、後攻の味方エリア（先攻から見た敵エリア）に置く。
+    const moved = resolveByOpponent(putOnSquare(mainPhaseOfFirstPlayer(), homeSquare, card))
+
+    expect(legalActions(moved).filter((action) => action.kind === 'ユニットを移動する')).not.toEqual([])
+
+    const smashable = advanceTo(moved, 'スマッシュフェイズ')
+
+    expect(legalActions(smashable)).toContainEqual({ kind: 'スマッシュする', unit: 'ユニット' })
   })
 
   it('フリーズしている敵は、フリーズしたまま置かれる', () => {
