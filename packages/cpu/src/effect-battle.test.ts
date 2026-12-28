@@ -6,6 +6,7 @@ import {
   areaOf,
   bpPlus,
   choose,
+  chooseAtMostOne,
   chooseSeveral,
   createContinuousEffect,
   damagePlayer,
@@ -43,9 +44,10 @@ import type {
   UnitCard,
   WireCandidate,
 } from '@revolution/engine'
+import { MOVE_COST } from './arrival.js'
 import { actionViewOf, choiceViewOf } from './player.js'
 import { keyOfWire, probeChoice, probeEffect } from './probe.js'
-import { scoredCpu } from './scored-cpu.js'
+import { scoreForChooser, scoredCpu } from './scored-cpu.js'
 
 /**
  * 効果でユニットを置いた先のバトルを、CPU が見積もって手を選ぶか（ADR-0086、#386）。
@@ -557,8 +559,59 @@ describe('フリーズ状態の味方を、効果で味方エリアから敵の�
     return onSquare(state, at(OWN_AREA, 2), 'c', unit('右の味方', 3000, 1000), '先攻')
   }
 
-  it('手札のユニットで味方エリアの空きを埋められなければ、選ばない点数にする', () => {
-    expect(probeEffect(settingOf(boardWith('フリーズ')), advancing)).toBe(-Infinity)
+  it('手札のユニットで味方エリアの空きを埋められなければ、得に数えず、移動で引く点数の分だけ減点する', () => {
+    expect(probeEffect(settingOf(boardWith('リリース')), advancing)).toBeGreaterThan(0)
+    expect(probeEffect(settingOf(boardWith('フリーズ')), advancing)).toBe(-MOVE_COST)
+  })
+
+  it('置くだけで、減点より大きい損になる時は、その点数のままにする', () => {
+    // 中央エリアへ進むと、敵に倒される。
+    const reaching = defineUnit({ name: 'テスト・前へ出てくる敵', level: 0, bp: 9000, sp: 1000, moveIcon: ['上'] })
+    const threatened = (orientation: 'リリース' | 'フリーズ') => onSquare(boardWith(orientation), at(ENEMY_AREA, 1), 'x', reaching, '後攻')
+    const released = probeEffect(settingOf(threatened('リリース')), advancing)
+
+    expect(released).toBeLessThan(-MOVE_COST)
+    expect(probeEffect(settingOf(threatened('フリーズ')), advancing)).toBe(released)
+  })
+
+  /** 味方エリアのフリーズ状態の味方が 1 体だけいる盤面。手札にほかのユニットは無い。 */
+  const loneAlly = (card: Card): DuelState =>
+    putOnSquare(
+      inHand(sceneAt('メインフェイズ'), 's', card),
+      at(OWN_AREA, 1),
+      instantiate({ id: 'a', card: unit('置く味方', 3000, 1000), owner: '先攻', orientation: 'フリーズ' }),
+    )
+
+  it('置くことを選ばないことができる効果では、置かないことを選ぶ', () => {
+    const upToOne = defineStrategy({
+      name: 'テスト・味方を 1 枚まで前に置く',
+      level: 0,
+      effect: function* (duel) {
+        const ally = yield* chooseAtMostOne(duel.allies())
+        if (ally !== undefined) yield* placeOnSquare(ally, at(CENTER, 1), '向きを変えずに置く')
+      },
+    })
+    const state = loneAlly(upToOne)
+
+    expect(chosenBy(state, play(state, 's'))).toEqual([undefined])
+  })
+
+  it('置くことが必須の効果では、効果のほかの得が減点を上回れば、カードを使う', () => {
+    const destroyingAndPlacing = defineStrategy({
+      name: 'テスト・敵を破壊して、そこに味方を置く',
+      level: 0,
+      effect: function* (duel) {
+        const enemy = yield* choose(duel.enemies())
+        if (enemy === undefined) return
+        yield* destroy(enemy)
+
+        const ally = yield* choose(duel.allies())
+        if (ally !== undefined) yield* placeOnSquare(ally, enemy.square, '向きを変えずに置く')
+      },
+    })
+    const state = onSquare(loneAlly(destroyingAndPlacing), at(CENTER, 1), 'x', unit('敵', 3000, 1000), '後攻')
+
+    expect(picked(state)).toEqual(play(state, 's'))
   })
 
   it('手札のユニットで味方エリアの空きを埋められるなら、点数を付ける', () => {
@@ -608,7 +661,7 @@ describe('フリーズ状態の味方を、効果で味方エリアから敵の�
     }
     const spirited = defineUnit({ name: 'テスト・根性', level: 0, bp: 3000, sp: 1000, moveIcon: [], abilities: [guts] })
 
-    expect(probeEffect(arrivingSetting(unit('根性を持たない', 3000, 1000)), advancing)).toBe(-Infinity)
+    expect(probeEffect(arrivingSetting(unit('根性を持たない', 3000, 1000)), advancing)).toBe(-MOVE_COST)
     expect(probeEffect(arrivingSetting(spirited), advancing)).toBeGreaterThan(0)
   })
 })
@@ -686,6 +739,18 @@ describe('2 枚のユニットを入れ替える効果', () => {
     }
 
     expect(probeEffect(settingOf(state), choosingTwo) ?? NaN).toBeGreaterThan(0)
+  })
+})
+
+describe('空回しの点数を、選ぶプレイヤーの得にする', () => {
+  it('相手が選ぶ時は、得の向きを反対にする', () => {
+    expect([scoreForChooser(100, 1), scoreForChooser(100, -1)]).toEqual([100, -100])
+  })
+
+  it('選ばない点数と、見積もれなかった候補は、誰が選んでも最低点にする', () => {
+    const lowest = [-Infinity, undefined].flatMap((score) => [scoreForChooser(score, 1), scoreForChooser(score, -1)])
+
+    expect(lowest).toEqual([-Infinity, -Infinity, -Infinity, -Infinity])
   })
 })
 

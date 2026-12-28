@@ -26,8 +26,8 @@ import type { SeenUnit } from './sight.js'
 export const NEVER = -Infinity
 /** 負けるバトルの後に、続けて倒しきれる時に見込む割合。 */
 const FOLLOW_UP_RATIO = 0.8
-/** ユニットを移動するたびに引く点数。行ったり来たりしないようにする。 */
-const MOVE_COST = 20
+/** ユニットを移動するたびに引く点数。行ったり来たりしないようにする。効果で前へ置くことを得に数えない時の減点にも使う。 */
+export const MOVE_COST = 20
 
 /** 見積もりをする立場。誰から見た損得かと、その時にスクエアにいるユニット。 */
 export interface Viewpoint {

@@ -629,6 +629,16 @@ function costScore(perspective: DuelPerspective, me: Player, candidate: WireCand
 }
 
 /**
+ * 支配者の得で出した点数を、選ぶプレイヤーの得にする。`sign` は、支配者が選ぶなら 1、相手が選ぶなら -1。
+ *
+ * 見積もれなかった候補（`undefined`）と、選ばない点数（`NEVER`）の候補は、`sign` によらず最低点にする。
+ * `sign * NEVER` は、支配者が相手の時に最高点になってしまう。
+ */
+export function scoreForChooser(score: number | undefined, sign: 1 | -1): number {
+  return score === undefined || score === NEVER ? NEVER : sign * score
+}
+
+/**
  * 効果が選ばせている候補ごとの点数（ADR-0062）。
  *
  * 発生源のカードの効果を空回しして、候補を 1 つずつ選んだ時の損得を比べる。支配者が相手の効果なら、
@@ -676,11 +686,9 @@ function probedTargets(
     if (probed === undefined) continue
     if (probed.scores.every((score) => score === undefined)) continue
 
-    // 見積もれなかった候補は、`sign` によらず最低点にする。`sign * NEVER` は、支配者が相手の時に
-    // 最高点になってしまう。
     return {
-      scores: probed.scores.map((score) => (score === undefined ? NEVER : sign * score)),
-      declined: probed.declined === undefined ? NEVER : sign * probed.declined,
+      scores: probed.scores.map((score) => scoreForChooser(score, sign)),
+      declined: scoreForChooser(probed.declined, sign),
     }
   }
   return undefined

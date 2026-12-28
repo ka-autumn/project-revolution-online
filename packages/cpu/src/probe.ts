@@ -18,7 +18,7 @@ import type {
   UnitOnSquare,
   WireCandidate,
 } from '@revolution/engine'
-import { NEVER, arrivalScore, canFillOwnAreaWithRestOfHand, winningAdvances } from './arrival.js'
+import { MOVE_COST, arrivalScore, canFillOwnAreaWithRestOfHand, winningAdvances } from './arrival.js'
 import type { Arrival, Viewpoint } from './arrival.js'
 import { hiddenId, onSquare, viewFrom } from './effect-view.js'
 import type { ProbeSetting } from './effect-view.js'
@@ -305,9 +305,7 @@ function best(
   for (const step of stepsOf(run)) {
     const each = best(start, [...script, step], score, budget)
     if (each === undefined) continue
-    // 選ばない点数（`NEVER`）にしかならない答えの並びも、回せた結果として残す。回せなかった扱いにすると、
-    // 呼ぶ側が、見積もれない手として別の点数を付ける。
-    const better = found === undefined || (run.picker === '支配者' ? each.score > found.score : each.score < found.score)
+    const better = run.picker === '支配者' ? each.score > (found?.score ?? -Infinity) : each.score < (found?.score ?? Infinity)
     if (better) found = each
   }
   return found
@@ -721,8 +719,10 @@ function advancesIntoEmptyCenter({ me, units }: Viewpoint, from: Square, to: Squ
  * 相手から見た見積もりを出して、向きを反対にする。ゾーンから置くカードは、効果の支配者のユニットになる。
  *
  * フリーズ状態の自分のユニットを、味方エリアから敵のいない中央エリアへ置く命令は、手札のほかのユニットで
- * 味方エリアの空きを埋められる見込みがある時にだけ点数を付け、無ければ選ばない点数にする（ADR-0088）。
- * 「決意」を使用して中央エリアへプレイする時（`arrival.ts` の `arrivalScore`）と同じ条件である。
+ * 味方エリアの空きを埋められる見込みが無ければ、前へ進めることを得に数えず、小さく減点する（ADR-0088）。
+ * 条件は、「決意」を使用して中央エリアへプレイする時（`arrival.ts` の `arrivalScore`）と同じである。
+ * 選ばない点数（`NEVER`）にしないのは、置くことが必須の効果で、効果の全体が選ばない点数になり、
+ * カードそのものを使えなくなるためである。
  */
 function scorePlacement(setting: ProbeSetting, settled: Map<CardId, SeenUnit>, placement: Placement): number {
   const { card } = placement.card
@@ -741,15 +741,12 @@ function scorePlacement(setting: ProbeSetting, settled: Map<CardId, SeenUnit>, p
     units: [...settled.values()].filter((unit) => unit.id !== id),
   }
   const energyUsed = owner === controller ? (setting.unpaidEnergy ?? 0) : 0
-  if (
+  const unsupportedAdvance =
     standing !== undefined &&
     owner === controller &&
     isFrozenAt(setting, standing) &&
     advancesIntoEmptyCenter(viewpoint, standing.square, placement.square) &&
     !canFillOwnAreaWithRestOfHand(viewpoint, { card: id, energyUsed })
-  ) {
-    return NEVER
-  }
   const arrival: Arrival = {
     card,
     bp,
@@ -760,10 +757,12 @@ function scorePlacement(setting: ProbeSetting, settled: Map<CardId, SeenUnit>, p
   }
 
   const entering = arrivalScore(viewpoint, arrival, placement.square)
-  const value =
+  const gain =
     standing === undefined
       ? entering + unitBasePoints(bp, sp) * NEW_UNIT_RATIO
       : entering - positionBasePoints(perspective, owner, standing.square, { card, bp, sp, fighter })
+  // 元の点数が減点より低い時（倒される見込みなど）は、その値を保つ。
+  const value = unsupportedAdvance ? Math.min(gain, -MOVE_COST) : gain
 
   settled.set(id, {
     id,
