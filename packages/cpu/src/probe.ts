@@ -108,11 +108,20 @@ function seenInTrapZone(perspective: DuelPerspective, card: CardInTrapZone): Car
   return undefined
 }
 
+/** 候補が全部、スクエアにいるユニットか。 */
+const allUnitsOnSquares = (candidates: readonly unknown[]): boolean =>
+  candidates.every(
+    (candidate) => typeof candidate === 'object' && candidate !== null && 'square' in candidate && 'controller' in candidate,
+  )
+
 /**
  * 答えの並びを決定して、効果を 1 回回す。
  *
  * 並びを使い切って、さらに選ぶことがあれば、そこで止めて候補を返す。`複数を選ぶ` は前から順に
- * 選ぶ。山札を読む命令には、空の山札を返す（山札の中身は見えない）。
+ * 選ぶ。ただし、候補がスクエアにいるユニットで、選ぶ枚数より多い時は、1 枚ずつの選択として回し、
+ * 組ごとの点数を比べる（2 枚のユニットを入れ替える効果など、ADR-0088）。それ以外の候補は前から順の
+ * ままにする。既存のカードの点数を変更しないためである。山札を読む命令には、空の山札を返す
+ * （山札の中身は見えない）。
  *
  * トラップゾーンのカードを捨札に置く命令には、エンジンと同じに、置いた後の表記を返す（`effect.ts` の
  * `discardTrapZoneCard`）。返すのは、射影した盤面で見えているカードの表記だけである。自分が伏せたカードが
@@ -150,9 +159,24 @@ function runScripted(
           reply = answer === '選ばない' || answer === undefined ? undefined : instruction.candidates[answer]
           break
         }
-        case '複数を選ぶ':
-          reply = instruction.candidates.slice(0, instruction.count)
+        case '複数を選ぶ': {
+          // エンジンと同じに、候補が枚数以下なら、選ぶ余地が無いので全部を選ぶ（ADR-0055）。
+          if (instruction.candidates.length <= instruction.count || !allUnitsOnSquares(instruction.candidates)) {
+            reply = instruction.candidates.slice(0, instruction.count)
+            break
+          }
+          const remaining = [...instruction.candidates]
+          const picked: unknown[] = []
+          while (picked.length < instruction.count) {
+            if (used >= script.length) return { kind: '選ぶ', candidates: remaining, mayDecline: false, picker: '支配者' }
+            const answer = script[used]
+            used += 1
+            if (typeof answer !== 'number') return { kind: '回せない' }
+            picked.push(...remaining.splice(answer, 1))
+          }
+          reply = picked
           break
+        }
         // 「してもよい」は、「はい」（候補の 0 番）と「いいえ」（選ばない）の 2 通りとして回す（ADR-0064）。エンジンと
         // 同じに、対象が無ければ聞かずに「いいえ」で進む。「はい」の動き（手札へ置く）は、エンジンが実行するので、
         // ここで同じ命令を並べて、点数に反映する。
@@ -376,7 +400,7 @@ export function scoreInstructions(
   const bpChange = new Map<CardId, number>()
   const spChange = new Map<CardId, number>()
   const released = new Map<CardId, boolean>()
-  const placements: Placement[] = []
+  const relocations: Relocation[] = []
   const grants: WinningGrant[] = []
   const moveIcons = new Map<CardId, readonly MoveDirection[]>()
   let total = 0
@@ -411,8 +435,16 @@ export function scoreInstructions(
         const unit = units.get(instruction.target.id)
         const freezing = instruction.orientation === 'フリーズ'
         if (unit !== undefined) {
-          // 敵をフリーズすれば動けなくなり、味方をリリースすれば動ける。
-          total += sideOf(setting, unit.controller) * (freezing ? 150 : -100)
+          if (setting.releaseWorth !== undefined) {
+            // 味方をフリーズする起動型能力の見積もりでは、向きが変化する時だけ、リリース状態でできることの点数で
+            // 数える（ADR-0088）。
+            if ((released.get(unit.id) ?? unit.released) === freezing) {
+              total += -sideOf(setting, unit.controller) * (freezing ? -1 : 1) * setting.releaseWorth(unit)
+            }
+          } else {
+            // 敵をフリーズすれば動けなくなり、味方をリリースすれば動ける。
+            total += sideOf(setting, unit.controller) * (freezing ? 150 : -100)
+          }
           released.set(unit.id, !freezing)
         } else {
           // エネルギーをリリースすれば、もう 1 枚プレイできる。
@@ -444,7 +476,8 @@ export function scoreInstructions(
       // 置いた先のバトルは、効果を解決し終えた後に発生する（総合ルール 第3部 第11章 1）。同じ効果が後から与える
       // ダメージやＢＰの変更も反映できるように、命令を並べ終えてから見積もる。
       case 'スクエアへ置く':
-        placements.push(instruction)
+      case '入れ替える':
+        relocations.push(instruction)
         break
       case '継続効果を作成する': {
         const unit = units.get(instruction.target)
@@ -492,9 +525,14 @@ export function scoreInstructions(
       released: released.get(unit.id) ?? unit.released,
     })
   }
-  for (const placement of placements) {
-    if (units.has(placement.card.id) && !settled.has(placement.card.id)) continue
-    total += scorePlacement(setting, settled, placement)
+  // 命令の順に、置いた後の場所を `settled` に反映しながら見積もる。
+  for (const relocation of relocations) {
+    if (relocation.kind === '入れ替える') {
+      total += scoreSwap(setting, settled, relocation)
+      continue
+    }
+    if (units.has(relocation.card.id) && !settled.has(relocation.card.id)) continue
+    total += scorePlacement(setting, settled, relocation)
   }
   return total + scoreWinningGrants(setting, settled, grants, moveIcons)
 }
@@ -599,6 +637,8 @@ function scoreWinningGrants(
 }
 
 type Placement = Extract<Instruction, { kind: 'スクエアへ置く' }>
+type Swap = Extract<Instruction, { kind: '入れ替える' }>
+type Relocation = Placement | Swap
 
 /** 効果でスクエアの外から置いたユニットの基礎点のうち、ユニットが 1 枚増えたことの得として見込む割合。 */
 const NEW_UNIT_RATIO = 0.8
@@ -611,8 +651,8 @@ const NEW_UNIT_RATIO = 0.8
  * 1 枚増えるなら、増えたことの得を足し、スクエアにいた自分のユニットを置き直すなら、元のスクエアにいたことの
  * 基礎点を引く。
  *
- * 置いたユニットの支配者は、効果の支配者になる（engine の `resolve.ts`）。スクエアにいた相手のユニットを
- * 置けば、相手はそのユニットを失い、自分のユニットが 1 枚増える。
+ * スクエアにいるユニットの支配者は変わらない（engine の `resolve.ts`、ADR-0088）。相手のユニットを置いた時は、
+ * 相手から見た見積もりを出して、向きを反対にする。ゾーンから置くカードは、効果の支配者のユニットになる。
  */
 function scorePlacement(setting: ProbeSetting, settled: Map<CardId, SeenUnit>, placement: Placement): number {
   const { card } = placement.card
@@ -621,36 +661,36 @@ function scorePlacement(setting: ProbeSetting, settled: Map<CardId, SeenUnit>, p
   const { perspective, controller } = setting
   const id = placement.card.id
   const standing = settled.get(id)
-  const own = standing?.controller === controller ? standing : undefined
+  const owner = standing?.controller ?? controller
   const bp = standing?.bp ?? card.bp
   const sp = standing?.sp ?? card.sp
   const fighter = standing === undefined ? fighterOfCard(card) : fighterOf(standing)
   const viewpoint: Viewpoint = {
     perspective,
-    me: controller,
+    me: owner,
     units: [...settled.values()].filter((unit) => unit.id !== id),
   }
-  const energyUsed = setting.unpaidEnergy ?? 0
+  const energyUsed = owner === controller ? (setting.unpaidEnergy ?? 0) : 0
   const arrival: Arrival = {
     card,
     bp,
     sp,
     fighter,
-    from: own === undefined ? { card: id, energyUsed } : { unit: id, energyUsed },
+    from: standing === undefined ? { card: id, energyUsed } : { unit: id, energyUsed },
     played: false,
   }
 
   const entering = arrivalScore(viewpoint, arrival, placement.square)
   const value =
-    own === undefined
-      ? entering + unitBasePoints(bp, sp) * NEW_UNIT_RATIO + (standing === undefined ? 0 : seenBasePoints(standing))
-      : entering - positionBasePoints(perspective, controller, own.square, { card, bp, sp, fighter })
+    standing === undefined
+      ? entering + unitBasePoints(bp, sp) * NEW_UNIT_RATIO
+      : entering - positionBasePoints(perspective, owner, standing.square, { card, bp, sp, fighter })
 
   settled.set(id, {
     id,
     card,
     square: placement.square,
-    controller,
+    controller: owner,
     bp,
     sp,
     moveIcon: standing?.moveIcon ?? card.moveIcon,
@@ -658,7 +698,49 @@ function scorePlacement(setting: ProbeSetting, settled: Map<CardId, SeenUnit>, p
     damage: standing?.damage ?? 0,
     released: placement.orientation === '変えない' ? (standing?.released ?? true) : placement.orientation === 'リリース',
   })
-  return value
+  return owner === controller ? value : -value
+}
+
+/** 射影した盤面の、2 枚のユニットがいるスクエアを入れ替えた盤面。見積もりで、入れ替えた後の脅威を判定する。 */
+function swapped(perspective: DuelPerspective, first: CardId, second: CardId): DuelPerspective {
+  const cards = perspective.squares.flat()
+  const a = cards.find((card) => card.id === first)
+  const b = cards.find((card) => card.id === second)
+  if (a === undefined || b === undefined) return perspective
+  return {
+    ...perspective,
+    squares: perspective.squares.map((square) =>
+      square.map((card) => (card.id === first ? b : card.id === second ? a : card)),
+    ),
+  }
+}
+
+/**
+ * 2 枚のユニットを入れ替える命令の点数。支配者から見た損得で返し、入れ替えた後の場所を `settled` に反映する。
+ *
+ * 2 枚それぞれについて、入れ替えた後のスクエアにいることの基礎点と、前のスクエアにいることの基礎点の差を、
+ * そのユニットの支配者から見て出し、相手のユニットは向きを反対にする。2 枚が重ならないので、バトルは発生
+ * しない（ADR-0088）。
+ */
+function scoreSwap(setting: ProbeSetting, settled: Map<CardId, SeenUnit>, swap: Swap): number {
+  const [first, second] = swap.cards.map((card) => settled.get(card.id))
+  if (first === undefined || second === undefined) return 0
+
+  const { perspective, controller } = setting
+  const after = swapped(perspective, first.id, second.id)
+  let total = 0
+  for (const [unit, square] of [
+    [first, second.square],
+    [second, first.square],
+  ] as const) {
+    const staying = { card: unit.card, bp: unit.bp, sp: unit.sp, fighter: fighterOf(unit) }
+    const value =
+      positionBasePoints(after, unit.controller, square, staying) -
+      positionBasePoints(perspective, unit.controller, unit.square, staying)
+    total += unit.controller === controller ? value : -value
+    settled.set(unit.id, { ...unit, square })
+  }
+  return total
 }
 
 /** カードをゾーンへ置く命令の点数。 */

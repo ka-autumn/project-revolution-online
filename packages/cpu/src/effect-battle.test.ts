@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
   BATTLE_SPACE,
+  activatedAbility,
   applyWithAnswers,
   areaOf,
   bpPlus,
   choose,
+  chooseSeveral,
   createContinuousEffect,
   damagePlayer,
   defineStrategy,
@@ -22,6 +24,7 @@ import {
   randomFromSeed,
   release,
   replacingMoveDirection,
+  swapSquares,
 } from '@revolution/engine'
 import type {
   Card,
@@ -508,22 +511,65 @@ describe('負けるバトルの後の追い打ちを、効果で置く時に見�
   })
 })
 
+// ADR-0088。効果で置いても、スクエアにいるユニットの支配者は変わらない。
 describe('スクエアにいる相手のユニットを置く効果', () => {
-  // 効果で置いたユニットの支配者は、効果の支配者になる。相手はそのユニットを失い、自分のユニットが 1 枚増える。
-  it('置いたユニットは自分のものになるので、そのユニットを破壊するより得として点数にする', () => {
-    const taking = function* (duel: DuelView) {
+  const movingTo = (square: Square) =>
+    function* (duel: DuelView) {
       const [enemy] = duel.enemies()
-      if (enemy !== undefined) yield* placeOnSquare(enemy, at(OWN_AREA, 0), 'リリースして置く')
+      if (enemy !== undefined) yield* placeOnSquare(enemy, square, '向きを変えずに置く')
     }
-    const destroying = function* (duel: DuelView) {
-      const [enemy] = duel.enemies()
-      if (enemy !== undefined) yield* destroy(enemy)
-    }
-    const state = onSquare(sceneAt('メインフェイズ'), at(ENEMY_AREA, 0), 'x', unit('敵', 3000, 1000), '後攻')
-    const setting = { perspective: perspectiveOf(state, '先攻'), controller: '先攻' } as const
+  const settingOf = (state: DuelState) => ({ perspective: perspectiveOf(state, '先攻'), controller: '先攻' }) as const
 
-    expect(probeEffect(setting, destroying)).toBeGreaterThan(0)
-    expect(probeEffect(setting, taking) ?? NaN).toBeGreaterThan(probeEffect(setting, destroying) ?? NaN)
+  it('相手の味方エリアにいる敵を、こちらの味方エリアへ置くと、損として点数にする', () => {
+    const state = onSquare(sceneAt('メインフェイズ'), at(ENEMY_AREA, 0), 'x', unit('敵', 3000, 1000), '後攻')
+
+    expect(probeEffect(settingOf(state), movingTo(at(OWN_AREA, 0)))).toBeLessThan(0)
+  })
+
+  it('勝てる味方のいるスクエアへ敵を置くと、倒せる分を得として点数にする', () => {
+    let state = onSquare(sceneAt('メインフェイズ'), at(ENEMY_AREA, 0), 'x', unit('敵', 1000, 1000), '後攻')
+    state = onSquare(state, at(OWN_AREA, 0), 'mine', unit('味方', 5000, 1000), '先攻')
+
+    expect(probeEffect(settingOf(state), movingTo(at(OWN_AREA, 0)))).toBeGreaterThan(0)
+  })
+})
+
+// ADR-0088
+describe('2 枚のユニットを入れ替える効果', () => {
+  const settingOf = (state: DuelState) => ({ perspective: perspectiveOf(state, '先攻'), controller: '先攻' }) as const
+  const swapping = function* (duel: DuelView) {
+    const [ally] = duel.allies()
+    const [enemy] = duel.enemies()
+    if (ally !== undefined && enemy !== undefined) yield* swapSquares(ally, enemy)
+  }
+  const boardWith = (ally: Square, enemy: Square) =>
+    onSquare(
+      onSquare(sceneAt('メインフェイズ'), ally, 'mine', unit('味方', 3000, 0), '先攻'),
+      enemy,
+      'x',
+      unit('敵', 3000, 2000),
+      '後攻',
+    )
+
+  it('こちらの味方エリアに入った敵を、中央エリアの味方と入れ替えると、得として点数にする', () => {
+    expect(probeEffect(settingOf(boardWith(at(CENTER, 0), at(OWN_AREA, 0))), swapping)).toBeGreaterThan(0)
+  })
+
+  it('逆向きの入れ替えは、損として点数にする', () => {
+    expect(probeEffect(settingOf(boardWith(at(OWN_AREA, 0), at(CENTER, 0))), swapping)).toBeLessThan(0)
+  })
+
+  it('盤面のユニットから 2 枚を選ぶ効果は、組ごとに点数を比べて、得な組を選ぶ', () => {
+    // 前から 2 枚を選ぶと、味方どうしの入れ替えになる並びにする。
+    let state = onSquare(sceneAt('メインフェイズ'), at(OWN_AREA, 0), 'a', unit('味方1', 3000, 3000), '先攻')
+    state = onSquare(state, at(OWN_AREA, 1), 'b', unit('味方2', 3000, 3000), '先攻')
+    state = onSquare(state, at(ENEMY_AREA, 2), 'x', unit('敵', 3000, 0), '後攻')
+    const choosingTwo = function* (duel: DuelView) {
+      const [first, second] = yield* chooseSeveral([...duel.allies(), ...duel.enemies()], 2)
+      if (first !== undefined && second !== undefined) yield* swapSquares(first, second)
+    }
+
+    expect(probeEffect(settingOf(state), choosingTwo) ?? NaN).toBeGreaterThan(0)
   })
 })
 
@@ -548,5 +594,94 @@ describe('相手が支配者の効果', () => {
     const losing = probeEffect(setting, placing('loser'))
     expect(winning).toBeGreaterThan(0)
     expect(losing).toBeLessThan(0)
+  })
+})
+
+// ADR-0088。2 枚を選ぶ効果は 1 枚ずつ聞かれるので、空回しした候補と、聞かれた候補を突き合わせる。
+describe('盤面のユニットを 2 枚選んで入れ替える効果を、CPU が使う', () => {
+  const exchanging = defineStrategy({
+    name: 'テスト・2 枚を入れ替える',
+    level: 0,
+    effect: function* (duel) {
+      const [first, second] = yield* chooseSeveral([...duel.allies(), ...duel.enemies()], 2)
+      if (first !== undefined && second !== undefined) yield* swapSquares(first, second)
+    },
+  })
+
+  it('得になる 2 枚を選ぶ', () => {
+    let state = inHand(sceneAt('メインフェイズ'), 's', exchanging)
+    state = onSquare(state, at(OWN_AREA, 0), 'a', unit('味方1', 3000, 0), '先攻')
+    state = onSquare(state, at(OWN_AREA, 1), 'b', unit('味方2', 3000, 0), '先攻')
+    state = onSquare(state, at(CENTER, 2), 'm', unit('中央の味方', 3000, 0), '先攻')
+    state = onSquare(state, at(OWN_AREA, 2), 'x', unit('入り込んだ敵', 3000, 2000), '後攻')
+
+    const chosen = chosenBy(state, play(state, 's')).map((candidate) =>
+      candidate?.kind === '見えている' ? candidate.card : undefined,
+    )
+
+    expect(chosen).toContain('x')
+    expect(chosen).toContain('m')
+  })
+})
+
+// ADR-0088
+describe('味方をフリーズすることをコストにする起動型能力を、CPU が使う', () => {
+  const releasing = defineUnit({
+    name: 'テスト・味方をフリーズしてリリースする',
+    level: 0,
+    bp: 3000,
+    sp: 1000,
+    moveIcon: ['上'],
+    abilities: [
+      activatedAbility({ energiesOfOwnColor: 0, discardsSelf: false, freezesAlly: (ally, self) => ally.id !== self.id }, function* (duel) {
+        const self = duel.self()
+        if (self !== undefined) yield* release(self)
+      }),
+    ],
+  })
+  const still = unit('動けない味方', 3000, 1000)
+  const mover = defineUnit({ name: 'テスト・動ける味方', level: 0, bp: 3000, sp: 3000, moveIcon: ['上'] })
+
+  const activation = (state: DuelState) => legalActions(state).find((each) => each.kind === '起動型能力を起動する')
+
+  function sceneWith(selfOrientation: 'リリース' | 'フリーズ', allies: readonly (readonly [string, Card, Square])[]): DuelState {
+    let state = putOnSquare(
+      sceneAt('メインフェイズ'),
+      at(OWN_AREA, 1),
+      instantiate({ id: 'self', card: releasing, owner: '先攻', orientation: selfOrientation }),
+    )
+    for (const [id, card, square] of allies) state = onSquare(state, square, id, card, '先攻')
+    return state
+  }
+
+  it('このユニットがフリーズ状態で、何もできない味方がいれば、起動する', () => {
+    const state = sceneWith('フリーズ', [['still', still, at(OWN_AREA, 0)]])
+
+    expect(picked(state)).toEqual(activation(state))
+  })
+
+  it('このユニットがリリース状態なら、得るものが無いので、起動しない', () => {
+    const state = sceneWith('リリース', [['still', still, at(OWN_AREA, 0)]])
+
+    expect(picked(state)).not.toEqual(activation(state))
+  })
+
+  it('フリーズする味方を失うほうが大きければ、起動しない', () => {
+    const state = sceneWith('フリーズ', [['mover', mover, at(OWN_AREA, 0)]])
+
+    expect(picked(state)).not.toEqual(activation(state))
+  })
+
+  it('フリーズする味方は、失うものが少ないほうを選ぶ', () => {
+    const state = sceneWith('フリーズ', [
+      ['mover', mover, at(OWN_AREA, 0)],
+      ['still', still, at(OWN_AREA, 2)],
+    ])
+    const action = activation(state)
+    if (action === undefined) throw new Error('起動できるはずだった')
+
+    const chosen = chosenBy(state, action).map((candidate) => (candidate?.kind === '見えている' ? candidate.card : undefined))
+
+    expect(chosen).toEqual(['still'])
   })
 })
