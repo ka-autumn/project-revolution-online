@@ -1995,6 +1995,8 @@ function foldedInstructions(
         }
       case 'スクエアへ置く':
         return { cards: nameable([instruction.card]), squares: [indexOfSquare(instruction.square)] }
+      case '入れ替える':
+        return { cards: nameable(instruction.cards), squares: [] }
       case 'してもよいか聞く':
         return { cards: nameable(instruction.cards), squares: [] }
       default:
@@ -2211,6 +2213,13 @@ function instructionLine(
 
       const where = `${squareLabel(board.viewer, instruction.square)}${predicate}`
       return withSubject(about(named(instruction.card), 'を', where), controller, whose)
+    }
+    // 2 枚ともスクエアにいて、2 人に見えているので、名前は揃って届く。揃わなければ、名前を補わずに
+    // 行を出力しない（ADR-0088）。
+    case '入れ替える': {
+      const [first, second] = instruction.cards.map((card) => named(card))
+      if (first === undefined || second === undefined) return OMITTED
+      return withSubject(`${first}と${second}を入れ替えた`, controller, whose)
     }
     // カードのテキストと同じ、支配者の行動として言う（ADR-0063）。対象のカードは「〜を」で行の途中に入れ、
     // 何をするかの文はその後に続ける。対象のカードの名前が見えない時は、行を出力しない。

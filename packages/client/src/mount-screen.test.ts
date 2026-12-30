@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { NOT_SIGNED_IN } from '@revolution/engine'
-import type { ToClient } from '@revolution/engine'
+import type { ToClient, WirePerspective } from '@revolution/engine'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { delayBeforeAttempt } from './connection.js'
 import { mount } from './index.js'
@@ -8,7 +8,7 @@ import { settlePhoneScroll } from './phone-scroll.js'
 import { focusBefore } from './dialog-focus.js'
 import { BUILD_FAILED } from './screen-root.js'
 import { PHONE_WIDTH_QUERY } from './phone.js'
-import { emptyBoard as testBoard, instance, withZone } from './test-support.js'
+import { emptyBoard as testBoard, instance, unitFace, withZone } from './test-support.js'
 
 /*
  * `mount` が画面を根の部品を通して表示すること（ADR-0078）。対戦サーバの代わりに、サーバから
@@ -181,6 +181,109 @@ const find = <T extends HTMLElement = HTMLElement>(selector: string): T => root.
 const pressByText = (selector: string, text: string): void => {
   ;[...root.querySelectorAll<HTMLElement>(selector)].find((node) => node.textContent === text)!.click()
 }
+
+// ADR-0088。同じ名前の味方が 2 枚いる盤面でも、どのスクエアのユニットを選んだかが分かるように、盤面で 1 枚ずつ選ぶ。
+describe('盤面のユニットを 2 枚続けて選ぶ', () => {
+  const twins = unitFace('テスト・同じ名前')
+  const boardWithTwins = {
+    ...emptyBoard,
+    squares: emptyBoard.squares.map((_, index) =>
+      index === 0 ? [instance('a', '先攻', { card: twins })] : index === 1 ? [instance('b', '先攻', { card: twins })] : index === 4 ? [instance('x', '後攻')] : [],
+    ),
+  }
+  const asked = (nth: number, candidates: readonly string[]) => ({
+    kind: '選んでほしい',
+    choice: {
+      player: '先攻',
+      purpose: '効果の対象',
+      mayDecline: false,
+      candidates: candidates.map((card) => ({ kind: '見えている', card })),
+      answered: nth - 1,
+      mayCancel: true,
+      mayGoBack: true,
+      series: { nth, of: 2 },
+    },
+  })
+  const seated = () =>
+    startWith(
+      { kind: '席についた', seat: '先攻', room: '合言葉', opponent: { kind: 'CPU' }, own: 'じぶん' },
+      { kind: '盤面', perspective: boardWithTwins, actions: [] },
+      asked(1, ['a', 'b', 'x']),
+    )
+  const cardOnBoard = (id: string): HTMLElement => find(`.duel .square [data-card-id="${id}"]`)
+  const selected = (): string[] => [...root.querySelectorAll<HTMLElement>('.duel .square .card--選択中')].map((card) => card.dataset.cardId!)
+  const sentBy = (socket: FakeSocket): unknown[] => {
+    const sent: unknown[] = []
+    vi.spyOn(socket, 'send').mockImplementation((data?: unknown) => void sent.push(JSON.parse(String(data))))
+    return sent
+  }
+
+  it('手札から 2 枚を選ぶ時は、今までどおり一覧を出す', () => {
+    startWith(
+      { kind: '席についた', seat: '先攻', room: '合言葉', opponent: { kind: 'CPU' }, own: 'じぶん' },
+      { kind: '盤面', perspective: withZone(boardWithTwins as unknown as WirePerspective, '先攻', '手札', [
+        { kind: '見えている', instance: instance('h1', '先攻') },
+        { kind: '見えている', instance: instance('h2', '先攻') },
+      ]), actions: [] },
+      asked(1, ['h1', 'h2']),
+    )
+
+    expect(root.querySelector('.picker')).not.toBeNull()
+  })
+
+  it('一覧を出さず、盤面のユニットを押して 1 枚ずつ答える', () => {
+    const socket = seated()
+    const sent = sentBy(socket)
+
+    expect(root.querySelector('.picker')).toBeNull()
+    cardOnBoard('b').click()
+
+    expect(sent).toEqual([{ kind: '選ぶ', answer: 1 }])
+  })
+
+  it('2 枚目を選ぶ間は、1 枚目に選んだユニットだけを選んでいる見た目にする', () => {
+    const socket = seated()
+    cardOnBoard('b').click()
+
+    socket.receive(asked(2, ['a', 'x']) as unknown as ToClient)
+
+    expect(selected()).toEqual(['b'])
+    expect(cardOnBoard('b').classList.contains('card--押せる')).toBe(false)
+    expect(cardOnBoard('b').getAttribute('aria-label')).toContain('（選択中）')
+    expect(cardOnBoard('a').classList.contains('card--押せる')).toBe(true)
+  })
+
+  it('ボタンモードで番号のボタンから答えても、選んだユニットを選んでいる見た目にする', () => {
+    const socket = seated()
+    pressByText('.duel button', 'ボタン')
+    ;[...root.querySelectorAll<HTMLElement>('.duel .controls button')].find((button) => button.textContent!.startsWith('2'))!.click()
+
+    socket.receive(asked(2, ['a', 'x']) as unknown as ToClient)
+
+    expect(selected()).toEqual(['b'])
+  })
+
+  it('「ひとつ戻る」で 1 枚目に戻ると、選んでいる見た目を外す', () => {
+    const socket = seated()
+    cardOnBoard('b').click()
+    socket.receive(asked(2, ['a', 'x']) as unknown as ToClient)
+
+    socket.receive(asked(1, ['a', 'b', 'x']) as unknown as ToClient)
+
+    expect(selected()).toEqual([])
+  })
+
+  it('席につき直した後は、前に選んだユニットを引き継がない', () => {
+    const socket = seated()
+    cardOnBoard('b').click()
+
+    socket.receive({ kind: '席についた', seat: '先攻', room: '合言葉', opponent: { kind: 'CPU' }, own: 'じぶん' } as unknown as ToClient)
+    socket.receive({ kind: '盤面', perspective: boardWithTwins, actions: [] } as unknown as ToClient)
+    socket.receive(asked(2, ['a', 'x']) as unknown as ToClient)
+
+    expect(selected()).toEqual([])
+  })
+})
 
 describe('#board の子の並び（ADR-0078）', () => {
   it('名前を決定する画面だけを置く', () => {

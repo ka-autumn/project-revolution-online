@@ -26,8 +26,8 @@ import type { SeenUnit } from './sight.js'
 export const NEVER = -Infinity
 /** 負けるバトルの後に、続けて倒しきれる時に見込む割合。 */
 const FOLLOW_UP_RATIO = 0.8
-/** ユニットを移動するたびに引く点数。行ったり来たりしないようにする。 */
-const MOVE_COST = 20
+/** ユニットを移動するたびに引く点数。行ったり来たりしないようにする。効果で前へ置くことを得に数えない時の減点にも使う。 */
+export const MOVE_COST = 20
 
 /** 見積もりをする立場。誰から見た損得かと、その時にスクエアにいるユニット。 */
 export interface Viewpoint {
@@ -162,7 +162,7 @@ export interface Arrival {
  * 残りのリリース状態のエネルギーで、コストの小さい順にプレイする。色の条件は `canFinish` と同じ判定で、
  * どのエネルギーをフリーズするかは追跡しない。プランゾーンのカードは含めない。
  */
-function canFillOwnAreaWithRestOfHand(viewpoint: Viewpoint, from: Arrival['from']): boolean {
+export function canFillOwnAreaWithRestOfHand(viewpoint: Viewpoint, from: Arrival['from']): boolean {
   const { perspective, me } = viewpoint
   const emptyCount = SQUARES.filter(
     (square) => areaFor(me, square) === '味方エリア' && !viewpoint.units.some((unit) => sameSquare(unit.square, square)),

@@ -231,6 +231,7 @@ export {
   release,
   shuffleLibrary,
   spPlus,
+  swapSquares,
 } from './effect.js'
 export type {
   AttributeAddition,

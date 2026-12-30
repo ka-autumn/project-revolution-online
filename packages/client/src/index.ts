@@ -77,6 +77,9 @@ import {
   pickView,
   waitingGuideOf,
   showsChoicePicker,
+  isBoardSeriesChoice,
+  boardPicksBefore,
+  withBoardPick,
 } from './input-model.js'
 import type { AimKind, PickSelection } from './input-model.js'
 import { NOT_WAITING, WAITING, afterLinkChange, afterMessage, trySend } from './reply-wait.js'
@@ -353,6 +356,10 @@ interface DuelInteraction {
   readonly confirmDetermination: boolean
   /** 開いている設定の窓の、開いた単位を見分ける元。開いていなければ `undefined`。 */
   readonly settingsOpened: object | undefined
+  /** 盤面のユニットを何枚か続けて選ぶ間（ADR-0088）に、この画面から答えを送ったユニット（選んだ順）。 */
+  readonly boardPicks: readonly CardId[]
+  /** 盤面のユニットを 1 枚分送った。描き直さない（届く返事が描き直す）。 */
+  readonly onBoardPicked: (picked: readonly CardId[]) => void
   /** N 枚をまとめて選ぶ一覧（ADR-0052）で、印を付けているカード。 */
   readonly seriesMarks: readonly CardId[]
   /** 印を付けた残りを、続きの選択で人の操作なしに送っている間か。 */
@@ -957,8 +964,13 @@ function duelOf(
   const answerChoice = (answer: ChoiceAnswer, redrawNow: boolean): boolean => {
     const sent = duel.move({ kind: '選ぶ', answer }, redrawNow)
     if (sent && boardAside) duel.onAnsweredAside()
+    // 盤面のユニットを何枚か続けて選ぶ間は、送ったユニットを覚えて、次の 1 枚を選ぶ間も「選んでいる」見た目にする。
+    if (sent && typeof answer === 'number' && liveChoice !== undefined && isBoardSeriesChoice(board, liveChoice)) {
+      duel.onBoardPicked(withBoardPick(duel.boardPicks, liveChoice, answer))
+    }
     return sent
   }
+  const chosen = liveChoice !== undefined && isBoardSeriesChoice(board, liveChoice) ? boardPicksBefore(duel.boardPicks, liveChoice) : []
   // 盤面から答える。払う一覧からは描き直さずに送る（一覧が自分で止めて「通信中…」を表示する）。
   const answer = (found: number | undefined, redrawNow = true): boolean => (found === undefined ? false : answerChoice(found, redrawNow))
   // 答えを待っている間は、選んだ行をログに表示しない（戻すと消えるため。`view-model.ts` の `foldedInstructions`）。
@@ -1059,7 +1071,12 @@ function duelOf(
   // 返事を待っている間は、盤面の行き先を光らせず、押せるカードも出さない（#253）。押しても送らない
   // （`duel.move`）が、押せるように見せない。スマートフォンのエリアのシートが開いている間だけは残す——
   // シートが自分で止めて「通信中…」を表示しており、選んだエリアの強調はシートの見出しの裏付けである。
-  const boardPicking = awaiting && areaSheet === undefined ? undefined : pressable
+  const pressableNow = awaiting && areaSheet === undefined ? undefined : pressable
+  // 選んだユニットの見た目は、押せるものが無い間（ボタンモード、返事を待っている間、繋がっていない間など）も出す。
+  const boardPicking: BoardPicking | undefined =
+    chosen.length === 0
+      ? pressableNow
+      : { ...(pressableNow ?? { pickable: [], picked: undefined, onCard: () => undefined }), chosen }
 
   // 操作のしかたの切り替えは、行える手の見出しに添える（`duel-controls.tsx` の `TitleRow`）。スマートフォンでは表示しない。
   const mode =
@@ -1102,7 +1119,7 @@ function duelOf(
     liveChoice !== undefined &&
     (liveChoice.shown !== undefined ||
       isMayChoice(liveChoice) ||
-      isSeriesChoice(liveChoice) ||
+      (isSeriesChoice(liveChoice) && !isBoardSeriesChoice(board, liveChoice)) ||
       showsChoicePicker(liveChoice, offBoard) ||
       (clickMode && isAbilityChoice(liveChoice)))
 
@@ -1275,7 +1292,7 @@ function duelOf(
           }
           // N 枚をまとめて選ぶ選択（ADR-0052）。候補が盤面にも含まれていても（自分の手札）、一覧で N 枚に
           // マークを付けさせる。1 枚目を送った後の続きは、届くたびにマークを付けたカードから取得し直して送る。
-          if (isSeriesChoice(choice)) {
+          if (isSeriesChoice(choice) && !isBoardSeriesChoice(board, choice)) {
             const limit = remainingOf(choice)
 
             return h(SeriesPicker, {
@@ -1800,6 +1817,8 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
    * 選択が届くたびに捨てる。
    */
   let seriesMarks: readonly CardId[] = []
+  /** 盤面のユニットを何枚か続けて選ぶ間に送ったユニット（`boardPicksBefore`）。繋ぎ直した先では知らない。 */
+  let boardPicks: readonly CardId[] = []
   /** 「これに決める」の後に、続きの選択が届くたびに送る分（カードの識別子。選んだ順）。 */
   let seriesQueue: readonly CardId[] = []
   /** 続きを人の操作なしに送っている間。一覧を最初から押せなくして描く。 */
@@ -1985,6 +2004,10 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       pickerPicked = undefined
       seriesMarks = []
       seriesQueue = []
+    },
+    boardPicks,
+    onBoardPicked: (picked) => {
+      boardPicks = picked
     },
     seriesMarks,
     seriesSending,
@@ -2989,6 +3012,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
         duelSettingsOpened = undefined
         viewingPile = undefined
         pickerPicked = undefined
+        boardPicks = []
         listShown = undefined
         dropPayList()
       }

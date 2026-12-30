@@ -2628,6 +2628,11 @@ body {
         <div class="choice__back" id="choice" hidden>
           <button type="button">カードの選択をやめる</button>
         </div>
+        <!-- 効果で 2 枚続けて選ぶ、2 枚目（ADR-0052） -->
+        <div class="choice__back" id="choice-undo" hidden>
+          <button type="button">ひとつ戻る</button>
+          <button type="button">この行動をやめる</button>
+        </div>
         <p class="actions__none actions__none--演出中">演出が終わるまで待ってください</p>
         <div class="controls__list">
           <button type="button" class="button--primary">スマッシュフェイズに進む</button>
@@ -2811,6 +2816,7 @@ body {
   <label><input type="checkbox" data-show="show-area-sheet">スマホ：エリアを選ぶシート（要「効果でエリアを選ぶ」。敵エリアのユニットのいるスクエアを押した。中央エリアのバトル中のスクエアを押すと、詳細が 2 体ぶん並び、詳細の枠だけが送れる）</label>
   <label><input type="checkbox" data-show="show-target">効果でカードを選ぶ（相手のスクエアのユニットが候補）</label>
   <label><input type="checkbox" data-show="show-target-sheet">スマホ：カードを選ぶシート（要「効果でカードを選ぶ」。敵エリアのユニットを押した。押せる相手のユニットを押すと、そのカードのシートが開く）</label>
+  <label><input type="checkbox" data-show="show-target-second">効果で盤面のユニットを 2 枚続けて選ぶ（2 枚目。1 枚目に選んだ味方は「選んでいる」見た目で、押せない。一覧は出さない）</label>
   <label><input type="checkbox" data-show="show-focus">山札にキーボードの手</label>
   <label><input type="checkbox" data-show="show-cost">コストの選択</label>
   <label><input type="checkbox" data-show="show-battle">バトル中（拡大していない時の、スクエアと手順の帯。拡大は「フェイズの中の演出」の「バトル」で見る）</label>
@@ -3379,6 +3385,7 @@ pickers.append(picker('選ぶ', '候補から選ぶ', '効果の対象を選ん�
 //
 // N 枚をまとめて選ぶ一覧（`series` がある選択、ADR-0052・ADR-0055）。相手の効果で、自分の手札から 2 枚を選んで捨てる。
 // 自分の効果で、自分の捨札から 2 枚を選んで手札に加える時も、一覧の作りと足もとの数は同じ形になる。
+// 盤面のユニットを 2 枚選ぶ時は、一覧を使わず、盤面で 1 枚ずつ選ぶ（ADR-0088、切り替え「効果で盤面のユニットを 2 枚続けて選ぶ」）。
 // 足もとは「印を付けた数 / N 枚」。N 枚に印が付くまで「これに決める」は押せない。
 // この見本（相手の効果）では、戻る・取り消すは出ない（自分がまだ続けて答えていない。行動した側ではないので取り消せない）。
 // 自分の効果の時は、行動した側なので「この行動をやめる」が、続けて答えた後なら「ひとつ戻る」も出る（spec.md の条件）
@@ -4323,12 +4330,18 @@ function apply() {
     closeSheets()
   }
   paintAreas()
-  // 効果でカードを選ぶ状態。候補は相手のスクエアのユニットで、押せるのはカード（スクエアは光らない）
-  const targetChoice = duel.classList.contains('show-target') && !awaiting
-  for (const c of document.querySelectorAll('.board .square .card[data-whose="相手"]')) {
-    c.classList.toggle('mock-target-card', targetChoice)
-    c.classList.toggle('card--押せる', targetChoice)
+  // 効果でカードを選ぶ状態。候補は相手のスクエアのユニットで、押せるのはカード（スクエアは光らない）。
+  // 盤面のユニットを 2 枚続けて選ぶ 2 枚目（ADR-0088）は、味方も候補で、1 枚目に選んだ味方を「選んでいる」見た目にする
+  const secondChoice = duel.classList.contains('show-target-second') && !awaiting
+  const targetChoice = (duel.classList.contains('show-target') || secondChoice) && !awaiting
+  const firstPicked = document.querySelector('.board .square .card[data-whose="自分"]')
+  for (const c of document.querySelectorAll('.board .square .card')) {
+    const candidate = c.dataset.whose === '相手' ? targetChoice : secondChoice && c !== firstPicked
+    c.classList.toggle('mock-target-card', candidate)
+    c.classList.toggle('card--押せる', candidate || (picking && c.classList.contains('mock-pickable')))
+    if (c === firstPicked) c.classList.toggle('card--選択中', secondChoice)
   }
+  document.getElementById('choice-undo').hidden = !secondChoice
   // スマホ：カードを選ぶシート。切り替えで入れたときは、敵エリアのユニットを押した体で開く。
   // 切り替えを外した・カードを選ぶ状態でなくなったときは閉じる
   const targetSheetOn = duel.classList.contains('show-target-sheet')

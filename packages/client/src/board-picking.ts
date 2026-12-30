@@ -30,6 +30,11 @@ export interface PickableSquare {
 export interface BoardPicking {
   readonly pickable: readonly CardId[]
   readonly picked: CardId | undefined
+  /**
+   * 何枚かを続けて選んでいる間の、答えを送り終えたユニット（ADR-0088）。`picked` と同じ「選んでいる」見た目に
+   * する。候補からは外れているので、押せない。
+   */
+  readonly chosen?: readonly CardId[]
   /** 光らせるスクエア。押す先がカードだけの場面では空か、渡されない。 */
   readonly squares?: readonly PickableSquare[]
   /**

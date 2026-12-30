@@ -383,6 +383,8 @@ function askingFor(
       return '移動のコストとしてフリーズするエネルギーを選んでください'
     case '起動のコスト':
       return '起動のコストとしてフリーズするエネルギーを選んでください'
+    case '起動のコストの味方':
+      return '起動のコストとしてフリーズする味方を選んでください'
     case '解決する能力':
       return '解決する能力を選んでください'
     case 'プランの置き換え':
@@ -1302,9 +1304,9 @@ export function showsChoicePicker(
 }
 
 /**
- * N 枚をまとめて選ばせる選択か（ADR-0052）。`series` を持ち、候補が全部カードの時である。
+ * N 枚を続けて選ばせる、カードの選択か（ADR-0052）。`series` を持ち、候補が全部カードの時である。
  * 画面は、候補が盤面にも載っていても（自分の手札）、カードの一覧で N 枚に印を付けさせる
- * （`duel-pickers.tsx` の `SeriesPicker`）。
+ * （`duel-pickers.tsx` の `SeriesPicker`）。ただし `isBoardSeriesChoice` の選択は、一覧にしない。
  */
 export function isSeriesChoice(choice: WireChoice): boolean {
   return (
@@ -1312,6 +1314,35 @@ export function isSeriesChoice(choice: WireChoice): boolean {
     choice.candidates.length > 0 &&
     choice.candidates.every((candidate) => candidate.kind === '見えている')
   )
+}
+
+/**
+ * スクエアのユニットだけから、何枚かを続けて選ぶ選択か（ADR-0088）。一覧では、どのスクエアのユニットかが
+ * 分からないので、1 枚を選ぶ時と同じに、盤面かボタンで 1 枚ずつ答える。
+ */
+export function isBoardSeriesChoice(board: WirePerspective, choice: WireChoice): boolean {
+  if (!isSeriesChoice(choice)) return false
+
+  const units = new Set(board.squares.flatMap((cards) => cards.map((card) => card.id)))
+  return choice.candidates.every((candidate) => candidate.kind === '見えている' && units.has(candidate.card))
+}
+
+/**
+ * `isBoardSeriesChoice` の選択で、いま聞かれている 1 枚より前に選んだユニット。`picked` は、この画面から
+ * 答えを送ったユニットを選んだ順に並べたもの。「ひとつ戻る」で戻った分は、聞かれている枚数から外れる。
+ * 候補に残っているユニットは、まだ選んでいないので含めない。
+ */
+export function boardPicksBefore(picked: readonly CardId[], choice: WireChoice): readonly CardId[] {
+  const before = picked.slice(0, (choice.series?.nth ?? 1) - 1)
+  return before.filter((card) => !choice.candidates.some((candidate) => candidate.kind === '見えている' && candidate.card === card))
+}
+
+/** `isBoardSeriesChoice` の選択に `answer` で答えた後の、選んだユニットの並び。 */
+export function withBoardPick(picked: readonly CardId[], choice: WireChoice, answer: number): readonly CardId[] {
+  const candidate = choice.candidates[answer]
+  if (candidate?.kind !== '見えている') return picked
+
+  return [...picked.slice(0, (choice.series?.nth ?? 1) - 1), candidate.card]
 }
 
 /**

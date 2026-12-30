@@ -314,7 +314,7 @@ export function cardsTouchedBy(result: EffectResult): readonly CardId[] {
  * スクエアなので、手札・ゾーン・プレイヤーに起きる結果では、拡大をやめない。
  *
  * 数値や光の動きがあるカードのほかに、帯の前後でスクエアを離れたカードと、スクエアに置かれた・別のスクエアへ動いた
- * カードも含める。手札へ戻す・別のスクエアへ置く結果は「帯だけ」で、動かすカードを持たないためである。
+ * カードも含める。手札へ戻す・別のスクエアへ置く・入れ替える結果は「帯だけ」で、動かすカードを持たないためである。
  */
 function touchesOutsideBattle(result: EffectResult, before: WirePerspective, after: WirePerspective): boolean {
   const battle = before.battles.at(-1)

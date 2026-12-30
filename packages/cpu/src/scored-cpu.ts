@@ -17,7 +17,7 @@ import type {
 } from '@revolution/engine'
 import { NEVER, arrivalScore, moveGain, playCostOf, threatOf } from './arrival.js'
 import type { Arrival, Viewpoint } from './arrival.js'
-import { movePrevented, onSquare } from './effect-view.js'
+import { movePrevented, onSquare, viewFrom } from './effect-view.js'
 import type { ProbeSetting } from './effect-view.js'
 import { SQUARES, cardBasePoints, fighterOfCard, seenBasePoints, smashDamageFrom, unitBasePoints } from './forecast.js'
 import type { ActionView, ChoiceView, CpuPlayer } from './player.js'
@@ -305,16 +305,69 @@ function trapScore(context: Context, id: CardId): number {
   return Math.max(...scores) - ABILITY_COST
 }
 
+/** リリース状態で動けることの点数。向きを変える命令の、味方をリリースする点数（`probe.ts`）と同じ値。 */
+const ACTION_POINTS = 100
+
+/**
+ * リリース状態のユニットが、このターンにまだできることの点数（ADR-0088）。
+ *
+ * 移動とスマッシュはリリース状態のユニットだけが行える（総合ルール 第3部 第8章 2-5・第9章 1）。移動した
+ * ユニットはリリース状態で置かれる（同 第4部 第8章 3）ので、移動した先でのスマッシュも含める。いまの
+ * スクエアと、移動できるスクエアのどれかで与えられるダメージが大きいほどに、点数を大きくする。移動も
+ * スマッシュもできないユニットは 0 点にする。
+ */
+function actionWorth(perspective: DuelPerspective, me: Player, units: readonly SeenUnit[], unit: SeenUnit): number {
+  const reachable = unit.moveIcon.flatMap((direction) => {
+    const destination = squareInDirection(me, unit.square, direction)
+    if (destination === undefined) return []
+    const blocked =
+      units.some((other) => other.controller === me && sameSquare(other.square, destination)) ||
+      movePrevented(perspective, unit, destination, false)
+    return blocked ? [] : [destination]
+  })
+  const smash = Math.max(...[unit.square, ...reachable].map((square) => smashDamageFrom(me, square, unit.sp)))
+  return reachable.length === 0 && smash === 0 ? 0 : ACTION_POINTS + smash
+}
+
+/**
+ * 起動型能力の起動の損得。効果を空回しした点数から、起動で失うものを引く。
+ *
+ * 味方をフリーズするコストを持つ能力（ADR-0088）は、フリーズする味方が今できること（`actionWorth`）を失う。
+ * フリーズする味方は、失うものが一番少ないものを選ぶと見込む。効果が向きを変更する分も、同じ物差しで見積もる。
+ */
 function activationScore(context: Context, id: CardId, index: number): number {
   const unit = context.units.find((each) => each.id === id)
   const ability = unit === undefined ? undefined : activatedAbilitiesOf(unit.card)[index]
   if (unit === undefined || ability === undefined) return NEVER
 
+  const { perspective, me, units } = context
+  const { freezesAlly } = ability.cost
+  const worth = (each: SeenUnit): number => actionWorth(perspective, me, units, each)
+
+  let loss = 0
+  if (freezesAlly !== undefined) {
+    const allies = viewFrom({ perspective, controller: me }).allies()
+    const self = allies.find((ally) => ally.id === id)
+    const payable = units.filter((each) => {
+      const shown = allies.find((ally) => ally.id === each.id)
+      return each.released && self !== undefined && shown !== undefined && freezesAlly(shown, self)
+    })
+    if (payable.length === 0) return NEVER
+    loss = Math.min(...payable.map(worth))
+  }
+
   const score = probeEffect(
-    { perspective: context.perspective, controller: context.me, self: onSquare(unit), unpaidEnergy: ability.cost.energiesOfOwnColor },
+    {
+      perspective,
+      controller: me,
+      self: onSquare(unit),
+      unpaidEnergy: ability.cost.energiesOfOwnColor,
+      // 効果が向きを変更するユニットは、敵であることもある。移動方向とスマッシュは、そのユニットの支配者から見る。
+      ...(freezesAlly === undefined ? {} : { releaseWorth: (each) => actionWorth(perspective, each.controller, units, each) }),
+    },
     ability.effect,
   )
-  return score === undefined ? NEVER : score - ABILITY_COST
+  return score === undefined ? NEVER : score - loss - ABILITY_COST
 }
 
 /**
@@ -576,6 +629,16 @@ function costScore(perspective: DuelPerspective, me: Player, candidate: WireCand
 }
 
 /**
+ * 支配者の得で出した点数を、選ぶプレイヤーの得にする。`sign` は、支配者が選ぶなら 1、相手が選ぶなら -1。
+ *
+ * 見積もれなかった候補（`undefined`）と、選ばない点数（`NEVER`）の候補は、`sign` によらず最低点にする。
+ * `sign * NEVER` は、支配者が相手の時に最高点になってしまう。
+ */
+export function scoreForChooser(score: number | undefined, sign: 1 | -1): number {
+  return score === undefined || score === NEVER ? NEVER : sign * score
+}
+
+/**
  * 効果が選ばせている候補ごとの点数（ADR-0062）。
  *
  * 発生源のカードの効果を空回しして、候補を 1 つずつ選んだ時の損得を比べる。支配者が相手の効果なら、
@@ -623,11 +686,9 @@ function probedTargets(
     if (probed === undefined) continue
     if (probed.scores.every((score) => score === undefined)) continue
 
-    // 見積もれなかった候補は、`sign` によらず最低点にする。`sign * NEVER` は、支配者が相手の時に
-    // 最高点になってしまう。
     return {
-      scores: probed.scores.map((score) => (score === undefined ? NEVER : sign * score)),
-      declined: probed.declined === undefined ? NEVER : sign * probed.declined,
+      scores: probed.scores.map((score) => scoreForChooser(score, sign)),
+      declined: scoreForChooser(probed.declined, sign),
     }
   }
   return undefined
@@ -693,6 +754,14 @@ function scoreChoice(view: ChoiceView): { readonly scores: readonly number[]; re
     case '移動のコスト':
     case '起動のコスト':
       return byCandidate((candidate) => costScore(perspective, me, candidate))
+    // 起動型能力のコストとしてフリーズする味方（ADR-0088）。失うものが少ない味方を選ぶ。
+    case '起動のコストの味方': {
+      const units = unitsOf(perspective)
+      return byCandidate((candidate) => {
+        const unit = candidate.kind === '見えている' ? units.find((each) => each.id === candidate.card) : undefined
+        return unit === undefined ? 0 : -actionWorth(perspective, me, units, unit)
+      })
+    }
     case 'プランのコスト':
       // スマッシュで支払えば、エネルギーを残せる（総合ルール 第2部 第21章 7-5）。
       return byCandidate((candidate) =>

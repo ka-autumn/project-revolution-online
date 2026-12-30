@@ -167,7 +167,8 @@ export type DuelEvent =
   | {
       readonly kind: 'コストを支払った'
       readonly player: Player
-      readonly zone: 'エネルギーゾーン' | 'スマッシュゾーン'
+      /** `スクエア` は、起動型能力のコストとして味方をフリーズした時（ADR-0088）。 */
+      readonly zone: 'エネルギーゾーン' | 'スマッシュゾーン' | 'スクエア'
       readonly card: CardId | undefined
       readonly purpose: ChoicePurpose
     }
@@ -502,6 +503,11 @@ export type LoggedInstruction =
       readonly action: SquarePlaceAction
       readonly square: Square
     }
+  /**
+   * 2 枚のユニットを、互いがいたスクエアに入れ替えた（ADR-0088）。2 枚はスクエアにいるので、2 人に
+   * 同じ名指しを出力する。並びは、効果が指定した順である。
+   */
+  | { readonly kind: '入れ替える'; readonly cards: readonly CardId[] }
   | {
       readonly kind: '誘発型能力を作る'
       /** 影響を与える対象のカード。見えていなければ `undefined`。 */
@@ -856,6 +862,8 @@ export function loggedInstruction(
       }
     case 'スクエアへ置く':
       return { kind: 'スクエアへ置く', card: instruction.card.id, action: instruction.action, square: instruction.square }
+    case '入れ替える':
+      return { kind: '入れ替える', cards: instruction.cards.map(({ id }) => id) }
     case '対象を持たない誘発型能力を作る':
       return {
         kind: '対象を持たない誘発型能力を作る',

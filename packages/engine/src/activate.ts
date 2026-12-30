@@ -2,15 +2,17 @@ import type { ActivationCost, ActivationTiming } from './ability.js'
 import { cannot, done, publicOutcome } from './action.js'
 import type { ActionOutcome } from './action.js'
 import { activatedAbilitiesOf } from './card.js'
+import { continuousData } from './continuous.js'
 import { payActivationEnergies } from './cost.js'
-import { hasEnded, locateOnSquares } from './duel.js'
+import { hasEnded, locateOnSquares, setOrientationOnSquare } from './duel.js'
 import type { CardId, CardInstance, DuelState } from './duel.js'
 import type { UnitOnSquare } from './effect.js'
-import { recordAction } from './log.js'
+import { record, recordAction } from './log.js'
 import type { Player } from './player.js'
 import { activePlayerMayAct, grantPriorityToInactive } from './priority.js'
 import { resolveEffectRecording } from './resolve.js'
 import type { Chooser } from './resolve.js'
+import { duelView } from './view.js'
 import { moveToZone } from './zone-move.js'
 
 /**
@@ -110,7 +112,8 @@ export function mayActivate(state: DuelState, timing: ActivationTiming, controll
  * `cost.ts` の `freezeEnergies` と同じ扱いである。
  *
  * どのゾーンにあるカードでも支払える。エネルギーをフリーズするのも、そのカード自身を捨札に
- * 置くのも、置かれている場所によらないためである。手札にある「勇気」もこれで支払う。
+ * 置くのも、置かれている場所によらないためである。手札にある「勇気」もこれで支払う。味方を
+ * フリーズするコストは、条件が自身を参照するので、スクエアにいるユニットの能力でだけ支払える。
  */
 export function payActivationCost(
   state: DuelState,
@@ -127,5 +130,52 @@ export function payActivationCost(
   )
   if (frozen === undefined) return undefined
 
-  return cost.discardsSelf ? moveToZone(frozen, [instance.id], '捨札') : frozen
+  const paidAlly = cost.freezesAlly === undefined ? frozen : payAllyFreeze(frozen, instance, cost, chooser)
+  if (paidAlly === undefined) return undefined
+
+  return cost.discardsSelf ? moveToZone(paidAlly, [instance.id], '捨札') : paidAlly
+}
+
+/**
+ * 味方をフリーズするコストで、選べる味方（ADR-0088）。継続効果を適用した後のデータを持つ。
+ *
+ * 能力の支配者の味方のうち、リリース状態で、`cost.freezesAlly` を満たすもの。能力を持つユニットが
+ * スクエアにいなければ、条件の参照する自身が決まらないので、空になる。
+ */
+function alliesPayableByFreezing(state: DuelState, id: CardId, cost: ActivationCost): readonly UnitOnSquare[] {
+  const { freezesAlly } = cost
+  const located = locateOnSquares(state, id)
+  if (freezesAlly === undefined || located === undefined) return []
+
+  const view = duelView(() => state, {
+    controller: located.instance.controller,
+    self: () => undefined,
+    show: () => {},
+    data: continuousData,
+  })
+  const allies = view.allies()
+  const self = allies.find((ally) => ally.id === id)
+  if (self === undefined) return []
+
+  return allies.filter(
+    (ally) => locateOnSquares(state, ally.id)?.instance.orientation === 'リリース' && freezesAlly(ally, self),
+  )
+}
+
+/** 味方を 1 枚選んでフリーズする。選べる味方がいなければ `undefined`。 */
+function payAllyFreeze(state: DuelState, instance: CardInstance, cost: ActivationCost, chooser: Chooser): DuelState | undefined {
+  const candidates = alliesPayableByFreezing(state, instance.id, cost)
+  if (candidates.length === 0) return undefined
+
+  const chosen = chooser(candidates, instance.controller, '起動のコストの味方', state)
+  const ally = candidates.find((candidate) => candidate === chosen)
+  if (ally === undefined) throw new Error('候補にない味方が選ばれた')
+
+  return record(setOrientationOnSquare(state, ally.id, 'フリーズ'), {
+    kind: 'コストを支払った',
+    player: instance.controller,
+    zone: 'スクエア',
+    card: ally.id,
+    purpose: '起動のコストの味方',
+  })
 }

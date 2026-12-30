@@ -308,3 +308,119 @@ describe('合法手としての起動型能力', () => {
     expect(activations(readyToActivate(plain))).toEqual([])
   })
 })
+
+// ADR-0088、総合ルール 第4部 第2章 1（ADR-0006）
+describe('味方をフリーズすることをコストにする起動型能力', () => {
+  /** 条件は架空のもの。自身でなく、属性「見本」を持ち、ＢＰが 2000 以上の味方。 */
+  const caller = defineUnit({
+    name: 'テスト・起動味方フリーズ',
+    level: 1,
+    colors: ['赤'],
+    bp: 3000,
+    sp: 1000,
+    attributes: ['見本'],
+    abilities: [
+      activatedAbility(
+        {
+          energiesOfOwnColor: 0,
+          discardsSelf: false,
+          freezesAlly: (ally, self) =>
+            ally.id !== self.id && ally.card.attributes.includes('見本') && ally.card.bp >= 2000,
+        },
+        function* (duel) {
+          yield* drawCards(duel.controller, 1)
+        },
+      ),
+    ],
+  })
+
+  const member = (bp: number) =>
+    defineUnit({ name: `テスト・味方${bp}`, level: 1, colors: ['赤'], bp, sp: 1000, attributes: ['見本'] })
+
+  const nextSquare: Square = { row: 0, column: 0 }
+  const otherSquare: Square = { row: 0, column: 2 }
+
+  /** 能力を持つユニットだけがいる、起動できるタイミングの盤面。 */
+  const alone = () => putOnSquare(mainPhase(), homeSquare, unit('ユニット', caller))
+
+  /** 条件に合う味方が 1 枚いる盤面。 */
+  const withMember = (card = member(2000), orientation: 'リリース' | 'フリーズ' = 'リリース') =>
+    putOnSquare(alone(), nextSquare, instantiate({ id: '味方', card, owner: '先攻', orientation }))
+
+  const activations = (state: DuelState) =>
+    legalActions(state).filter((action) => action.kind === '起動型能力を起動する')
+
+  const orientationOn = (state: DuelState, square: Square) => cardsOn(state, square)[0]?.orientation
+
+  it('条件に合うリリース状態の味方がいれば、行える手になる', () => {
+    expect(activations(withMember())).toEqual([{ kind: '起動型能力を起動する', unit: 'ユニット', ability: 0 }])
+  })
+
+  // 第1部 第1章 3
+  it('条件に合う味方がいなければ、行える手にならない', () => {
+    expect(activations(alone())).toEqual([])
+    expect(violationOf(activateAbility(alone(), 'ユニット', 0, chooseFirst))).toBe('コストを支払えない')
+  })
+
+  // 第2部 第24章 1-1
+  it('味方がフリーズしていれば、行える手にならない', () => {
+    expect(activations(withMember(member(2000), 'フリーズ'))).toEqual([])
+  })
+
+  it('味方が条件に合わなければ、行える手にならない', () => {
+    expect(activations(withMember(member(1000)))).toEqual([])
+  })
+
+  it('敵は選べない', () => {
+    const state = putOnSquare(alone(), enemySquare, unit('敵', member(2000), '後攻'))
+
+    expect(activations(state)).toEqual([])
+  })
+
+  // 条件は、継続効果を適用した後のデータで判定する。
+  it('継続効果でＢＰが条件に合うようになった味方は選べる', () => {
+    const state: DuelState = {
+      ...withMember(member(1000)),
+      createdContinuousEffects: [
+        {
+          target: '味方',
+          change: { kind: 'ＢＰの変更', amount: 1000 },
+          until: 'ターンの終わりまで',
+          controller: '先攻',
+          createdIn: 1,
+        },
+      ],
+    }
+
+    expect(activations(state)).toHaveLength(1)
+  })
+
+  it('選んだ味方がフリーズされ、能力を持つユニットはフリーズされない', () => {
+    const state = putOnSquare(withMember(), otherSquare, unit('二人目', member(2000)))
+    const offered: unknown[] = []
+    const chooseSecond: Chooser = (candidates, _player, purpose) => {
+      if (purpose !== '起動のコストの味方') return candidates[0]
+      offered.push(...candidates)
+      return candidates.find((candidate) => (candidate as UnitOnSquare).id === '二人目')
+    }
+
+    const after = stateOf(activateAbility(state, 'ユニット', 0, chooseSecond))
+
+    expect(offered.map((candidate) => (candidate as UnitOnSquare).id)).toEqual(['味方', '二人目'])
+    expect(orientationOn(after, otherSquare)).toBe('フリーズ')
+    expect(orientationOn(after, nextSquare)).toBe('リリース')
+    expect(orientationOn(after, homeSquare)).toBe('リリース')
+  })
+
+  it('フリーズした味方を、コストの支払いとして記録する', () => {
+    const after = stateOf(activateAbility(withMember(), 'ユニット', 0, chooseFirst))
+
+    expect(after.log.map(({ event }) => event)).toContainEqual({
+      kind: 'コストを支払った',
+      player: '先攻',
+      zone: 'スクエア',
+      card: '味方',
+      purpose: '起動のコストの味方',
+    })
+  })
+})

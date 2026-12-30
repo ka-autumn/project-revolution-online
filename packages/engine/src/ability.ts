@@ -817,6 +817,16 @@ export interface ActivationCost {
    * 離れた発生源として扱われる（`resolve.ts` の `duelView`、総合ルール 第4部 第8章 2-5）。
    */
   readonly discardsSelf: boolean
+  /**
+   * 味方を 1 枚選んでフリーズするコストの、選べる味方の条件（ADR-0088）。無ければ、味方を
+   * フリーズするコストは無い。
+   *
+   * 渡されるのは、継続効果を適用した後のデータを持つ味方と、その能力を持つユニット自身である。
+   * 「他の〜の味方」は、自身を除く条件をここに書く。リリース状態かどうかは、engine が確認する
+   * （すでにフリーズ状態のカードはフリーズできない、総合ルール 第2部 第24章 1-1）ので、
+   * 条件に書かなくてよい。
+   */
+  readonly freezesAlly?: (ally: UnitOnSquare, self: UnitOnSquare) => boolean
 }
 
 /**
