@@ -1,4 +1,5 @@
 import type {
+  BattleOccasion,
   CreatedInDiscardPileAbility,
   CreatedOnSquareAbility,
   CreatedTriggeredAbility,
@@ -581,6 +582,14 @@ export interface TriggeredInstance {
    * 置かれていたものを保持する。ほかの誘発イベントの能力は持たない。
    */
   readonly placed?: CardInDiscardPile
+  /**
+   * 「ユニットが攻撃した時」と「このカードが参加したバトルの始め」の能力で、誘発した時点の
+   * きっかけ（ADR-0088）。
+   *
+   * 効果へ第 2 引数として手渡される（`effect.ts` の `UnitAttackEffect`・`JoinedBattleEffect`）。
+   * ほかの誘発イベントの能力は持たない。
+   */
+  readonly occasion?: BattleOccasion
 }
 
 /**

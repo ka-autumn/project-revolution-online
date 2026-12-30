@@ -13,8 +13,10 @@ import type {
   Duration,
   Effect,
   GrantModifier,
+  JoinedBattleEffect,
   OwnDiscardEffect,
   SpModifier,
+  UnitAttackEffect,
   UnitOnSquare,
 } from './effect.js'
 import type { Player } from './player.js'
@@ -62,6 +64,11 @@ export const TRIGGER_EVENTS = [
   '第１バトルステップの始め',
   '攻撃した時',
   '攻撃された時',
+  // 次の 2 つは、「攻撃した時」と同じ時点で誘発する（総合ルール 第3部 第12章 1、ADR-0088）。
+  // バトルが発生した時に、支配者を問わず、スクエアにいるユニット全員の能力が対象になる。
+  'ユニットが攻撃した時',
+  // そのバトルの、攻撃したユニットと攻撃されたユニット自身の能力だけが対象になる。
+  'このカードが参加したバトルの始め',
   '第２バトルステップの始め',
   // 総合ルール 第3部 第16章 1-1。負けたユニットはスクエアに残っていないため、
   // 「バトルに負けた時」に誘発する能力は自分では誘発しようがない。誘発させる側が
@@ -112,10 +119,12 @@ export interface TriggeredAbility {
   /**
    * 効果。盤面への問い合わせだけを参照する `Effect` として持つ。
    *
-   * 「このカードが捨札に置かれた時」の能力だけは、実装する時に第 2 引数で置かれたカードを受け取る
-   * （`OwnDiscardEffect`）。実装できる型を誘発イベントごとに絞るのは `triggeredAbility` で、
-   * 解決する時にその第 2 引数を渡すのは `bank.ts` の `resolveBanked` だけである。それ以外の
-   * 経路は、持っている効果をそのまま `Effect` として解決してよい。
+   * 「このカードが捨札に置かれた時」の能力は、実装する時に第 2 引数で置かれたカードを受け取る
+   * （`OwnDiscardEffect`）。「ユニットが攻撃した時」と「このカードが参加したバトルの始め」の能力は、
+   * 第 2 引数できっかけを受け取る（`UnitAttackEffect`・`JoinedBattleEffect`）。実装できる型を
+   * 誘発イベントごとに絞るのは `triggeredAbility` で、解決する時にその第 2 引数を渡すのは
+   * `bank.ts` の `resolveBanked` だけである。それ以外の経路は、持っている効果をそのまま `Effect`
+   * として解決してよい。
    */
   readonly effect: Effect
   /**
@@ -168,6 +177,10 @@ export interface TriggeredAbility {
  * - `when` のきっかけ（`AllyAppearanceOccasion`）
  *   - いつ: 置かれた直後。登場したユニットがもうスクエアにいる盤面。
  *   - データ: 継続効果を適用した後（`bank.ts` の `triggerAllyAppearance`）。
+ * - `when` のきっかけ（`UnitAttackOccasion`・`JoinedBattleOccasion`）
+ *   - いつ: バトルが発生して第１バトルステップが始まった時。両方のユニットがスクエアにいる盤面。
+ *   - データ: 継続効果を適用した後（`bank.ts` の `triggerAttack`）。解決する時に効果へ渡すのも、
+ *     この時点のデータである。
  * - `when` の `self`
  *   - いつ: 能力を探している盤面。捨札に置かれる時は、置かれる前。味方が登場した時は、
  *     登場したユニットを置いた後。
@@ -216,7 +229,11 @@ export type OccasionOf<Event extends TriggerEvent> = Event extends '登場した
     ? AllyAppearanceOccasion
     : Event extends 'あなたのユニットがスクエアから捨札に置かれた時'
       ? DiscardOccasion
-      : never
+      : Event extends 'ユニットが攻撃した時'
+        ? UnitAttackOccasion
+        : Event extends 'このカードが参加したバトルの始め'
+          ? JoinedBattleOccasion
+          : never
 
 /**
  * その誘発イベントに付けられる絞り込み（`when`）の型。きっかけを持たない誘発イベントには
@@ -232,12 +249,18 @@ export type WhenFor<Event extends TriggerEvent> = Event extends 'このカード
     : TriggerCondition<OccasionOf<Event>>
 
 /**
- * 誘発イベントごとに実装できる効果の型。「このカードが捨札に置かれた時」だけが、置かれたカードを
- * 第 2 引数で受け取る（`OwnDiscardEffect`）。ほかの誘発イベントは、盤面への問い合わせだけで実装する。
+ * 誘発イベントごとに実装できる効果の型。「このカードが捨札に置かれた時」は置かれたカードを、
+ * 「ユニットが攻撃した時」と「このカードが参加したバトルの始め」はきっかけを、第 2 引数で受け取る
+ * （`OwnDiscardEffect`・`UnitAttackEffect`・`JoinedBattleEffect`）。ほかの誘発イベントは、盤面への
+ * 問い合わせだけで実装する。
  */
 export type EffectFor<Event extends TriggerEvent> = Event extends 'このカードが捨札に置かれた時'
   ? OwnDiscardEffect
-  : Effect
+  : Event extends 'ユニットが攻撃した時'
+    ? UnitAttackEffect
+    : Event extends 'このカードが参加したバトルの始め'
+      ? JoinedBattleEffect
+      : Effect
 
 /** `triggeredAbility` に名前を付けて渡す、絞り込み（`when`）と誘発条件（`condition`）。 */
 export interface TriggeredAbilityOptions<Event extends TriggerEvent> {
@@ -271,18 +294,48 @@ export type TriggerRequirement = (duel: DuelView) => boolean
  * 交わらないので 1 つの型にはまとめない。渡される形が経路ごとに決まっていれば、受け取る
  * カードの側にどのきっかけなのかを確かめる分岐が要らない。
  *
- * 誘発イベントごとに形が決まる。きっかけを持つのはいま「登場した時」「味方が登場した時」と
- * 「あなたのユニットがスクエアから捨札に置かれた時」だけで、他のイベントは誘発したこと自体
- * 以外に見るものが無い。必要になった時に足す（`card.ts` の属性・トリガーアイコンと同じ
- * 考え方）。
+ * 誘発イベントごとに形式が決まっている。きっかけを持つのはいま「登場した時」「味方が登場した時」
+ * 「あなたのユニットがスクエアから捨札に置かれた時」「ユニットが攻撃した時」「このカードが参加した
+ * バトルの始め」だけで、他のイベントは誘発したこと自体以外に参照するものが無い。必要になった時に
+ * 追加する（`card.ts` の属性・トリガーアイコンと同じ考え方）。
  *
- * どれも置かれたスクエアを `square` に持つ。スクエアで絞り込む述語を、きっかけの種類を
- * 分けずに書けるようにするためである。
+ * どれも、置かれたスクエアかバトルのスクエアを `square` に持つ。スクエアで絞り込む述語を、
+ * きっかけの種類を分けずに書けるようにするためである。
  *
  * 「このカードが捨札に置かれた時」のきっかけ（`OwnDiscardOccasion`）はここに含めない。置かれる
  * カードがスクエアの外にあることがあり、`square` を持たないためである。
  */
-export type TriggerOccasion = AppearanceOccasion | AllyAppearanceOccasion | DiscardOccasion
+export type TriggerOccasion = AppearanceOccasion | AllyAppearanceOccasion | DiscardOccasion | BattleOccasion
+
+/**
+ * バトルが発生したことのきっかけ（ADR-0088）。
+ *
+ * ほかのきっかけと違い、誘発した能力が保持し、解決する時に効果へ第 2 引数で渡される
+ * （`duel.ts` の `TriggeredInstance.occasion`）。渡されたユニットは、効果の命令の対象にできる。
+ * 解決する時にスクエアを離れていれば、そのユニットを対象にする命令は実行されない（総合ルール
+ * 第1部 第1章 3）。
+ */
+export type BattleOccasion = UnitAttackOccasion | JoinedBattleOccasion
+
+/** 「ユニットが攻撃した時」のきっかけ（総合ルール 第3部 第11章 4・第12章 1、ADR-0088）。 */
+export interface UnitAttackOccasion {
+  readonly kind: 'ユニットの攻撃'
+  /** バトルが発生したスクエア。 */
+  readonly square: Square
+  /** 攻撃したユニット。継続効果を適用した後のデータである。 */
+  readonly attacker: UnitOnSquare
+  /** 攻撃されたユニット。継続効果を適用した後のデータである。 */
+  readonly attacked: UnitOnSquare
+}
+
+/** 「このカードが参加したバトルの始め」のきっかけ（ADR-0088）。 */
+export interface JoinedBattleOccasion {
+  readonly kind: '参加したバトル'
+  /** バトルが発生したスクエア。 */
+  readonly square: Square
+  /** バトル相手。能力を持つユニットから見た、もう一方のユニットで、継続効果を適用した後のデータである。 */
+  readonly opponent: UnitOnSquare
+}
 
 /**
  * 「このカードが捨札に置かれた時」のきっかけ（ADR-0059）。
@@ -999,8 +1052,7 @@ export type Ability =
  * `{ when, condition }` のどちらか。
  *
  * - `triggeredAbility(event, effect, when)`: 誘発イベントを満たしたうえで `when` が真の
- *   時だけ誘発する。渡せるのはきっかけを持つ誘発イベント（「登場した時」「味方が登場した時」
- *   と「あなたのユニットがスクエアから捨札に置かれた時」、`TriggerOccasion`）に対してだけで、
+ *   時だけ誘発する。渡せるのはきっかけを持つ誘発イベント（`TriggerOccasion`）に対してだけで、
  *   持たない誘発イベントに渡すとコンパイルエラーになる
  * - `triggeredAbility(event, effect, { condition })`: 条件付誘発型能力になる
  *   （総合ルール 第4部 第7章 8）。`{ when, condition }` で両方を渡すこともできる

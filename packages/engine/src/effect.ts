@@ -9,9 +9,11 @@ import type {
   DreamAbility,
   GrantedTriggeredAbility,
   IntrusionOccasion,
+  JoinedBattleOccasion,
   NamedKeyword,
   PlanOccasion,
   SmashOccasion,
+  UnitAttackOccasion,
 } from './ability.js'
 import type { MoveDirection, Square } from './board.js'
 import type { Attribute, Card, CardType, UnitCard } from './card.js'
@@ -572,6 +574,18 @@ export type DiscardTrapEffect = (duel: DuelView, occasion: DiscardOccasion) => E
  * 渡して、そのターンの終わりに手札へ加えるなど、ADR-0057）。
  */
 export type OwnDiscardEffect = (duel: DuelView, placed: CardInDiscardPile) => EffectStep<void>
+
+/**
+ * 「ユニットが攻撃した時」に誘発する能力の効果。第 2 引数で、攻撃したユニットと攻撃されたユニットを
+ * 受け取る（`ability.ts` の `UnitAttackOccasion`、ADR-0088）。受け取ったユニットは、命令の対象にできる。
+ */
+export type UnitAttackEffect = (duel: DuelView, occasion: UnitAttackOccasion) => EffectStep<void>
+
+/**
+ * 「このカードが参加したバトルの始め」に誘発する能力の効果。第 2 引数で、バトル相手を受け取る
+ * （`ability.ts` の `JoinedBattleOccasion`、ADR-0088）。受け取ったユニットは、命令の対象にできる。
+ */
+export type JoinedBattleEffect = (duel: DuelView, occasion: JoinedBattleOccasion) => EffectStep<void>
 
 /**
  * 作成された誘発型能力の効果。第 2 引数で、影響を与える対象のユニットを受け取る

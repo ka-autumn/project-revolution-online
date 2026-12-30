@@ -233,6 +233,14 @@ export interface EffectContext {
    * （総合ルール 第1部 第1章 3）。
    */
   readonly handed?: readonly (UnitOnSquare | CardInDiscardPile)[]
+  /**
+   * 解決する時にスクエアを離れていれば、そのユニットを対象にする命令を実行しないもの（ADR-0088）。
+   * バトルのきっかけで手渡すユニットがこれにあたる。
+   *
+   * 継続効果を作成する命令と、スクエアへ置く命令などは、対象がスクエアにいなくても盤面を変更して
+   * しまうので、ここで指定したユニットは、命令を実行する前に居場所を確認する。
+   */
+  readonly onlyWhileOnSquares?: readonly CardId[]
 }
 
 /**
@@ -402,6 +410,27 @@ function unitsOnSquaresByController(state: DuelState): Readonly<Record<Player, n
 }
 
 /**
+ * スクエアを離れたユニットを対象にする命令で、実行してはいけないもの（`EffectContext.onlyWhileOnSquares`）。
+ *
+ * 破壊する・ダメージを与える・向きを変える・ゾーンへ置く・入れ替える命令は、対象がスクエアに
+ * いなければ盤面を変更しないので、ここには含めない。
+ */
+function targetsDepartedUnit(state: DuelState, instruction: Instruction, context: EffectContext): boolean {
+  const departed = (id: CardId) =>
+    (context.onlyWhileOnSquares ?? []).includes(id) && locateOnSquares(state, id) === undefined
+  switch (instruction.kind) {
+    case '継続効果を作成する':
+      return departed(instruction.target)
+    case '誘発型能力を作る':
+      return departed(instruction.affecting.id)
+    case 'スクエアへ置く':
+      return departed(instruction.card.id)
+    default:
+      return false
+  }
+}
+
+/**
  * 命令を 1 つ実行する。
  *
  * 実行できない行動は実行されない（総合ルール 第1部 第1章 3）が、効果はそのまま続く。
@@ -415,6 +444,8 @@ function apply(
   context: EffectContext,
   shown: Set<CardId>,
 ): Outcome {
+  if (targetsDepartedUnit(state, instruction, context)) return { state, value: undefined }
+
   switch (instruction.kind) {
     case '選ぶ': {
       // 選ぶのは、テキストが指定した人である（総合ルール 第4部 第8章 2-3、ADR-0052）。指定が無ければ

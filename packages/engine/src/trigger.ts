@@ -1,5 +1,5 @@
 import { phaseBeginning } from './ability.js'
-import type { Ability, OwnDiscardCondition, OwnDiscardOccasion, TriggerCondition, TriggerEvent, TriggerOccasion, TriggeredAbility } from './ability.js'
+import type { Ability, BattleOccasion, OwnDiscardCondition, OwnDiscardOccasion, TriggerCondition, TriggerEvent, TriggerOccasion, TriggeredAbility } from './ability.js'
 import { BATTLE_SPACE } from './board.js'
 import type { Square } from './board.js'
 import type { Card } from './card.js'
@@ -218,9 +218,17 @@ export function triggeredBy(
   // 与えられた誘発型能力は、与えられたユニットの能力として、書かれたものと同じ経路で誘発する（ADR-0071）。
   return abilitiesOf(state, instance, granted).flatMap((ability) =>
     ability.kind === '誘発型能力' && ability.event === event && triggers(state, ability, occasion, self)
-      ? [{ ability, source: instance.id, controller: instance.controller, self }]
+      ? [{ ability, source: instance.id, controller: instance.controller, self, ...occasionToResolve(occasion) }]
       : [],
   )
+}
+
+/**
+ * 解決する時まで能力が保持するきっかけ（`duel.ts` の `TriggeredInstance.occasion`）。バトルの
+ * きっかけだけを保持し、ほかのきっかけは誘発の判定にだけ使う。
+ */
+function occasionToResolve(occasion: TriggerOccasion | undefined): { readonly occasion?: BattleOccasion } {
+  return occasion?.kind === 'ユニットの攻撃' || occasion?.kind === '参加したバトル' ? { occasion } : {}
 }
 
 /**
