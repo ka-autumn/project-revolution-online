@@ -1,5 +1,6 @@
 import { activatedAbilitiesOf, courageOf, hasDetermination, hasDream, hopeOf, nextInt, squareInDirection } from '@revolution/engine'
 import type {
+  BattleOccasion,
   Card,
   CardId,
   CardInstance,
@@ -639,6 +640,36 @@ export function scoreForChooser(score: number | undefined, sign: 1 | -1): number
 }
 
 /**
+ * バトルのきっかけを受け取る能力の効果を空回しする時に、渡すきっかけ（ADR-0088）。
+ *
+ * 射影した盤面は能力のきっかけを持たないので、進行中のバトルから作成する。能力は、それが誘発した
+ * バトルの中で解決されるので、後から始まったバトルから順に参照する。ユニットは、効果に見せる盤面と
+ * 同じ値を渡す。渡すユニットがもうスクエアにいなければ `undefined`。
+ */
+function battleOccasionOf(
+  setting: ProbeSetting,
+  source: CardId,
+  event: 'ユニットが攻撃した時' | 'このカードが参加したバトルの始め',
+): BattleOccasion | undefined {
+  const view = viewFrom(setting)
+  const units = [...view.allies(), ...view.enemies()]
+  const unitOf = (id: CardId) => units.find((unit) => unit.id === id)
+  for (const battle of [...setting.perspective.battles].reverse()) {
+    const attacker = unitOf(battle.attacker)
+    const attacked = unitOf(battle.attacked)
+    if (event === 'ユニットが攻撃した時') {
+      return attacker === undefined || attacked === undefined
+        ? undefined
+        : { kind: 'ユニットの攻撃', square: battle.square, attacker, attacked }
+    }
+    if (source !== battle.attacker && source !== battle.attacked) continue
+    const opponent = source === battle.attacker ? attacked : attacker
+    return opponent === undefined ? undefined : { kind: '参加したバトル', square: battle.square, opponent }
+  }
+  return undefined
+}
+
+/**
  * 効果が選ばせている候補ごとの点数（ADR-0062）。
  *
  * 発生源のカードの効果を空回しして、候補を 1 つずつ選んだ時の損得を比べる。支配者が相手の効果なら、
@@ -677,7 +708,15 @@ function probedTargets(
     starts.push((view) => effect(view, undefined))
   }
   for (const ability of card.abilities) {
-    if ('effect' in ability && typeof ability.effect === 'function') starts.push(ability.effect as (view: DuelView) => EffectStep<void>)
+    if (!('effect' in ability) || typeof ability.effect !== 'function') continue
+    if (ability.kind === '誘発型能力' && (ability.event === 'ユニットが攻撃した時' || ability.event === 'このカードが参加したバトルの始め')) {
+      const occasion = battleOccasionOf(setting, instance.id, ability.event)
+      if (occasion === undefined) continue
+      const effect = ability.effect as unknown as (view: DuelView, occasion: BattleOccasion) => EffectStep<void>
+      starts.push((view) => effect(view, occasion))
+      continue
+    }
+    starts.push(ability.effect as (view: DuelView) => EffectStep<void>)
   }
 
   const keys = choice.candidates.map(keyOfWire)

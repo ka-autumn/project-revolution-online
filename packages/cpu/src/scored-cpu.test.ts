@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   abilityGranting,
   applyWithAnswers,
+  bpPlus,
   choose,
+  createContinuousEffect,
   createTriggeredAbilityForDiscardedCard,
   damageUnit,
   defineStrategy,
@@ -790,6 +792,82 @@ describe('選択への答え', () => {
     expect(typeof answer).toBe('number')
     if (typeof answer !== 'number') return
     expect(progress.choice.candidates[answer]).toEqual({ kind: '見えている', card: 'enemy' })
+  })
+})
+
+/**
+ * 攻撃のきっかけを受け取る効果を空回しする時にも、きっかけを渡す（ADR-0088）。渡していないと、効果を
+ * 回せず、損得を判定できない。味方を強化する効果にしてあるのは、回せない時の見積もりでは味方を
+ * 選ばないからである。
+ */
+describe('攻撃のきっかけを受け取る効果の選択', () => {
+  /** 「ユニットが攻撃した時、攻撃したユニットか攻撃されたユニットを 1 枚選び、ＢＰを＋3000」。 */
+  const cheering = defineUnit({
+    name: 'テスト・攻撃の応援',
+    level: 0,
+    bp: 3000,
+    sp: 1000,
+    abilities: [
+      triggeredAbility('ユニットが攻撃した時', function* (_duel, occasion) {
+        const target = yield* choose([occasion.attacker, occasion.attacked])
+        if (target !== undefined) yield* createContinuousEffect('ターンの終わりまで', bpPlus(target, 3000))
+      }),
+    ],
+  })
+
+  /** 「このカードが参加したバトルの始めに、このカードかバトル相手を 1 枚選び、ＢＰを＋3000」。 */
+  const rallying = defineUnit({
+    name: 'テスト・参加したバトルの応援',
+    level: 0,
+    bp: 3000,
+    sp: 1000,
+    abilities: [
+      triggeredAbility('このカードが参加したバトルの始め', function* (duel, occasion) {
+        const self = duel.self()
+        const target = yield* choose([...(self === undefined ? [] : [self]), occasion.opponent])
+        if (target !== undefined) yield* createContinuousEffect('ターンの終わりまで', bpPlus(target, 3000))
+      }),
+    ],
+  })
+
+  /** 優先権を放棄し続けて、最初に求められた選択。 */
+  function firstChoice(state: DuelState) {
+    let current = state
+    for (let steps = 0; steps < 10; steps++) {
+      const progress = applyWithAnswers(current, PASS, [])
+      if (progress.kind === '選んでほしい') return progress
+      current = progress.state
+    }
+    throw new Error('選択を求められるはずだった')
+  }
+
+  /** CPU が、どの seed でも選ぶ候補の識別子を並べたもの。 */
+  function chosenBy(state: DuelState): ReadonlySet<string | undefined> {
+    const progress = firstChoice(state)
+    const view = choiceViewOf(progress.board, progress.choice)
+    return new Set(
+      Array.from({ length: 10 }, (_, seed) => {
+        const { answer } = scoredCpu.answer(view, randomFromSeed(seed))
+        const candidate = typeof answer === 'number' ? progress.choice.candidates[answer] : undefined
+        return candidate?.kind === '見えている' ? candidate.card : undefined
+      }),
+    )
+  }
+
+  /** 中央エリアの敵のスクエアへ、後から味方が置かれた盤面。味方が攻撃したユニットになる。 */
+  function attacking(attacker: Card): DuelState {
+    const defended = onSquare(sceneAt('メインフェイズ'), at(CENTER, 0), 'enemy', unit('敵', 3000, 1000), '後攻')
+    return onSquare(defended, at(CENTER, 0), 'own', attacker, '先攻')
+  }
+
+  it('「ユニットが攻撃した時」の能力で、渡されたユニットから自分のユニットを選ぶ', () => {
+    const state = onSquare(attacking(unit('味方', 3000, 1000)), at(OWN_AREA, 0), 'watcher', cheering, '先攻')
+
+    expect(chosenBy(state)).toEqual(new Set(['own']))
+  })
+
+  it('「このカードが参加したバトルの始め」の能力で、バトル相手ではなく自身を選ぶ', () => {
+    expect(chosenBy(attacking(rallying))).toEqual(new Set(['own']))
   })
 })
 
