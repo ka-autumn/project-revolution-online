@@ -412,7 +412,7 @@ function unitsOnSquaresByController(state: DuelState): Readonly<Record<Player, n
 /**
  * スクエアを離れたユニットを対象にする命令で、実行してはいけないもの（`EffectContext.onlyWhileOnSquares`）。
  *
- * 破壊する・ダメージを与える・向きを変える・ゾーンへ置く・入れ替える命令は、対象がスクエアに
+ * 破壊する・ダメージを与える・向きを変更する・ゾーンへ置く・入れ替える命令は、対象がスクエアに
  * いなければ盤面を変更しないので、ここには含めない。
  */
 function targetsDepartedUnit(state: DuelState, instruction: Instruction, context: EffectContext): boolean {
