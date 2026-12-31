@@ -4,6 +4,7 @@ import { useRef } from 'preact/hooks'
 
 import { BattleDetail, SheetDetail } from './card-detail.js'
 import { ChoiceButton } from './choice-button.js'
+import type { DeclineWording } from './decline-wording.js'
 import type { AskOption, AskView } from './input-model.js'
 import { Sending, useLayerKeys, useSenderLock } from './picker.js'
 import type { CardView } from './view-model.js'
@@ -240,10 +241,13 @@ export interface TargetSheetHandlers {
  *
  * 送ったかどうか（`sent`）は呼ぶ側の状態（`phone.ts` の `targetSheetSent`）が持つ。送ったあとは返事が届くまで、
  * ボタンを押せなくして「通信中…」を表示し、閉じる操作（閉じる・Esc・背面）も効かせない。描き直されても同じ。
+ *
+ * 選ばない時に失うものがある選択では、聞く文と「選択する」のボタンを、結果を書いた文言にする（ADR-0089）。
  */
-export function TargetSheet({ card, sent, handlers, makerCatalog }: {
+export function TargetSheet({ card, declineWording, sent, handlers, makerCatalog }: {
   /** 押したカード。表向きのカードだけがこのシートを開く（裏向きは詳細が無く、1 回のタップで答える）。 */
   readonly card: Extract<CardView, { readonly kind: '表' }>
+  readonly declineWording?: DeclineWording | undefined
   readonly sent: boolean
   readonly handlers: TargetSheetHandlers
   readonly makerCatalog: MakerCatalog
@@ -263,11 +267,11 @@ export function TargetSheet({ card, sent, handlers, makerCatalog }: {
         {card.name}
       </h2>
       <p class="dialog__lead" id="dialog-lead">
-        このカードを選びますか
+        {declineWording?.sheetAsking ?? 'このカードを選びますか'}
       </p>
       <Sending sent={lock.sent} className="dialog__sending" />
       <div class="dialog__actions">
-        <ChoiceButton label="選択する" primary disabled={lock.sent} onClick={lock.once(() => handlers.onChoose())} />
+        <ChoiceButton label={declineWording?.sheetChooseLabel ?? '選択する'} primary disabled={lock.sent} onClick={lock.once(() => handlers.onChoose())} />
       </div>
       <div class="dialog__cancel">
         <ChoiceButton label="閉じる" initialFocus disabled={lock.sent} onClick={onClose} />

@@ -1454,6 +1454,8 @@ function duelOf(
           // 開くたびに作成する覚え（`PhoneState.targetSheet`）で、開いた単位を見分ける。
           key: keyOf('target', openedTargetSheet),
           card: targetCard,
+          // 選ばない時に失うものがある選択では、聞く文と「選択する」に結果を書く（ADR-0089）。
+          declineWording: liveChoice === undefined ? undefined : choiceView(board, liveChoice).declineWording,
           sent: targetSheet.sent || awaiting,
           handlers: {
             onChoose: () => {

@@ -479,6 +479,26 @@ describe('スマートフォンで、選ぶのを待たれている間に表向�
     expect(unit().classList.contains('card--押せる')).toBe(true)
   })
 
+  // ADR-0089。候補と発生源のカードは、ここでは盤面の同じ 1 体を使う。
+  it('選ばない時に失うものがある選択は、シートに結果を書き、「選ばない」を帯のボタンとして表示する', () => {
+    asPhone()
+    const send = vi.spyOn(FakeSocket.prototype, 'send')
+    const losing = {
+      ...target,
+      choice: { ...target.choice, source: '相手', mayDecline: true, declineConsequence: '手札を捨てないなら自身を捨札に置く' },
+    }
+    startWith(seated, { kind: '盤面', perspective: withUnit(), actions: [] }, losing)
+
+    const decline = find('.controls .choice__button--失うものがある')
+    expect(decline.textContent).toBe('捨てない（捨札に置かれる）')
+
+    unit().click()
+
+    expect(find('.dialog--カード選択 .dialog__lead')?.textContent).toBe('このカードを捨てますか')
+    buttonOf('捨てる（スクエアに残る）').click()
+    expect(sentMoves(send)).toEqual([{ kind: '選ぶ', answer: 0 }])
+  })
+
   it('送った答えが断られたら、シートを閉じる', () => {
     asPhone()
     const socket = startWith(seated, { kind: '盤面', perspective: withUnit(), actions: [] }, target)

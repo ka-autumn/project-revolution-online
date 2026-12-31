@@ -13,6 +13,8 @@ import type {
   WirePerspective,
 } from '@revolution/engine'
 import { indexOfSquare } from '@revolution/engine'
+import { declineWordingOf } from './decline-wording.js'
+import type { DeclineWording } from './decline-wording.js'
 import { isKnownMayAction, mayQuestion } from './may-wording.js'
 import type { Session } from './session.js'
 import { areaLabel, drawnOnBoard, keyOfPosition, nameOf, namesIn, squareLabel } from './view-model.js'
@@ -72,6 +74,11 @@ export interface ChoiceView {
    * 何も出ないと、選ぶのを待たれているのに押すところが無いように見える。
    */
   readonly guide: string | undefined
+  /**
+   * 選ばない時に失うものがある選択の文言（ADR-0089）。`asking` は、この文言の聞く文になる。失うものが無い
+   * 選択と、この画面が知らない値の選択では `undefined`。
+   */
+  readonly declineWording: DeclineWording | undefined
 }
 
 /**
@@ -511,15 +518,21 @@ export function choiceView(board: WirePerspective, choice: WireChoice, picking?:
       : [{ index, label: candidateLabel(candidate, index, board.viewer, names) }],
   )
 
+  const sourceName = choice.source === undefined ? undefined : names.get(choice.source)
+  const declineWording = declineWordingOf(choice.declineConsequence, sourceName)
+
   return {
-    asking: askingFor(
-      choice.purpose,
-      choice.source === undefined ? undefined : names.get(choice.source),
-      // 選べる候補があるか。確認だけの選択（相手の手札を見て選ぶ選択で、合うカードが無い時）は、選べない。
-      choice.candidates.some((candidate) => candidate.kind !== '確認'),
-      choice.source !== undefined && isOpponentsSource(board, choice.source),
-      remainingOf(choice),
-    ),
+    asking:
+      declineWording?.asking ??
+      askingFor(
+        choice.purpose,
+        sourceName,
+        // 選べる候補があるか。確認だけの選択（相手の手札を見て選ぶ選択で、合うカードが無い時）は、選べない。
+        choice.candidates.some((candidate) => candidate.kind !== '確認'),
+        choice.source !== undefined && isOpponentsSource(board, choice.source),
+        remainingOf(choice),
+      ),
+    declineWording,
     mayDecline: choice.mayDecline,
     // 戻せる答えは、いま選んでいる人が続けて答えた分だけ。取り消せるのは行動した側で、相手がまだ
     // 答えていない時だけ（ADR-0052）。どちらも決めるのはエンジンで、ここは届いた値を重ねるだけ。

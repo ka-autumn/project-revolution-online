@@ -67,6 +67,7 @@ describe('選ぶところ', () => {
     mayCancel: false,
     candidates: [{ index: 0, label: '一つ目' }, { index: 1, label: '二つ目' }],
     guide: undefined,
+    declineWording: undefined,
   } as ChoiceView
 
   it('候補は番号で答え、選ばない・ひとつ戻るも並ぶ', () => {
@@ -83,6 +84,42 @@ describe('選ぶところ', () => {
     expect(answers).toEqual([1, '選ばない'])
     expect(onRewind).toHaveBeenCalledTimes(1)
     expect(queryByRole('button', { name: 'この行動をやめる' })).toBeNull()
+  })
+
+  // ADR-0089
+  it('選ばない時に失うものがあれば、聞く文の下に 1 文を置き、「選ばない」に結果を書いて、帯に表示するクラスを付ける', () => {
+    const answers: unknown[] = []
+    const losing: ChoiceView = {
+      ...view,
+      declineWording: {
+        asking: '捨てる手札を 1 枚選んでください',
+        note: '捨てると、テスト・本人はスクエアに残ります',
+        declineLabel: '捨てない（捨札に置かれる）',
+        sheetAsking: 'このカードを捨てますか',
+        sheetChooseLabel: '捨てる（スクエアに残る）',
+      },
+    }
+    const { container, getByRole, queryByRole } = render(
+      <ChoicePanel view={losing} handlers={{ onAnswer: (answer) => answers.push(answer), onRewind: () => undefined, onCancel: () => undefined }} locked={false} />,
+    )
+
+    expect(container.querySelector('.choice__note')?.textContent).toBe('捨てると、テスト・本人はスクエアに残ります')
+    expect(queryByRole('button', { name: '選ばない' })).toBeNull()
+    const decline = getByRole('button', { name: '捨てない（捨札に置かれる）' })
+    expect(decline.classList.contains('choice__button--失うものがある')).toBe(true)
+
+    fireEvent.click(decline)
+
+    expect(answers).toEqual(['選ばない'])
+  })
+
+  it('失うものが無ければ、下の 1 文も、帯に表示するクラスも付けない', () => {
+    const { container, getByRole } = render(
+      <ChoicePanel view={view} handlers={{ onAnswer: () => undefined, onRewind: () => undefined, onCancel: () => undefined }} locked={false} />,
+    )
+
+    expect(container.querySelector('.choice__note')).toBeNull()
+    expect(getByRole('button', { name: '選ばない' }).classList.contains('choice__button--失うものがある')).toBe(false)
   })
 })
 

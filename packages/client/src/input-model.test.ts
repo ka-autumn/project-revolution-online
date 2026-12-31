@@ -202,6 +202,52 @@ describe('行える手', () => {
   })
 })
 
+// ADR-0089
+describe('選ばない時に失うものがある選択', () => {
+  const losing: WireChoice = {
+    player: '先攻',
+    purpose: '効果の対象',
+    source: 'スクエアの1枚',
+    mayDecline: true,
+    answered: 0,
+    mayGoBack: false,
+    mayCancel: false,
+    candidates: [{ kind: '見えている', card: 'てふだの1枚' }],
+    declineConsequence: '手札を捨てないなら自身を捨札に置く',
+  }
+
+  it('値があれば、聞く文と答えるボタンに、発生源を入れた結果を書く', () => {
+    const view = choiceView(board(), losing)
+
+    expect(view.asking).toBe('テスト・盤上の戦士 の効果で、捨てる手札を 1 枚選んでください')
+    expect(view.declineWording).toEqual({
+      asking: 'テスト・盤上の戦士 の効果で、捨てる手札を 1 枚選んでください',
+      note: '捨てると、テスト・盤上の戦士はスクエアに残ります',
+      declineLabel: '捨てない（捨札に置かれる）',
+      sheetAsking: 'このカードを捨てますか',
+      sheetChooseLabel: '捨てる（スクエアに残る）',
+    })
+  })
+
+  it('発生源の名前が取得できなければ、名前を作り出さず、下の 1 文は省く', () => {
+    const view = choiceView(board(), { ...losing, source: undefined } as unknown as WireChoice)
+
+    expect(view.asking).toBe('捨てる手札を 1 枚選んでください')
+    expect(view.declineWording?.note).toBeUndefined()
+    expect(view.declineWording?.declineLabel).toBe('捨てない（捨札に置かれる）')
+  })
+
+  it.each([
+    ['値が無い', undefined],
+    ['この画面が知らない値', 'この画面が知らない結果'],
+  ])('%s時は、値の無い選択と同じに表示する', (_case, declineConsequence) => {
+    const view = choiceView(board(), { ...losing, declineConsequence } as unknown as WireChoice)
+
+    expect(view.asking).toBe('テスト・盤上の戦士 の効果の対象を選んでください')
+    expect(view.declineWording).toBeUndefined()
+  })
+})
+
 describe('選ぶ候補', () => {
   /** どれを選んだかは番号で答える（ADR-0008）。 */
   it('届いた並びのまま番号が振られる', () => {

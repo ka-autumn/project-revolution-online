@@ -2678,6 +2678,14 @@ body {
   font-size: 0.85rem;
 }
 
+/* 選ぶと何が残るかを、聞く文の下に書く 1 文（ADR-0089）。添え書きの文（`.choice__none`）より濃い字にする。 */
+.duel .choice__note {
+  margin: 0.5rem 0.9rem 0;
+  color: var(--ink);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
 /* 手を送って返事を待っている間の「通信中…」（#253）。ダイアログ・一覧の「通信中…」と同じ字にする。 */
 .duel .controls__sending {
   margin: 0.5rem 0.9rem;
@@ -8226,7 +8234,20 @@ body {
 
   /* 一番よく押す手だけを帯に出す。ほかの手と、選ぶ候補のボタンは「行える手」のシートに入れる。 */
   .duel .controls:not(.phone-sheet--open) .actions__list button:not(.button--primary),
-  .duel .controls:not(.phone-sheet--open) .choice__list button {
+  .duel .controls:not(.phone-sheet--open) .choice__list button:not(.choice__button--失うものがある) {
+    display: none;
+  }
+
+  /* 選ばない時に失うものがある選択の「選ばない」は、シートを開かなくても見える帯に表示する（ADR-0089）。文が長いので
+     1 行を使う。帯の高さを増やしすぎないように、結果の 1 文は帯では出さない（手札を押して開くシートのボタンに
+     結果を書いてある）。 */
+  .duel .controls:not(.phone-sheet--open) .choice__list .choice__button--失うものがある {
+    flex-basis: 100%;
+    min-height: 2.75rem;
+    text-align: center;
+  }
+
+  .duel .controls:not(.phone-sheet--open) .choice__note {
     display: none;
   }
 
