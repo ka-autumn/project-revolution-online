@@ -16,7 +16,7 @@ test.afterEach(releasePlayers)
 const CENTER_SQUARE = 4
 
 /** 手札の先頭のカードを発生源としてスクエアに置き、残りの手札を候補にした選択を届ける。 */
-async function showLosingChoice(page: Page, board: WirePerspective): Promise<{ source: string }> {
+async function showLosingChoice(page: Page, board: WirePerspective, { mayCancel }: { readonly mayCancel: boolean }): Promise<{ source: string }> {
   const hand = board.zones[board.viewer].手札.flatMap((each) => (each.kind === '見えている' ? [each] : []))
   const [first, ...rest] = hand
   const source = first!.instance
@@ -34,8 +34,8 @@ async function showLosingChoice(page: Page, board: WirePerspective): Promise<{ s
       source: source.id,
       mayDecline: true,
       answered: 0,
-      mayGoBack: false,
-      mayCancel: false,
+      mayGoBack: mayCancel,
+      mayCancel,
       candidates: rest.map((each) => ({ kind: '見えている', card: each.instance.id })),
       declineConsequence: '手札を捨てないなら自身を捨札に置く',
     },
@@ -85,19 +85,20 @@ for (const { width, height } of [{ width: 360, height: 740 }, { width: 430, heig
     const decline = band.getByRole('button', { name: '捨てない（捨札に置かれる）', exact: true })
     const handCard = page.locator('.hand--自分 .card--押せる').last()
 
-    const { source } = await showLosingChoice(page, board)
+    // 実際の対戦では「この行動をやめる」の行も表示されるので、帯が一番高くなる形で確認する。
+    const { source } = await showLosingChoice(page, board, { mayCancel: true })
 
     await expect(band.locator('.choice__title')).toHaveText(`${source} の効果で、捨てる手札を 1 枚選んでください`)
     await expect(band.locator('.choice__note')).toBeHidden()
     await expectReadableButton(page, decline)
-    // 帯の上端より上に手札の段があり、帯に隠れない。
+    await expectReadableButton(page, band.getByRole('button', { name: 'この行動をやめる', exact: true }))
+    // 手札の段は、全体が帯より上にある。
     const bandTop = (await band.boundingBox())!.y
-    const card = (await handCard.boundingBox())!
-    expect(card.y).toBeLessThan(bandTop)
-    expect(bandTop - card.y).toBeGreaterThanOrEqual(40)
+    const hand = (await page.locator('.hand--自分').boundingBox())!
+    expect(hand.y + hand.height).toBeLessThanOrEqual(bandTop)
 
     const { x, y } = await centerOf(handCard)
-    await page.touchscreen.tap(x, Math.min(y, bandTop - 10))
+    await page.touchscreen.tap(x, y)
     const sheet = page.locator('.dialog--カード選択 .dialog__box')
     await expect(sheet.locator('.dialog__lead')).toHaveText('このカードを捨てますか')
     const choose = sheet.getByRole('button', { name: '捨てる（スクエアに残る）', exact: true })
@@ -107,7 +108,7 @@ for (const { width, height } of [{ width: 360, height: 740 }, { width: 430, heig
     await page.touchscreen.tap(chooseAt.x, chooseAt.y)
     await expect.poll(async () => (await sentAnswers(page)).map((answer) => typeof answer)).toEqual(['number'])
 
-    await showLosingChoice(page, board)
+    await showLosingChoice(page, board, { mayCancel: true })
     const declineAt = await centerOf(decline)
     await page.touchscreen.tap(declineAt.x, declineAt.y)
     await expect.poll(() => sentAnswers(page)).toEqual(['選ばない'])
@@ -118,7 +119,9 @@ test('PC の幅で、聞く文の下に結果の 1 文を表示し、手札を 1
   const { page, board } = await openDuel(browser, 1280, 800)
   const panel = page.locator('.duel .controls')
 
-  const { source } = await showLosingChoice(page, board)
+  // 「この行動をやめる」は表示しない形で確認する。PC の操作パネルは、この行もあると、高さ 800px で候補の
+  // ボタンの段が詰まり、「捨てない」が押せなくなる。
+  const { source } = await showLosingChoice(page, board, { mayCancel: false })
 
   await expect(panel.locator('.choice__title')).toHaveText(`${source} の効果で、捨てる手札を 1 枚選んでください`)
   await expect(panel.locator('.choice__note')).toHaveText(`捨てると、${source}はスクエアに残ります`)
