@@ -454,10 +454,13 @@ body {
     flex-direction: column;
     min-height: 2.5rem;
     overflow-y: auto;
-    animation: choice-text-more linear both;
-    animation-timeline: scroll(self);
     scrollbar-color: var(--gold) transparent;
     scrollbar-width: thin;
+  }
+
+  /* 送った量に合わせた動きに対応していないブラウザでは、影を付けずにスクロールバーだけにする。 */
+  @supports (animation-timeline: scroll(self)) {
+    .choice__text { animation: choice-text-more linear both; animation-timeline: scroll(self); }
   }
 
   .choice__text > * { flex: none; }
@@ -478,13 +481,6 @@ body {
       box-shadow: inset 0 0.8rem 0.6rem -0.6rem rgb(125 80 0 / 0.45), inset 0 -0.8rem 0.6rem -0.6rem transparent;
     }
   }
-}
-
-/* 低い画面では、フェイズの一覧の行の間とターンの見出しを詰めて、聞く文に高さを渡す。 */
-@media (min-width: 769px) and (max-height: 860px) {
-  .controls__turn { padding-top: 0.4rem; font-size: 1.1rem; }
-
-  .phases__item { padding-block: 0.02rem; font-size: 0.8rem; }
 }
 
 /* ---------- 真ん中の列：盤面 ---------- */

@@ -145,8 +145,14 @@ for (const { width, height } of [{ width: 1280, height: 800 }, { width: 1280, he
     const text = panel.locator('.choice__text')
     await expect(note).toHaveText(`捨てると、${source}はスクエアに残ります`)
     await text.hover()
-    await page.mouse.wheel(0, 500)
-    await expect.poll(() => isShownInside(note, text)).toBe(true)
+    // 下の 1 文の後ろにも案内の文があるので、少しずつ送って、下の 1 文の全体が見える位置で止める。
+    await expect
+      .poll(async () => {
+        if (await isShownInside(note, text)) return true
+        await page.mouse.wheel(0, 8)
+        return false
+      }, { intervals: [50] })
+      .toBe(true)
 
     const { x, y } = await centerOf(page.locator('.hand--自分 .card--押せる').last())
     await page.mouse.click(x, y)

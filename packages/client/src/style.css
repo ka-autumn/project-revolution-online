@@ -2740,10 +2740,19 @@ body {
     /* 見出し 1 行の高さより小さくして、短い聞く文の下に隙間ができないようにする。 */
     min-height: 2.5rem;
     overflow-y: auto;
-    animation: choice-text-more linear both;
-    animation-timeline: scroll(self);
     scrollbar-color: var(--gold) transparent;
     scrollbar-width: thin;
+  }
+
+  /*
+   * 送った量に合わせた動きに対応していないブラウザでは、`animation-timeline` だけが無視されて、影が付いたままに
+   * なる。対応している時だけ指定し、対応していない時はスクロールバーだけにする。
+   */
+  @supports (animation-timeline: scroll(self)) {
+    .duel .choice__text {
+      animation: choice-text-more linear both;
+      animation-timeline: scroll(self);
+    }
   }
 
   @keyframes choice-text-more {
@@ -2771,26 +2780,6 @@ body {
 
   .duel .choice__back {
     flex: none;
-  }
-}
-
-/*
- * PC の低い画面では、フェイズの一覧の行の間とターンの見出しを詰めて、聞く文に高さを渡す。スマッシュ判定と
- * バトルのステップの一覧は同じ枠に重ねるので、見出しの行も一緒に詰める。
- */
-@media (min-width: 769px) and (max-height: 860px) {
-  .duel .controls__turn {
-    padding-top: 0.4rem;
-    font-size: 1.1rem;
-  }
-
-  .duel .phases__item {
-    padding-block: 0.02rem;
-    font-size: 0.8rem;
-  }
-
-  .duel .phases__procedure {
-    padding-block: 0.05rem;
   }
 }
 
