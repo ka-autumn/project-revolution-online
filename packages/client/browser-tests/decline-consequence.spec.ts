@@ -17,7 +17,7 @@ test.afterEach(releasePlayers)
 const CENTER_SQUARE = 4
 
 /** 手札の先頭のカードを発生源としてスクエアに置き、残りの手札を候補にした選択を届ける。 */
-async function showLosingChoice(page: Page, board: WirePerspective, { sourceName }: { readonly sourceName?: string } = {}): Promise<{ source: string }> {
+async function showLosingChoice(page: Page, board: WirePerspective, { sourceName, withBoard = true }: { readonly sourceName?: string; readonly withBoard?: boolean } = {}): Promise<{ source: string }> {
   const hand = board.zones[board.viewer].手札.flatMap((each) => (each.kind === '見えている' ? [each] : []))
   const [first, ...rest] = hand
   const { instance } = first!
@@ -27,7 +27,7 @@ async function showLosingChoice(page: Page, board: WirePerspective, { sourceName
     zones: { ...board.zones, [board.viewer]: { ...board.zones[board.viewer], 手札: rest } },
     squares: board.squares.map((each, index) => (index === CENTER_SQUARE ? [source] : each)),
   }
-  await show(page, placed)
+  if (withBoard) await show(page, placed)
   await page.evaluate((message) => window.deliver(message), {
     kind: '選んでほしい',
     choice: {
@@ -116,6 +116,45 @@ for (const { width, height } of [{ width: 360, height: 740 }, { width: 430, heig
     await expect.poll(() => sentAnswers(page)).toEqual(['選ばない'])
   })
 }
+
+test('PC で、聞く文の側を送った位置は、同じ選択の描き直しでは残り、次の選択には残らない', async ({ browser }) => {
+  const { page, board } = await openDuel(browser, 1280, 720)
+  const panel = page.locator('.duel .controls')
+  const text = panel.locator('.choice__text')
+  const scrollTopOf = () => text.evaluate((element) => element.scrollTop)
+  const scrollToEnd = async (): Promise<number> => {
+    await text.evaluate((element) => {
+      element.scrollTop = element.scrollHeight
+    })
+    await text.focus()
+    return scrollTopOf()
+  }
+
+  // 読んでいる位置は、下の 1 文が聞く文の側のどこにあるかで比べる。上に「通信中…」が入るとブラウザが送った量を
+  // 増やし、繋がりの知らせでは上の行が増えて領域ごと下がるので、送った量や画面の中の位置は比べられない。
+  const note = panel.locator('.choice__note')
+  const readingAt = async (): Promise<number> => Math.round((await note.boundingBox())!.y - (await text.boundingBox())!.y)
+
+  await showLosingChoice(page, board, { sourceName: LONG_NAME })
+  expect(await scrollToEnd()).toBeGreaterThan(0)
+  const readAt = await readingAt()
+
+  await page.evaluate(() => window.deliver({ kind: '相手の繋がり', connected: false }))
+  await expect(text).toBeFocused()
+  expect(await readingAt()).toBe(readAt)
+
+  await panel.getByRole('button', { name: '捨てない（捨札に置かれる）', exact: true }).evaluate((element: HTMLElement) => element.click())
+  await expect(text).toContainText('通信中')
+  await expect(text).toBeFocused()
+  expect(await readingAt()).toBe(readAt)
+
+  // 盤面を挟まずに次の選択を届ける。盤面が先に届く時は、その時点でパネルが外れる。
+  await showLosingChoice(page, board, { sourceName: LONG_NAME, withBoard: false })
+  await expect.poll(scrollTopOf).toBe(0)
+  // 聞く文は領域より高いことがあるので、先頭の位置だけを確認する。
+  const head = (await panel.locator('.choice__title').boundingBox())!
+  expect(head.y).toBeGreaterThanOrEqual((await text.boundingBox())!.y)
+})
 
 /** 要素の全体が、縦に送る領域の見えている範囲に収まっている。 */
 async function isShownInside(target: Locator, region: Locator): Promise<boolean> {

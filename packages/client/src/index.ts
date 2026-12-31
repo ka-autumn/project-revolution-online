@@ -1156,7 +1156,10 @@ function duelOf(
     actionCount = choice.candidates.length + (choice.mayDecline ? 1 : 0)
     controls.push(
       h(ChoicePanel, {
-        key: panelKey,
+        // 選択の要求ごとに別の要素にして、聞く文の側を送った位置が次の選択に残らないようにする。サーバは次の
+        // 選択の前に盤面を送るので一度は外れるが、その順番には頼らない。同じ選択の描き直しは同じ要求なので、
+        // 読んでいる位置とフォーカスは残る。
+        key: `${panelKey}:${identityOf(liveChoice)}`,
         view: choice,
         handlers: {
           onAnswer: (answer) => answerChoice(answer, true),
