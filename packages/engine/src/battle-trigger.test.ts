@@ -228,6 +228,25 @@ describe('ユニットが攻撃した時', () => {
     expect(sourcesOf(state.bank)).toEqual(['味方の見物', '攻撃された', '攻撃した', '敵の見物'].sort())
   })
 
+  // 総合ルール 第3部 第11章 2-1、第3部 第12章 1。
+  it('2 つのスクエアで同時にバトルが発生すると、バトルごとの攻撃で 1 回ずつ誘発する', () => {
+    const state = battled(
+      ...duelingPair(vanilla, vanilla),
+      at('2 つ目の攻撃された', vanilla, '後攻', otherSquare),
+      at('2 つ目の攻撃した', vanilla, '先攻', otherSquare),
+      at('見物', onlooker, '後攻', centerSquare),
+    )
+    const attackersOf = (banked: DuelState['bank']) =>
+      banked.flatMap((each) =>
+        'occasion' in each && each.occasion?.kind === 'ユニットの攻撃' ? [each.occasion.attacker.id] : [],
+      )
+    const [first, second] = state.battles
+
+    expect(attackersOf(state.bank)).toEqual([second?.attacker])
+    expect(attackersOf([...(second?.heldBank ?? []), ...(second?.heldTriggered ?? [])])).toEqual([first?.attacker])
+    expect([first?.attacker, second?.attacker].sort()).toEqual(['2 つ目の攻撃した', '攻撃した'])
+  })
+
   it('きっかけは、攻撃したユニットと攻撃されたユニットを、継続効果を適用した後のデータで持つ', () => {
     const seen: UnitAttackOccasion[] = []
     const watching = unitWith(
