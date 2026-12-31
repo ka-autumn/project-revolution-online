@@ -165,10 +165,13 @@ export interface ChoiceHandlers {
 export function ChoicePanel({ view, handlers, ...state }: PanelState & { readonly view: ChoiceView; readonly handlers: ChoiceHandlers }) {
   return (
     <section class="choice" aria-busy={state.locked ? 'true' : undefined}>
-      <TitleRow className="choice__title" text={view.asking} mode={state.mode} />
-      <Under state={state} />
-      {view.declineWording?.note !== undefined && <p class="choice__note">{view.declineWording.note}</p>}
-      {view.guide !== undefined && !state.locked && <p class="choice__none">{view.guide}</p>}
+      {/* 高さが足りない時は、文の側だけを縮めて縦に送る。答えるボタンと戻るボタンは縮めない（`style.css`）。 */}
+      <div class="choice__text">
+        <TitleRow className="choice__title" text={view.asking} mode={state.mode} />
+        <Under state={state} />
+        {view.declineWording?.note !== undefined && <p class="choice__note">{view.declineWording.note}</p>}
+        {view.guide !== undefined && !state.locked && <p class="choice__none">{view.guide}</p>}
+      </div>
       <div class="choice__list">
         {view.candidates.map((candidate) => (
           <PanelButton key={candidate.index} label={candidate.label} onPress={() => handlers.onAnswer(candidate.index)} state={state} />

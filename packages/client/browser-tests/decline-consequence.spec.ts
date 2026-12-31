@@ -6,8 +6,9 @@ import { releasePlayers } from './players.js'
 
 /*
  * 選ばない時に失うものがある選択（ADR-0089）のうち、スマートフォンの操作の帯にボタンが表示されること、文が切れない・
- * 重ならないこと、手札の段が隠れないことは、本物の並べ方でしか確認できないので、ここで確認する。届けた盤面の
- * 自分の手札の 1 枚をスクエアに置き、それを発生源にした選択を届ける。ボタンは座標を本物のクリックかタップで押す。
+ * 重ならないこと、手札の段が隠れないこと、PC の操作パネルで高さが足りない時にもボタンが押せることは、本物の並べ方
+ * でしか確認できないので、ここで確認する。届けた盤面の自分の手札の 1 枚をスクエアに置き、それを発生源にした選択を
+ * 届ける。ボタンは座標を本物のクリックかタップで押す。
  */
 
 test.afterEach(releasePlayers)
@@ -16,10 +17,11 @@ test.afterEach(releasePlayers)
 const CENTER_SQUARE = 4
 
 /** 手札の先頭のカードを発生源としてスクエアに置き、残りの手札を候補にした選択を届ける。 */
-async function showLosingChoice(page: Page, board: WirePerspective, { mayCancel }: { readonly mayCancel: boolean }): Promise<{ source: string }> {
+async function showLosingChoice(page: Page, board: WirePerspective, { sourceName }: { readonly sourceName?: string } = {}): Promise<{ source: string }> {
   const hand = board.zones[board.viewer].手札.flatMap((each) => (each.kind === '見えている' ? [each] : []))
   const [first, ...rest] = hand
-  const source = first!.instance
+  const { instance } = first!
+  const source = sourceName === undefined ? instance : { ...instance, card: { ...instance.card, name: sourceName } }
   const placed: WirePerspective = {
     ...board,
     zones: { ...board.zones, [board.viewer]: { ...board.zones[board.viewer], 手札: rest } },
@@ -34,8 +36,8 @@ async function showLosingChoice(page: Page, board: WirePerspective, { mayCancel 
       source: source.id,
       mayDecline: true,
       answered: 0,
-      mayGoBack: mayCancel,
-      mayCancel,
+      mayGoBack: true,
+      mayCancel: true,
       candidates: rest.map((each) => ({ kind: '見えている', card: each.instance.id })),
       declineConsequence: '手札を捨てないなら自身を捨札に置く',
     },
@@ -86,7 +88,7 @@ for (const { width, height } of [{ width: 360, height: 740 }, { width: 430, heig
     const handCard = page.locator('.hand--自分 .card--押せる').last()
 
     // 実際の対戦では「この行動をやめる」の行も表示されるので、帯が一番高くなる形で確認する。
-    const { source } = await showLosingChoice(page, board, { mayCancel: true })
+    const { source } = await showLosingChoice(page, board)
 
     await expect(band.locator('.choice__title')).toHaveText(`${source} の効果で、捨てる手札を 1 枚選んでください`)
     await expect(band.locator('.choice__note')).toBeHidden()
@@ -108,27 +110,51 @@ for (const { width, height } of [{ width: 360, height: 740 }, { width: 430, heig
     await page.touchscreen.tap(chooseAt.x, chooseAt.y)
     await expect.poll(async () => (await sentAnswers(page)).map((answer) => typeof answer)).toEqual(['number'])
 
-    await showLosingChoice(page, board, { mayCancel: true })
+    await showLosingChoice(page, board)
     const declineAt = await centerOf(decline)
     await page.touchscreen.tap(declineAt.x, declineAt.y)
     await expect.poll(() => sentAnswers(page)).toEqual(['選ばない'])
   })
 }
 
-test('PC の幅で、聞く文の下に結果の 1 文を表示し、手札を 1 回押すと答える', async ({ browser }) => {
-  const { page, board } = await openDuel(browser, 1280, 800)
-  const panel = page.locator('.duel .controls')
+/** 要素の全体が、縦に送る領域の見えている範囲に収まっている。 */
+async function isShownInside(target: Locator, region: Locator): Promise<boolean> {
+  const inner = (await target.boundingBox())!
+  const outer = (await region.boundingBox())!
 
-  // 「この行動をやめる」は表示しない形で確認する。PC の操作パネルは、この行もあると、高さ 800px で候補の
-  // ボタンの段が詰まり、「捨てない」が押せなくなる。
-  const { source } = await showLosingChoice(page, board, { mayCancel: false })
+  return inner.y >= outer.y && inner.y + inner.height <= outer.y + outer.height
+}
 
-  await expect(panel.locator('.choice__title')).toHaveText(`${source} の効果で、捨てる手札を 1 枚選んでください`)
-  await expect(panel.locator('.choice__note')).toHaveText(`捨てると、${source}はスクエアに残ります`)
-  await expectReadableButton(page, panel.getByRole('button', { name: '捨てない（捨札に置かれる）', exact: true }))
+// 発生源の名前が長いほど聞く文が長くなり、ボタンに使える高さが減る。
+const LONG_NAME = '見本の長い名前を持つ架空のユニット霧島透の試作版'
 
-  const { x, y } = await centerOf(page.locator('.hand--自分 .card--押せる').last())
-  await page.mouse.click(x, y)
+for (const { width, height } of [{ width: 1280, height: 800 }, { width: 1280, height: 720 }]) {
+  test(`PC の ${width}×${height} で、名前が長くても、答えるボタンと戻るボタンが押せて、聞く文の下の 1 文は縦に送って読める`, async ({ browser }) => {
+    const { page, board } = await openDuel(browser, width, height)
+    const panel = page.locator('.duel .controls')
+    const decline = panel.getByRole('button', { name: '捨てない（捨札に置かれる）', exact: true })
 
-  await expect.poll(async () => (await sentAnswers(page)).map((answer) => typeof answer)).toEqual(['number'])
-})
+    const { source } = await showLosingChoice(page, board, { sourceName: LONG_NAME })
+
+    await expect(panel.locator('.choice__title')).toHaveText(`${source} の効果で、捨てる手札を 1 枚選んでください`)
+    await expectReadableButton(page, decline)
+    await expectReadableButton(page, panel.getByRole('button', { name: 'この行動をやめる', exact: true }))
+    await expectReadableButton(page, panel.getByRole('button', { name: 'やめてロビーに戻る', exact: true }))
+
+    const note = panel.locator('.choice__note')
+    const text = panel.locator('.choice__text')
+    await expect(note).toHaveText(`捨てると、${source}はスクエアに残ります`)
+    await text.hover()
+    await page.mouse.wheel(0, 500)
+    await expect.poll(() => isShownInside(note, text)).toBe(true)
+
+    const { x, y } = await centerOf(page.locator('.hand--自分 .card--押せる').last())
+    await page.mouse.click(x, y)
+    await expect.poll(async () => (await sentAnswers(page)).map((answer) => typeof answer)).toEqual(['number'])
+
+    await showLosingChoice(page, board, { sourceName: LONG_NAME })
+    const declineAt = await centerOf(decline)
+    await page.mouse.click(declineAt.x, declineAt.y)
+    await expect.poll(() => sentAnswers(page)).toEqual(['選ばない'])
+  })
+}
