@@ -422,6 +422,70 @@ body {
 
 .choice__back[hidden] { display: none; }
 
+/* 選ばない時に失うものがある選択（ADR-0089）。下の 1 文と、結果を書いた「選ばない」のボタン */
+.choice__note {
+  margin: 0.5rem 0.9rem 0;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.choice__note[hidden] { display: none; }
+
+.choice__list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin: 0 0.9rem 0.4rem;
+}
+
+.choice__list[hidden] { display: none; }
+
+/* 聞く文とその下の文をまとめる要素。スマートフォンでは、まとめない並びと同じにする。 */
+.choice__text { display: contents; }
+
+/*
+ * PC の操作パネルは、高さが足りない時、文の側だけを縮めて縦に送る。続きがある側の端には影を付ける。
+ * 候補の並びはボタン 1 つ分の高さまで縮んで縦に送り、戻る側は縮めない。
+ */
+@media (min-width: 769px) {
+  .choice__text {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    min-height: 2.5rem;
+    overflow-y: auto;
+    scrollbar-color: var(--gold) transparent;
+    scrollbar-width: thin;
+  }
+
+  /* 送った量に合わせた動きに対応していないブラウザでは、影を付けずにスクロールバーだけにする。 */
+  @supports (animation-timeline: scroll(self)) {
+    .choice__text { animation: choice-text-more linear both; animation-timeline: scroll(self); }
+  }
+
+  .choice__text > * { flex: none; }
+
+  /* 縦に送る要素は、外に描くものを端で切り取る。ボタンの影とフォーカスの枠のために、余白は内側に持つ（実装と同じ）。 */
+  .choice__list { flex: 1; gap: 0.4rem; min-height: 3.25rem; margin: 0; padding: 0.2rem 0.9rem 0.8rem; overflow-y: auto; }
+
+  .choice__back { flex: none; }
+
+  @keyframes choice-text-more {
+    0% {
+      box-shadow: inset 0 0.8rem 0.6rem -0.6rem transparent, inset 0 -0.8rem 0.6rem -0.6rem rgb(125 80 0 / 0.45);
+    }
+
+    5%,
+    95% {
+      box-shadow: inset 0 0.8rem 0.6rem -0.6rem rgb(125 80 0 / 0.45), inset 0 -0.8rem 0.6rem -0.6rem rgb(125 80 0 / 0.45);
+    }
+
+    100% {
+      box-shadow: inset 0 0.8rem 0.6rem -0.6rem rgb(125 80 0 / 0.45), inset 0 -0.8rem 0.6rem -0.6rem transparent;
+    }
+  }
+}
+
 /* ---------- 真ん中の列：盤面 ---------- */
 
 /*
@@ -2317,6 +2381,10 @@ body {
   /* 帯の文の並びは、優先権の 1 行 → 「通信中…」（手を送った直後だけ）→ 手のボタン */
   .controls .phone-priority { order: -1; }
   .controls .choice__back { flex: 1; }
+  /* 失うものがある「選ばない」は帯に 1 行で表示し、結果の 1 文は帯では表示しない（ADR-0089） */
+  .controls .choice__list:not([hidden]) { display: contents; }
+  .controls .choice__button--失うものがある { flex-basis: 100%; min-height: 2.75rem; }
+  .controls .choice__note { display: none; }
   .controls .choice__back button { width: 100%; min-height: 2.75rem; }
   .controls:has(.choice__back:not([hidden])) .button--primary,
   .controls:has(.choice__back:not([hidden])) .phone-actions-open { display: none; }
@@ -2613,6 +2681,7 @@ body {
       </ol>
 
       <div class="controls__actions">
+        <div class="choice__text">
         <div class="controls__head">
           <h3>行える手</h3>
           <div class="mode" role="group" aria-label="操作のしかた">
@@ -2624,7 +2693,13 @@ body {
         <p class="controls__reason">相手が優先権を放棄しました</p>
         <p class="phone-only phone-priority">自分の優先権・相手が優先権を放棄しました</p>
         <h3 class="choice__title" id="choice-asking" hidden>見本・メカナイト の効果の対象を選んでください</h3>
+        <p class="choice__note" id="choice-note" hidden>捨てると、見本・霧島透はスクエアに残ります</p>
         <p class="actions__none" id="choice-guide" hidden>置く場所を選択してください</p>
+        </div>
+        <!-- 選ばない時に失うものがある選択（ADR-0089） -->
+        <div class="choice__list" id="choice-lose" hidden>
+          <button type="button" class="choice__button--失うものがある">捨てない（捨札に置かれる）</button>
+        </div>
         <div class="choice__back" id="choice" hidden>
           <button type="button">カードの選択をやめる</button>
         </div>
@@ -2816,6 +2891,7 @@ body {
   <label><input type="checkbox" data-show="show-area-sheet">スマホ：エリアを選ぶシート（要「効果でエリアを選ぶ」。敵エリアのユニットのいるスクエアを押した。中央エリアのバトル中のスクエアを押すと、詳細が 2 体ぶん並び、詳細の枠だけが送れる）</label>
   <label><input type="checkbox" data-show="show-target">効果でカードを選ぶ（相手のスクエアのユニットが候補）</label>
   <label><input type="checkbox" data-show="show-target-sheet">スマホ：カードを選ぶシート（要「効果でカードを選ぶ」。敵エリアのユニットを押した。押せる相手のユニットを押すと、そのカードのシートが開く）</label>
+  <label><input type="checkbox" data-show="show-target-lose">効果で手札を選ぶ（選ばない時に失うものがある。自分の手札が候補。スマホでは手札を押すと、そのカードのシートが開く）</label>
   <label><input type="checkbox" data-show="show-target-second">効果で盤面のユニットを 2 枚続けて選ぶ（2 枚目。1 枚目に選んだ味方は「選んでいる」見た目で、押せない。一覧は出さない）</label>
   <label><input type="checkbox" data-show="show-focus">山札にキーボードの手</label>
   <label><input type="checkbox" data-show="show-cost">コストの選択</label>
@@ -3920,7 +3996,9 @@ function openTargetSheet(node) {
   one.append(...phoneDetailParts(node))
   const title = make('h2', 'dialog__title', node.dataset.name)
   title.id = 'dialog-title'
-  const lead = make('p', 'dialog__lead', 'このカードを選びますか')
+  // 選ばない時に失うものがある選択では、聞く文と選ぶボタンに結果を書く（ADR-0089）
+  const losing = duel.classList.contains('show-target-lose')
+  const lead = make('p', 'dialog__lead', losing ? 'このカードを捨てますか' : 'このカードを選びますか')
   lead.id = 'dialog-lead'
   box.setAttribute('aria-labelledby', title.id)
   box.setAttribute('aria-describedby', lead.id)
@@ -3934,7 +4012,7 @@ function openTargetSheet(node) {
     sending.textContent = '通信中…'
     for (const each of box.querySelectorAll('button')) each.disabled = true
   }
-  const choose = make('button', 'choice__button button--primary', '選択する')
+  const choose = make('button', 'choice__button button--primary', losing ? '捨てる（スクエアに残る）' : '選択する')
   choose.type = 'button'
   // 答えを送ったことにして、返事（盤面が進んで選択が終わる）が届くまで、押せず閉じられない体で少し待つ
   choose.addEventListener('click', () => {
@@ -3944,6 +4022,7 @@ function openTargetSheet(node) {
     setTimeout(() => {
       closeSheets()
       document.querySelector('[data-show="show-target"]').checked = false
+      document.querySelector('[data-show="show-target-lose"]').checked = false
       apply()
     }, 1500)
   })
@@ -4297,7 +4376,9 @@ function apply() {
     else b.removeAttribute('aria-disabled')
   }
   const clickMode = duel.classList.contains('show-picking')
-  document.querySelector('#controls .controls__list').hidden = clickMode
+  // 選ばない時に失うものがある選択（ADR-0089）。候補は自分の手札
+  const losingChoice = duel.classList.contains('show-target-lose') && !awaiting
+  document.querySelector('#controls .controls__list').hidden = clickMode || losingChoice
   for (const button of document.querySelectorAll('#controls .mode button')) {
     const selected = (button.textContent === 'クリック') === clickMode
     button.classList.toggle('mode--選択中', selected)
@@ -4342,28 +4423,41 @@ function apply() {
     if (c === firstPicked) c.classList.toggle('card--選択中', secondChoice)
   }
   document.getElementById('choice-undo').hidden = !secondChoice
+  for (const c of document.querySelectorAll('.hand--自分 .card')) {
+    if (losingChoice) c.classList.add('card--押せる', 'mock-target-card')
+    else if (c.classList.contains('mock-target-card')) {
+      c.classList.remove('mock-target-card')
+      c.classList.toggle('card--押せる', picking && c.classList.contains('mock-pickable'))
+    }
+  }
   // スマホ：カードを選ぶシート。切り替えで入れたときは、敵エリアのユニットを押した体で開く。
   // 切り替えを外した・カードを選ぶ状態でなくなったときは閉じる
   const targetSheetOn = duel.classList.contains('show-target-sheet')
-  if (targetSheetOn && targetChoice && phone.matches && targetSheetLayer === null) {
-    openTargetSheet(document.querySelector('.board .square--敵エリア .card[data-whose="相手"]'))
-  } else if (targetSheetLayer !== null && !(targetSheetOn && targetChoice)) {
+  if (targetSheetOn && (targetChoice || losingChoice) && phone.matches && targetSheetLayer === null) {
+    openTargetSheet(document.querySelector(losingChoice ? '.hand--自分 .card' : '.board .square--敵エリア .card[data-whose="相手"]'))
+  } else if (targetSheetLayer !== null && !(targetSheetOn && (targetChoice || losingChoice))) {
     closeSheets()
   }
   const guide = document.getElementById('choice-guide')
-  guide.textContent = areaChoice || targetChoice
+  guide.textContent = areaChoice || targetChoice || losingChoice
     ? '盤面の光っているところを押して選んでください'
     : '置く場所を選択してください'
-  guide.className = areaChoice || targetChoice ? 'choice__none' : 'actions__none'
+  guide.className = areaChoice || targetChoice || losingChoice ? 'choice__none' : 'actions__none'
   // 実装は、案内の上に何を選ぶ場面かの問いの行を出す（`choiceView` の `asking`）
-  document.getElementById('choice-asking').hidden = !(areaChoice || targetChoice)
+  const asking = document.getElementById('choice-asking')
+  asking.hidden = !(areaChoice || targetChoice || losingChoice)
+  asking.textContent = losingChoice
+    ? '見本・霧島透 の効果で、捨てる手札を 1 枚選んでください'
+    : '見本・メカナイト の効果の対象を選んでください'
+  document.getElementById('choice-note').hidden = !losingChoice
+  document.getElementById('choice-lose').hidden = !losingChoice
   // 押せる山札（#249）と、そこにキーボードの手がある状態（ADR-0033）
   const focusing = duel.classList.contains('show-focus')
   const ownPile = ownDeck.querySelector('.pile')
   ownPile.classList.toggle('pile--押せる', (picking || focusing) && !awaiting)
   ownPile.classList.toggle('mock-focus', focusing)
   document.getElementById('choice').hidden = !picking
-  document.getElementById('choice-guide').hidden = !(picking || areaChoice || targetChoice) || awaiting
+  document.getElementById('choice-guide').hidden = !(picking || areaChoice || targetChoice || losingChoice) || awaiting
   // コストの選択: 自分のエネルギーとスマッシュの群を囲み、札を付け、選べるカード（立っているもの）を上に出す
   const cost = duel.classList.contains('show-cost')
   const costGroup = document.querySelector('.group--自分.group--エネルギー')
@@ -4433,6 +4527,10 @@ for (const sq of document.querySelectorAll('.board .square')) {
   sq.addEventListener('focusin', () => movePointer('focus', sq))
   sq.addEventListener('focusout', () => movePointer('focus', null))
 }
+document.querySelector('#choice-lose button').addEventListener('click', () => {
+  document.querySelector('[data-show="show-target-lose"]').checked = false
+  apply()
+})
 for (const box of document.querySelectorAll('.mock-switch input')) {
   box.addEventListener('change', apply)
   if (location.hash) box.checked = decodeURIComponent(location.hash).slice(1).split(',').includes(box.dataset.show)

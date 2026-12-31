@@ -2678,6 +2678,14 @@ body {
   font-size: 0.85rem;
 }
 
+/* 選ぶと何が残るかを、聞く文の下に書く 1 文（ADR-0089）。添え書きの文（`.choice__none`）より濃い字にする。 */
+.duel .choice__note {
+  margin: 0.5rem 0.9rem 0;
+  color: var(--ink);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
 /* 手を送って返事を待っている間の「通信中…」（#253）。ダイアログ・一覧の「通信中…」と同じ字にする。 */
 .duel .controls__sending {
   margin: 0.5rem 0.9rem;
@@ -2712,6 +2720,67 @@ body {
 .duel .actions__list .choice__button,
 .duel .choice__list .choice__button {
   text-align: left;
+}
+
+/* 聞く文とその下の文をまとめる要素。スマートフォンでは、まとめない並びと同じにする。 */
+.duel .choice__text {
+  display: contents;
+}
+
+/*
+ * PC の操作パネルは高さが決まっているので、聞く文が長い時や画面が低い時は、文の側だけを縮めて縦に送る。候補の
+ * 並びと戻る側は、ボタン 1 つ分の高さを残す。続きがある側の端には、影を付ける。影は送った量に合わせた動きで
+ * 表示するので、送るものが無い時は付かない（下地の色で影を隠す方法は、半透明のパネルの上で色の帯が見える）。
+ */
+@media (min-width: 769px) {
+  .duel .choice__text {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    /* 見出し 1 行の高さより小さくして、短い聞く文の下に隙間ができないようにする。 */
+    min-height: 2.5rem;
+    overflow-y: auto;
+    scrollbar-color: var(--gold) transparent;
+    scrollbar-width: thin;
+  }
+
+  /*
+   * 送った量に合わせた動きに対応していないブラウザでは、`animation-timeline` だけが無視されて、影が付いたままに
+   * なる。対応している時だけ指定し、対応していない時はスクロールバーだけにする。
+   */
+  @supports (animation-timeline: scroll(self)) {
+    .duel .choice__text {
+      animation: choice-text-more linear both;
+      animation-timeline: scroll(self);
+    }
+  }
+
+  @keyframes choice-text-more {
+    0% {
+      box-shadow: inset 0 0.8rem 0.6rem -0.6rem transparent, inset 0 -0.8rem 0.6rem -0.6rem rgb(125 80 0 / 0.45);
+    }
+
+    5%,
+    95% {
+      box-shadow: inset 0 0.8rem 0.6rem -0.6rem rgb(125 80 0 / 0.45), inset 0 -0.8rem 0.6rem -0.6rem rgb(125 80 0 / 0.45);
+    }
+
+    100% {
+      box-shadow: inset 0 0.8rem 0.6rem -0.6rem rgb(125 80 0 / 0.45), inset 0 -0.8rem 0.6rem -0.6rem transparent;
+    }
+  }
+
+  .duel .choice__text > * {
+    flex: none;
+  }
+
+  .duel .choice__list:has(> button) {
+    min-height: 3.25rem;
+  }
+
+  .duel .choice__back {
+    flex: none;
+  }
 }
 
 .duel .choice__back {
@@ -8226,7 +8295,20 @@ body {
 
   /* 一番よく押す手だけを帯に出す。ほかの手と、選ぶ候補のボタンは「行える手」のシートに入れる。 */
   .duel .controls:not(.phone-sheet--open) .actions__list button:not(.button--primary),
-  .duel .controls:not(.phone-sheet--open) .choice__list button {
+  .duel .controls:not(.phone-sheet--open) .choice__list button:not(.choice__button--失うものがある) {
+    display: none;
+  }
+
+  /* 選ばない時に失うものがある選択の「選ばない」は、シートを開かなくても見える帯に表示する（ADR-0089）。文が長いので
+     1 行を使う。帯の高さを増やしすぎないように、結果の 1 文は帯では出さない（手札を押して開くシートのボタンに
+     結果を書いてある）。 */
+  .duel .controls:not(.phone-sheet--open) .choice__list .choice__button--失うものがある {
+    flex-basis: 100%;
+    min-height: 2.75rem;
+    text-align: center;
+  }
+
+  .duel .controls:not(.phone-sheet--open) .choice__note {
     display: none;
   }
 

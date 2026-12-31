@@ -183,6 +183,19 @@ const SHUFFLE_THEN_CHOOSING: Card = defineStrategy({
 /** 2 度選ばせるストラテジーを、混ぜてから選ばせるものに差し替えたまとまり。ほかは同じ。 */
 const SHUFFLE_THEN_CHOOSING_DECKS = deckSource({ ...CARDS, 'TEST-S': SHUFFLE_THEN_CHOOSING })
 
+/** 選ばない時に失うものがある選択をさせるストラテジー（ADR-0089）。候補は支配者の手札である。 */
+const LOSING_NAME = 'テスト・部屋の捨てないと失う'
+
+const LOSING: Card = defineStrategy({
+  name: LOSING_NAME,
+  level: 0,
+  effect: function* (duel) {
+    yield { kind: '選ぶ', candidates: duel.hand(), mayDecline: true, declineConsequence: '手札を捨てないなら自身を捨札に置く' }
+  },
+})
+
+const LOSING_DECKS = deckSource({ ...CARDS, 'TEST-S': LOSING })
+
 /**
  * 味方を選び、相手に 2 枚捨てさせ、また選ぶストラテジー（ADR-0052）。1 つの行動の中で選ぶ人が
  * 行動した側 → 相手 → 行動した側と入れ替わる場面を作る。
@@ -875,6 +888,16 @@ describe('選ぶ', () => {
     // テスト（送る途中の盤面の判定）が合成した盤面で区別している。
     const message = to(outcome.deliveries, other).find((each) => each.kind === '盤面')
     expect(message?.kind === '盤面' ? message.phaseBreaks : undefined).toEqual([])
+  })
+
+  // ADR-0089、ADR-0004。
+  it('選ばない時に失うものは、選ぶ人への選択の要求にだけ含まれ、相手には届かない', () => {
+    const { outcome, acting } = playingStrategy(LOSING_DECKS, LOSING_NAME)
+    const other = acting === 'あ' ? 'い' : 'あ'
+
+    expect(choiceOf(outcome.deliveries, acting).declineConsequence).toBe('手札を捨てないなら自身を捨札に置く')
+    expect(to(outcome.deliveries, other)).not.toEqual([])
+    expect(JSON.stringify(to(outcome.deliveries, other))).not.toContain('declineConsequence')
   })
 
   /**

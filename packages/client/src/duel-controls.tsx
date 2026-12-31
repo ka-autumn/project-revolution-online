@@ -34,15 +34,16 @@ interface PanelState {
 }
 
 /** パネルのボタン。押したら `onPress`、そのあとに `afterPress`。 */
-function PanelButton({ label, primary = false, onPress, state }: {
+function PanelButton({ label, primary = false, extraClass, onPress, state }: {
   readonly label: string
   readonly primary?: boolean
+  readonly extraClass?: string | undefined
   readonly onPress: () => void
   readonly state: PanelState
 }) {
   return (
     <button
-      class={`choice__button${primary ? ' button--primary' : ''}`}
+      class={`choice__button${primary ? ' button--primary' : ''}${extraClass === undefined ? '' : ` ${extraClass}`}`}
       aria-disabled={state.locked ? 'true' : undefined}
       onClick={() => {
         onPress()
@@ -164,14 +165,27 @@ export interface ChoiceHandlers {
 export function ChoicePanel({ view, handlers, ...state }: PanelState & { readonly view: ChoiceView; readonly handlers: ChoiceHandlers }) {
   return (
     <section class="choice" aria-busy={state.locked ? 'true' : undefined}>
-      <TitleRow className="choice__title" text={view.asking} mode={state.mode} />
-      <Under state={state} />
-      {view.guide !== undefined && !state.locked && <p class="choice__none">{view.guide}</p>}
+      {/* 高さが足りない時は、文の側だけを縮めて縦に送る。答えるボタンと戻るボタンは縮めない（`style.css`）。 */}
+      <div class="choice__text">
+        <TitleRow className="choice__title" text={view.asking} mode={state.mode} />
+        <Under state={state} />
+        {view.declineWording?.note !== undefined && <p class="choice__note">{view.declineWording.note}</p>}
+        {view.guide !== undefined && !state.locked && <p class="choice__none">{view.guide}</p>}
+      </div>
       <div class="choice__list">
         {view.candidates.map((candidate) => (
           <PanelButton key={candidate.index} label={candidate.label} onPress={() => handlers.onAnswer(candidate.index)} state={state} />
         ))}
-        {view.mayDecline && <PanelButton key="選ばない" label="選ばない" onPress={() => handlers.onAnswer('選ばない')} state={state} />}
+        {view.mayDecline && (
+          <PanelButton
+            key="選ばない"
+            label={view.declineWording?.declineLabel ?? '選ばない'}
+            // 失うものがある「選ばない」は、スマートフォンの操作の帯にも表示する（ADR-0089、`style.css`）。
+            extraClass={view.declineWording === undefined ? undefined : 'choice__button--失うものがある'}
+            onPress={() => handlers.onAnswer('選ばない')}
+            state={state}
+          />
+        )}
       </div>
       {/* 戻る側は、答える側と並べない。押し間違えると選びかけたものが消える。
           戻れない場面ではどちらも出さない（#142）。押せば断られるボタンを並べない。 */}

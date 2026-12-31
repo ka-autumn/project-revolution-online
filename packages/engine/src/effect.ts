@@ -9,9 +9,11 @@ import type {
   DreamAbility,
   GrantedTriggeredAbility,
   IntrusionOccasion,
+  JoinedBattleOccasion,
   NamedKeyword,
   PlanOccasion,
   SmashOccasion,
+  UnitAttackOccasion,
 } from './ability.js'
 import type { MoveDirection, Square } from './board.js'
 import type { Attribute, Card, CardType, UnitCard } from './card.js'
@@ -276,6 +278,17 @@ export const MAY_ACTIONS = ['手札に加える', '1枚引く', '山札の1番�
 export type MayAction = (typeof MAY_ACTIONS)[number]
 
 /**
+ * 選ばない時に失うものがある選択（「選んでから、してよい。そうしないなら〜」の形）の内容（ADR-0089）。
+ *
+ * 選ぶ時の動きと、選ばない時に失うものを 1 つの値にする。画面は、値ごとの言い方の表を持ち
+ * （`DECLINE_CONSEQUENCES` を網羅する）、答えるボタンに結果を書く。値は、それを使うテキストを実装する時に
+ * 追加する。
+ */
+export const DECLINE_CONSEQUENCES = ['手札を捨てないなら自身を捨札に置く'] as const
+
+export type DeclineConsequence = (typeof DECLINE_CONSEQUENCES)[number]
+
+/**
  * 効果がカードをゾーンへ置く動き（ADR-0076）。
  *
  * テキストの動詞・行き先・向き・山札の上下まで含めた 1 つの値にする。エンジンは、値から行き先・向き・
@@ -374,6 +387,11 @@ export type Instruction =
        * 画面にその一覧を見せる形（ADR-0041 の向きを逆にしたもの）に限るためである。
        */
       readonly picker?: '支配者' | '相手'
+      /**
+       * 選ばない時に失うものがある選択の内容（ADR-0089）。選択の要求に含め、画面が答えるボタンに結果を書く。
+       * 解決のしかたは変化しない。失うものが無い時は省略する。`mayDecline` が真の選択でだけ使う。
+       */
+      readonly declineConsequence?: DeclineConsequence
     }
   /**
    * 支配者が、候補の中から `count` 枚を選ぶ（ADR-0055）。選んだ並びが効果に返る。
@@ -572,6 +590,18 @@ export type DiscardTrapEffect = (duel: DuelView, occasion: DiscardOccasion) => E
  * 渡して、そのターンの終わりに手札へ加えるなど、ADR-0057）。
  */
 export type OwnDiscardEffect = (duel: DuelView, placed: CardInDiscardPile) => EffectStep<void>
+
+/**
+ * 「ユニットが攻撃した時」に誘発する能力の効果。第 2 引数で、攻撃したユニットと攻撃されたユニットを
+ * 受け取る（`ability.ts` の `UnitAttackOccasion`、ADR-0088）。受け取ったユニットは、命令の対象にできる。
+ */
+export type UnitAttackEffect = (duel: DuelView, occasion: UnitAttackOccasion) => EffectStep<void>
+
+/**
+ * 「このカードが参加したバトルの始め」に誘発する能力の効果。第 2 引数で、バトル相手を受け取る
+ * （`ability.ts` の `JoinedBattleOccasion`、ADR-0088）。受け取ったユニットは、命令の対象にできる。
+ */
+export type JoinedBattleEffect = (duel: DuelView, occasion: JoinedBattleOccasion) => EffectStep<void>
 
 /**
  * 作成された誘発型能力の効果。第 2 引数で、影響を与える対象のユニットを受け取る
@@ -892,6 +922,34 @@ export function* chooseAtMostOne<T>(candidates: readonly T[]): EffectStep<T | un
  */
 export function* destroy(target: UnitOnSquare): EffectStep<void> {
   yield { kind: '破壊する', target }
+}
+
+/**
+ * 支配者の手札を 1 枚選び、捨ててよい。そうしないなら、能力を持つ本人を持ち主の捨札に置く。
+ * 手札が無くて捨てられない時も、「そうしないなら」にあたる。
+ *
+ * 本人がスクエアにいる時は、選ばないと本人を失うことを選択の要求に含める（ADR-0089）。本人が解決より前に
+ * スクエアを離れていた時は、失うものが無いので含めない。`duel.self()` は離れた後も値を返すので、いまいるかは
+ * 味方の並びで確認する。値と、選ばなかった時の動きがずれないように、1 つの関数にまとめている。
+ */
+export function* discardFromHandOrDestroySelf(duel: DuelView): EffectStep<void> {
+  const selfId = duel.self()?.id
+  const isSelfOnSquare = duel.allies().some((ally) => ally.id === selfId)
+  const chosen = yield {
+    kind: '選ぶ',
+    candidates: duel.hand(),
+    mayDecline: true,
+    ...(isSelfOnSquare ? { declineConsequence: '手札を捨てないなら自身を捨札に置く' as const } : {}),
+  }
+  // 命令を解釈する側が候補の中から選んで返すことを、この関数だけが知っている（`chooseAtMostOne` と同じ）。
+  const discarded = chosen as CardInZone | undefined
+  if (discarded !== undefined) {
+    yield* placeInZone(discarded, '捨札に置く')
+    return
+  }
+
+  const self = duel.self()
+  if (self !== undefined) yield* destroy(self)
 }
 
 /**

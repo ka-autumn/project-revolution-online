@@ -1,8 +1,8 @@
-import type { AllyAppearanceOccasion, AppearanceOccasion, TriggerEvent, TriggerOccasion } from './ability.js'
+import type { AllyAppearanceOccasion, AppearanceOccasion, BattleOccasion, TriggerEvent, TriggerOccasion, UnitAttackOccasion } from './ability.js'
 import { continuousData } from './continuous.js'
 import { isInDiscardPile, isUntargeted, locateOnSquares } from './duel.js'
 import type { BankedAbility, CardId, CreatedAbilityInstance, DuelState } from './duel.js'
-import type { Effect, OwnDiscardEffect } from './effect.js'
+import type { Effect, EffectStep, DuelView, OwnDiscardEffect, UnitOnSquare } from './effect.js'
 import { record } from './log.js'
 import { conditionHolds, resolveEffectRecording } from './resolve.js'
 import type { Chooser } from './resolve.js'
@@ -86,14 +86,47 @@ export function triggerMovement(state: DuelState, id: CardId): DuelState {
 
 /**
  * バトルが発生したことで、攻撃したユニットの「攻撃した時」と、攻撃されたユニットの
- * 「攻撃された時」を誘発させる（総合ルール 第3部 第12章 1）。
+ * 「攻撃された時」を誘発させる（総合ルール 第3部 第12章 1）。同じ時点で、スクエアにいるユニット全員の
+ * 「ユニットが攻撃した時」と、攻撃したユニットと攻撃されたユニットの「このカードが参加したバトルの
+ * 始め」も誘発させる（ADR-0088）。
  *
  * 攻撃したのはそのスクエアに後から置かれたユニット、攻撃されたのは先に置かれていた
- * ユニットである（同 第11章 4）。どちらもそのユニット自身のできごとなので、盤面にある
- * 同じ能力を持つ他のカードは誘発しない。
+ * ユニットである（同 第11章 4）。「攻撃した時」「攻撃された時」と「このカードが参加したバトルの始め」は
+ * そのユニット自身のできごとなので、盤面にある同じ能力を持つ他のカードは誘発しない。
+ *
+ * きっかけが持つのは、誘発する時点の、継続効果を適用した後のデータである。
  */
 export function triggerAttack(state: DuelState, attacker: CardId, attacked: CardId): DuelState {
-  return triggerSelf(triggerSelf(state, attacker, '攻撃した時'), attacked, '攻撃された時')
+  const own = triggerSelf(triggerSelf(state, attacker, '攻撃した時'), attacked, '攻撃された時')
+
+  const data = continuousData(state)
+  const unitOf = (id: CardId): UnitOnSquare | undefined => {
+    const located = locateOnSquares(state, id)
+    if (located === undefined || located.instance.card.type !== 'ユニット') return undefined
+    const { instance, square } = located
+    return { id, square, card: data(id, located.instance.card), controller: instance.controller }
+  }
+  const attacking = unitOf(attacker)
+  const defending = unitOf(attacked)
+  // バトルが発生している時は、両方がスクエアにいる。守りとして置いている。
+  if (attacking === undefined || defending === undefined) return own
+
+  const attack: UnitAttackOccasion = {
+    kind: 'ユニットの攻撃',
+    square: attacking.square,
+    attacker: attacking,
+    attacked: defending,
+  }
+  const announced = addTriggered(own, triggeredOnSquares(own, 'ユニットが攻撃した時', () => true, attack))
+
+  return [
+    [attacker, defending] as const,
+    [attacked, attacking] as const,
+  ].reduce(
+    (current, [id, opponent]) =>
+      triggerSelf(current, id, 'このカードが参加したバトルの始め', { kind: '参加したバトル', square: attacking.square, opponent }),
+    announced,
+  )
 }
 
 /**
@@ -182,6 +215,24 @@ function resolveBanked(state: DuelState, banked: BankedAbility, chooser: Chooser
     return record(state, { kind: '能力が無効化された', controller: banked.controller, source: banked.source })
   }
 
+  // 「ユニットが攻撃した時」「このカードが参加したバトルの始め」の能力（ADR-0088）。きっかけが持つ
+  // ユニットは効果へ手渡し、命令の対象にできるようにする。解決する時にスクエアを離れていれば、その
+  // ユニットを対象にする命令は実行されない（`resolve.ts` の `EffectContext.onlyWhileOnSquares`）。
+  const { occasion } = banked
+  if (occasion !== undefined) {
+    const effect = banked.ability.effect as unknown as (duel: DuelView, occasion: BattleOccasion) => EffectStep<void>
+    const units = unitsOfBattleOccasion(occasion)
+    return resolveEffectRecording(state, (duel) => effect(duel, occasion), {
+      controller: banked.controller,
+      via: '誘発',
+      source: banked.source,
+      chooser,
+      self: banked.self,
+      handed: units,
+      onlyWhileOnSquares: units.map((unit) => unit.id),
+    })
+  }
+
   const { placed } = banked
   if (placed === undefined) {
     return resolveEffectRecording(state, banked.ability.effect, {
@@ -206,6 +257,16 @@ function resolveBanked(state: DuelState, banked: BankedAbility, chooser: Chooser
     self: banked.self,
     handed: [placed],
   })
+}
+
+/** バトルのきっかけが持つ、すべてのユニット。 */
+function unitsOfBattleOccasion(occasion: BattleOccasion): readonly UnitOnSquare[] {
+  switch (occasion.kind) {
+    case 'ユニットの攻撃':
+      return [occasion.attacker, occasion.attacked]
+    case '参加したバトル':
+      return [occasion.opponent]
+  }
 }
 
 /** 作成された誘発型能力の効果に、手渡す対象を渡して、盤面の効果にしたもの。 */
