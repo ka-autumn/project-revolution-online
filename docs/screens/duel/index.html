@@ -465,7 +465,8 @@ body {
 
   .choice__text > * { flex: none; }
 
-  .choice__list { flex: 1; min-height: 2.25rem; overflow-y: auto; }
+  /* 縦に送る要素は、外に描くものを端で切り取る。ボタンの影とフォーカスの枠のために、余白は内側に持つ（実装と同じ）。 */
+  .choice__list { flex: 1; gap: 0.4rem; min-height: 3.25rem; margin: 0; padding: 0.2rem 0.9rem 0.8rem; overflow-y: auto; }
 
   .choice__back { flex: none; }
 
