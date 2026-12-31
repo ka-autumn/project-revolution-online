@@ -4,7 +4,7 @@ import type { CardType, Color } from './card.js'
 import type { DeckViolation, DuelFormat } from './deck.js'
 import { cardsIn } from './duel.js'
 import type { CardId, CardInstance, CourageConditionMet, DuelState, TrapConditionMet } from './duel.js'
-import type { MayAction, UnitOnSquare } from './effect.js'
+import type { DeclineConsequence, MayAction, UnitOnSquare } from './effect.js'
 import { applyLegalActionRecording } from './legal-action.js'
 import type { LegalAction } from './legal-action.js'
 import { areaRowOf, cardIdOf, squareOf } from './log.js'
@@ -600,6 +600,12 @@ export interface WireChoice {
    * 1 枚ずつ選べる。
    */
   readonly series?: ChoiceSeries
+  /**
+   * 選ばない時に失うものがある選択の内容（ADR-0089）。失うものが無い選択には含まれない。画面は、値ごとの
+   * 言い方の表から、聞く文と答えるボタンの文言を取得する。このプロパティを知らない古い画面と、知らない値を
+   * 受け取った画面は、値が無い時と同じに表示する。
+   */
+  readonly declineConsequence?: DeclineConsequence
   /**
    * 「してもよい」で聞く内容（ADR-0064）。`purpose` が `してもよい` の選択にだけ含まれる。
    *
@@ -1378,6 +1384,7 @@ function describeChoice(
   shown: readonly CardInstance[] | undefined,
   series: ChoiceSeries | undefined,
   may: ChoiceMay | undefined,
+  declineConsequence: DeclineConsequence | undefined,
 ): WireChoice {
   const visible = visibleIdsOf(board, player)
   // 見せる一覧に載ったカードは、その選択の中では選ぶ人に見えているものとして送る（ADR-0042）。
@@ -1397,6 +1404,7 @@ function describeChoice(
     ...(series === undefined ? {} : { series }),
     // 選ぶ人に見えているカードだけを送る。見えていないカードの識別子は渡さない（候補と同じ扱い）。
     ...(may === undefined ? {} : { may: { action: may.action, targets: may.targets.filter((card) => visible.has(card)) } }),
+    ...(declineConsequence === undefined ? {} : { declineConsequence }),
   }
 }
 
@@ -1494,7 +1502,9 @@ function runWithAnswers(
   const runStart: { player: Player | undefined; board: DuelState | undefined } = { player: undefined, board: undefined }
   // 行動したのは優先権を持つプレイヤーである（`room.ts` の `act`）。
   const actor = state.turn.priority
-  const chooser: Chooser = (candidates, player, purpose, board, mayDecline = false, source, shown, series, may) => {
+  const chooser: Chooser = (
+    candidates, player, purpose, board, mayDecline = false, source, shown, series, may, declineConsequence,
+  ) => {
     // 選ぶ余地が無いなら聞かない。候補が 1 つで、選ばないことも選べないなら、答えは 1 通りしか
     // 無く、押させても盤面は同じところへ進む。答えとして数えないので、`ひとつ戻る`
     // （ADR-0008）はこの手前の選択まで戻る。確認の選択だけは別で、答えることが見せる一覧を
@@ -1519,6 +1529,7 @@ function runWithAnswers(
       const blocker = blockerSince(board, base, player, purpose)
       const choice = describeChoice(
         board, blocker, candidates, player, purpose, mayDecline, run, mayCancel, source, shown, series, may,
+        declineConsequence,
       )
       throw { kind: CHOICE_NEEDED, choice, board, blocker } satisfies ChoiceNeeded
     }

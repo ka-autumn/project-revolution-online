@@ -197,6 +197,7 @@ export type {
   TriggeredOnce,
 } from './duel.js'
 export {
+  DECLINE_CONSEQUENCES,
   DURATIONS,
   MAY_ACTIONS,
   ZONE_PLACE_ACTIONS,
@@ -216,6 +217,7 @@ export {
   damagePlayer,
   damageUnit,
   destroy,
+  discardFromHandOrDestroySelf,
   discardOpponentHand,
   drawCards,
   flipPlan,
@@ -242,6 +244,7 @@ export type {
   CardInTrapZone,
   CardInDiscardPile,
   CardInZone,
+  DeclineConsequence,
   ContinuousChange,
   ContinuousModifier,
   CreatedAbilityEffect,

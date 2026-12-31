@@ -25,6 +25,7 @@ import type {
   CardInDiscardPile,
   CardInTrapZone,
   CardInZone,
+  DeclineConsequence,
   DuelView,
   Effect,
   HandCondition,
@@ -178,6 +179,9 @@ export interface ChoiceMay {
  * `series` は、N 枚を続けて選ばせる選択の何枚目かである。`purpose` と同じく返す答えを左右しない。
  *
  * `may` は、`してもよい` の選択で聞く内容である（ADR-0064）。それ以外の選択には渡さない。
+ *
+ * `declineConsequence` は、選ばない時に失うものがある選択の内容である（ADR-0089）。`may` と同じく、返す答えを
+ * 左右しない。
  */
 export type Chooser = (
   candidates: readonly unknown[],
@@ -189,6 +193,7 @@ export type Chooser = (
   shown?: readonly CardInstance[],
   series?: ChoiceSeries,
   may?: ChoiceMay,
+  declineConsequence?: DeclineConsequence,
 ) => unknown
 
 /**
@@ -492,6 +497,9 @@ function apply(
         instruction.mayDecline,
         context.source,
         shownCards,
+        undefined,
+        undefined,
+        instruction.declineConsequence,
       )
       // 選ばないことが認められている場面でだけ、候補にないもの（`undefined`）を受け取れる。
       if (instruction.mayDecline && chosen === undefined) return { state: board, value: undefined, declined: true }
