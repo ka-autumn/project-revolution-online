@@ -62,7 +62,7 @@ ADR-0064 が例に挙げた実装済みの 2 枚（EB1.0 の 069、BR1.0 の 023
 
 - 値: `手札を捨てないなら自身を捨札に置く`。型は `DeclineConsequence`、値の一覧は `DECLINE_CONSEQUENCES`（`packages/engine/src/effect.ts`）。
 - プロパティ: `declineConsequence`。`選ぶ` の命令と `WireChoice` が持つ。
-- エンジンの関数: `discardFromHandOrDestroySelf`。味方の手札を 1 枚選んで捨札に置き、選ばないなら自身を破壊する。自身がスクエアにいる時だけ、命令に値を含める。MW1.0 の 004 はこの関数を使う。命令の並び（`選ぶ` の後に、捨札に置くか破壊する）は、この関数にまとめる前と同じである。
+- エンジンの関数: `discardFromHandOrDestroySelf`。支配者の手札を 1 枚選んで捨札に置き、選ばないなら自身を破壊する。自身がスクエアにいる時だけ、命令に値を含める。MW1.0 の 004 はこの関数を使う。命令の並び（`選ぶ` の後に、捨札に置くか破壊する）は、この関数にまとめる前と同じである。
 - 画面の表と関数: `DECLINE_WORDING`・`declineWordingOf`・型 `DeclineWording`（`packages/client/src/decline-wording.ts`）。`ChoiceView.declineWording` が、操作パネルとスマートフォンのシートに文言を渡す。
 - 画面のクラス: 下の 1 文は `choice__note`、結果を書いた「選ばない」のボタンは `choice__button--失うものがある`。
 - 「捨てると、〈発生源〉はスクエアに残ります」の 1 文は、スマートフォンの操作の帯には表示しない。帯のボタンが 1 行増えるので、帯をそれより高くしないためである。手札を押して開くシートのボタンに、同じ結果を書いてある。
