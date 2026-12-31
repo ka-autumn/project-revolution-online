@@ -13,7 +13,7 @@ import { makerLogoUrl, makerNameOf, printedSymbolsOf } from './card-metadata.js'
 import { CardTextParagraphs } from './card-text.js'
 import { GrantedParagraphs, Keywords } from './granted-keyword.js'
 import { appliedMoveIconOf, faceFieldsOf, lostMoveIconOf, primaryColorOf } from './view-model.js'
-import type { CardView, FaceFields, ModifiedData } from './view-model.js'
+import type { CardView, FaceFields, GrantedKeyword, ModifiedData } from './view-model.js'
 
 /*
  * カードの面の部品（ADR-0027・ADR-0028・ADR-0078）。盤面とデッキ構築で共有する。
@@ -47,7 +47,7 @@ type FaceCard = FaceFields & {
   readonly modified: ModifiedData | undefined
   readonly damage: number
   /** `keywords` のうち、与えられたもの。盤面のカードだけが持つ（デッキ構築のカードは持たない）。 */
-  readonly grantedKeywords?: readonly PlanKeyword[]
+  readonly grantedKeywords?: readonly GrantedKeyword[]
 }
 
 /** 面の部品が共通で受け取るもの。 */

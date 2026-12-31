@@ -1,7 +1,7 @@
 import type { PlanKeyword } from '@revolution/engine'
 
 import { grantedKeywordText } from './view-model.js'
-import type { GrantedAbilityView } from './view-model.js'
+import type { GrantedAbilityView, GrantedKeyword } from './view-model.js'
 
 /**
  * 与えられたキーワード能力の表示（ADR-0073）。アイコンと、カードの詳細に追加する行を組み立てる。
@@ -38,7 +38,7 @@ export function Keyword({ keyword, granted }: { readonly keyword: PlanKeyword; r
 /** キーワード能力のアイコンの並び。`granted` は、そのうち与えられたもの。持たなければ何も描かない。 */
 export function Keywords({ keywords, granted = [], className }: {
   readonly keywords: readonly PlanKeyword[]
-  readonly granted?: readonly PlanKeyword[] | undefined
+  readonly granted?: readonly GrantedKeyword[] | undefined
   /** 追加するクラス（山札の下に大きく並べる時など）。 */
   readonly className?: string | undefined
 }) {
@@ -55,7 +55,7 @@ export function Keywords({ keywords, granted = [], className }: {
  * 与えられたキーワード能力の、カードの詳細に追加する行（1 つにつき 1 行）。行頭は「●」ではなく太い十字の「＋」で、
  * 書かれたテキストと見分ける。「与えられた能力」の注記は目には表示せず、読み上げにだけ伝える。
  */
-export function GrantedParagraphs({ granted }: { readonly granted: readonly PlanKeyword[] }) {
+export function GrantedParagraphs({ granted }: { readonly granted: readonly GrantedKeyword[] }) {
   return (
     <>
       {granted.map((keyword) => (

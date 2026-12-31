@@ -552,6 +552,16 @@ describe('継続効果を適用した後のデータ', () => {
       ])
     })
 
+    // ADR-0073・ADR-0088。「元気」はアイコンが無いので、アイコンの並び（`keywords`）には含まれない。
+    it('スクエアのユニットの与えられたキーワード能力は、詳細の行にする分だけが含まれ、アイコンの並びは変化しない', () => {
+      const view = unitView(withEffective([{ ...base, grantedKeywords: ['元気'] }]))
+      const unchanged = unitView(withEffective([base]))
+
+      expect(view.kind === '表' && view.grantedKeywords).toEqual(['元気'])
+      expect(view.kind === '表' && view.keywords).toEqual(unchanged.kind === '表' ? unchanged.keywords : undefined)
+      expect(unchanged.kind === '表' && unchanged.grantedKeywords).toEqual([])
+    })
+
     it('何も与えられておらず、移動方向も変更されていなければ、変更後のデータは含まれない', () => {
       const view = unitView(withEffective([base]))
 
@@ -1938,6 +1948,29 @@ describe('操作ログ', () => {
       it('誘発型能力の付与は、与えられた能力の文を「」で囲んで言う', () => {
         expect(texts(withLog(change('置いてある', wins)))).toEqual([
           'テスト・置いてあるはターンの終わりまで「このカードがバトルに勝った時、カードを1枚引く。」を得た',
+        ])
+      })
+
+      // ADR-0088。
+      it('移動を妨げる能力の付与は、与えられた能力の文を「」で囲んで言う', () => {
+        const prevents: LoggedContinuousChange = { kind: '移動を妨げる能力の付与', description: 'このカードは中央のラインに移動できない。' }
+
+        expect(texts(withLog(change('置いてある', prevents, '次の相手のターンの終わりまで')))).toEqual([
+          'テスト・置いてあるは次の相手のターンの終わりまで「このカードは中央のラインに移動できない。」を得た',
+        ])
+      })
+
+      it('「元気」の付与は、「〈カード名〉はターンの終わりまで「元気」を得た」の文になる', () => {
+        expect(texts(withLog(change('置いてある', { kind: '能力の付与', keyword: '元気' })))).toEqual([
+          'テスト・置いてあるはターンの終わりまで「元気」を得た',
+        ])
+      })
+
+      it('移動方向の追加は、追加した後の向きを矢印で言う', () => {
+        const added: LoggedContinuousChange = { kind: '移動方向の変更', method: '追加する', directions: ['上', '下', '左', '右'] }
+
+        expect(texts(withLog(change('置いてある', added)))).toEqual([
+          'テスト・置いてあるはターンの終わりまで移動方向が↑↓←→になった',
         ])
       })
 
@@ -3871,9 +3904,10 @@ describe('継続効果を適用した後のキーワード能力', () => {
     })
   })
 
-  // 詳細に追加する行の文。与えられるのは「夢」だけ（エンジンの `GrantableAbility`）。
-  it('与えられた「夢」の文は、書かれた「夢」と同じ文になる', () => {
+  // 詳細に追加する行の文。与えられるキーワード能力は「夢」と「元気」（エンジンの `GrantableAbility`）。
+  it('与えられた「夢」と「元気」の文は、書かれたものと同じ文になる', () => {
     expect(grantedKeywordText('夢')).toBe('夢（プランゾーンからプレイできる）')
+    expect(grantedKeywordText('元気')).toBe('元気（元気がない敵に先にダメージを与える）')
   })
 })
 

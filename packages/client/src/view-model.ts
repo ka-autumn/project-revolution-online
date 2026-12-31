@@ -14,6 +14,7 @@ import type {
   EffectiveUnitData,
   Duration,
   LegalAction,
+  GrantableKeyword,
   LoggedContinuousChange,
   LoggedInstruction,
   MoveDirection,
@@ -187,11 +188,12 @@ export type CardView =
       /** プランゾーンに関わるキーワード能力（対戦画面のカードの面のアイコン、ADR-0027）。 */
       readonly keywords: readonly PlanKeyword[]
       /**
-       * `keywords` のうち、カードに書かれておらず、継続効果や常在型能力が与えたもの（見分けて表示する決定は ADR-0073）。
-       * 書かれたものと見分けて表示するための項目で、無ければ空。通信のデータの形式は変更せず、
-       * 適用した後の並びから、カードに書かれた並びを引いて取得する。
+       * カードに書かれておらず、継続効果や常在型能力が与えたキーワード能力（見分けて表示する決定は ADR-0073）。
+       * 書かれたものと見分けて表示するための項目で、無ければ空。通信のデータの形式は変更せず、プランゾーンの
+       * カードは適用した後の並びから書かれた並びを引いて、スクエアのユニットは盤面が送る与えられた分から
+       * 取得する。「元気」はアイコンが無いので、`keywords` には含まれない。
        */
-      readonly grantedKeywords: readonly PlanKeyword[]
+      readonly grantedKeywords: readonly GrantedKeyword[]
       /** カードに書かれている属性（総合ルール 第2部 第13章）。持たなければ空。 */
       readonly attributes: readonly Attribute[]
       /**
@@ -1049,14 +1051,24 @@ function pendingAbilitiesIn(
   return grouped
 }
 
+/** カードの詳細の「＋」の行で言うキーワード能力。プランに関わるものと、与えられる種類（`GrantableKeyword`）。 */
+export type GrantedKeyword = PlanKeyword | GrantableKeyword
+
 /**
  * 与えられたキーワード能力の、カードの詳細に追加する行の文（書かれたテキストと同じ文）。
  *
- * 与えられるのは「夢」だけ（エンジンの `GrantableAbility`）で、与えられる種類が増えたら、ここに文を追加する。
+ * 与えられるのは「夢」と「元気」（エンジンの `GrantableAbility`）で、与えられる種類が増えたら、ここに文を追加する。
  * 知らない種類は、キーワードの名前だけを返す。
  */
-export function grantedKeywordText(keyword: PlanKeyword): string {
-  return keyword === '夢' ? '夢（プランゾーンからプレイできる）' : keyword
+export function grantedKeywordText(keyword: GrantedKeyword): string {
+  switch (keyword) {
+    case '夢':
+      return '夢（プランゾーンからプレイできる）'
+    case '元気':
+      return '元気（元気がない敵に先にダメージを与える）'
+    default:
+      return keyword
+  }
 }
 
 function faceUpView(
@@ -1071,6 +1083,11 @@ function faceUpView(
   // 与えられた能力を含めた並びで、書かれたキーワード能力と同じアイコンを表示する（ADR-0027）。与えられた分には宝石を付けて見分ける（ADR-0073）。
   const applied = effectiveKeywords.find((each) => each.card === instance.id)
   const written = face.keywords ?? []
+  // プランゾーンのカードの分は、適用した後の並びのうち、書かれていないもの。スクエアのユニットの分は、盤面が
+  // 与えられた分だけを送る。何が与えられるかは盤面が決定していて、ここでは並べるだけである（ADR-0010）。
+  const grantedToPlan = applied === undefined ? [] : applied.keywords.filter((keyword) => !written.includes(keyword))
+  const grantedOnSquare = effective.find((each) => each.card === instance.id)?.grantedKeywords ?? []
+  const grantedKeywords: readonly GrantedKeyword[] = [...new Set<GrantedKeyword>([...grantedToPlan, ...grantedOnSquare])]
 
   return {
     kind: '表',
@@ -1082,9 +1099,7 @@ function faceUpView(
     modified,
     ...faceFieldsOf(face),
     ...(applied === undefined ? {} : { keywords: applied.keywords }),
-    // 与えられた分は、適用した後の並びのうち、書かれていないもの。何が与えられるかは盤面が決定していて、
-    // ここでするのは、書かれた並びと見比べることだけである（ADR-0010）。
-    grantedKeywords: applied === undefined ? [] : applied.keywords.filter((keyword) => !written.includes(keyword)),
+    grantedKeywords,
     pending: pending.get(instance.id) ?? [],
     orientation: instance.orientation,
     damage: instance.damage,
@@ -1879,6 +1894,7 @@ function continuousChangeLabel(change: LoggedContinuousChange): string | undefin
     case '能力の付与':
       return `「${change.keyword}」を得た`
     case '誘発型能力の付与':
+    case '移動を妨げる能力の付与':
       return `「${change.description}」を得た`
     case '移動方向の変更':
       return `移動方向が${arrowsOf(change.directions)}になった`
@@ -2112,18 +2128,20 @@ function continuousLineGroups(events: readonly WireDuelEvent[]): {
 const MERGED_CHANGE_KINDS: ReadonlySet<LoggedContinuousChange['kind']> = new Set([
   '能力の付与',
   '誘発型能力の付与',
+  '移動を妨げる能力の付与',
   '移動方向の変更',
 ])
 
 /**
  * まとめた継続効果の変更を、1 行の文にする。与えられた能力は「」で囲み、続けて移動方向を言う。
- * 移動方向の置き換えが重なれば、あとに発生したものだけが残る（総合ルール 第4部 第12章 5-4）。
+ * 移動方向の変更が重なれば、あとに発生したものの向きを言う。ログが持つ向きは、変更した後の向きである
+ * （`LoggedContinuousChange`、総合ルール 第4部 第12章 5-4）。
  */
 function mergedContinuousLabel(changes: readonly LoggedContinuousChange[]): string {
   const granted = changes.flatMap((change) =>
     change.kind === '能力の付与'
       ? [`「${change.keyword}」`]
-      : change.kind === '誘発型能力の付与'
+      : change.kind === '誘発型能力の付与' || change.kind === '移動を妨げる能力の付与'
         ? [`「${change.description}」`]
         : [],
   )
