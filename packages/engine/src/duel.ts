@@ -152,6 +152,17 @@ export interface DuelState {
    */
   readonly createdContinuousEffects: readonly CreatedContinuousEffect[]
   /**
+   * スクエアにいるカードが、スクエアに置かれた順（総合ルール 第4部 第12章 5-5）。
+   *
+   * 常在型能力の継続効果は、能力を持つカードが必要なゾーンに置かれた時に発生する（同）。移動方向の
+   * 変更のように発生した順に適用する種類（同 5-4）では、作成された継続効果の発生順
+   * （`CreatedContinuousEffect.occurredAt`）と比べる値が要る。スクエアからスクエアへ動いても
+   * 値は変化せず、スクエアを離れてゾーンへ動いたカードは、次に置かれた時の値を新しく持つ。
+   *
+   * 効果や画面には見せない。engine の中で継続効果の順序を決定するためだけに使う。
+   */
+  readonly squarePlacements: readonly SquarePlacement[]
+  /**
    * リカバリーフェイズの手順（総合ルール 第3部 第10章 4・5）の途中経過。
    *
    * `turn` に持たせないのは、`turn` はそのまま通信に載る（`perspective.ts`）ためである。ここは
@@ -438,6 +449,30 @@ export interface CreatedContinuousEffect {
   readonly controller: Player
   /** 作成されたターンの番号。期限の終了を決定するために参照する（`durationEnds`、ADR-0065）。 */
   readonly createdIn: number
+  /**
+   * 継続効果が発生した順（総合ルール 第4部 第12章 5-4・5-5）。`DuelState.squarePlacements` の値と
+   * 比べる。解決が作った効果は必ず持つ。省けるのは、盤面を直接組み立てる場合のためで、その効果は
+   * どの配置よりも前に発生したものとして扱う。
+   */
+  readonly occurredAt?: number
+}
+
+/** スクエアに置かれた順の 1 件（`DuelState.squarePlacements`）。 */
+export interface SquarePlacement {
+  readonly card: CardId
+  readonly occurredAt: number
+}
+
+/** 次に発生するもの（配置・作成された継続効果）が持つ順の値。いまある値のどれよりも大きい。 */
+export function nextOccurrence(state: DuelState): number {
+  return (
+    1 +
+    Math.max(
+      0,
+      ...state.squarePlacements.map((placement) => placement.occurredAt),
+      ...state.createdContinuousEffects.map((effect) => effect.occurredAt ?? 0),
+    )
+  )
 }
 
 /**
@@ -694,6 +729,7 @@ export function emptyDuelState(): DuelState {
     triggered: [],
     createdAbilities: [],
     createdContinuousEffects: [],
+    squarePlacements: [],
     recovery: INITIAL_RECOVERY,
     playedIntoCenter: [],
     movedThisTurn: [],
@@ -761,9 +797,14 @@ export function smashesOf(state: DuelState, player: Player): readonly CardInstan
  */
 export function putOnSquare(state: DuelState, square: Square, card: CardInstance): DuelState {
   const index = indexOfSquare(square)
+  // スクエアからスクエアへの移動は、すでに値を持っているので、置かれた順を変更しない。
+  const squarePlacements = state.squarePlacements.some((placement) => placement.card === card.id)
+    ? state.squarePlacements
+    : [...state.squarePlacements, { card: card.id, occurredAt: nextOccurrence(state) }]
   return {
     ...state,
     squares: state.squares.map((cards, i) => (i === index ? [...cards, card] : cards)),
+    squarePlacements,
   }
 }
 
@@ -1040,11 +1081,14 @@ function withoutEffectsCreatedOn(state: DuelState, id: CardId): DuelState {
   const once = state.recovery.triggered.filter((fired) => fired.source !== id)
   // このターンに移動した回数も、新しいカードには引き継がれない（ADR-0068）。
   const moved = state.movedThisTurn.filter((each) => each !== id)
+  // スクエアに置かれた順も、次に置かれた時の新しい値にする。
+  const placements = state.squarePlacements.filter((placement) => placement.card !== id)
   if (
     abilities.length === state.createdAbilities.length &&
     effects.length === state.createdContinuousEffects.length &&
     once.length === state.recovery.triggered.length &&
-    moved.length === state.movedThisTurn.length
+    moved.length === state.movedThisTurn.length &&
+    placements.length === state.squarePlacements.length
   ) {
     return state
   }
@@ -1054,6 +1098,7 @@ function withoutEffectsCreatedOn(state: DuelState, id: CardId): DuelState {
     createdContinuousEffects: effects,
     recovery: { ...state.recovery, triggered: once },
     movedThisTurn: moved,
+    squarePlacements: placements,
   }
 }
 

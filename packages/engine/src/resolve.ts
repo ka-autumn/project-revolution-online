@@ -1,3 +1,4 @@
+import type { MoveDirection } from './board.js'
 import type { Card, UnitCard } from './card.js'
 import { continuousData } from './continuous.js'
 import { checkCourageCondition } from './courage.js'
@@ -12,6 +13,7 @@ import {
   locateAnywhere,
   locateOnSquares,
   moveToSquare,
+  nextOccurrence,
   putInZone,
   setOrientationInEnergyZone,
   setOrientationOnSquare,
@@ -356,12 +358,28 @@ interface Outcome {
   readonly owner?: Player
   /** 動かす前にカードがあった場所（`log.ts` の `ゾーンへ置く`・`山札の1番上をゾーンへ置く`）。 */
   readonly from?: MovedFrom
+  /** 移動方向を「追加する」効果を作った後の、対象の移動方向（`log.ts` の `継続効果を作成する`）。 */
+  readonly moveDirections?: readonly MoveDirection[]
   /**
    * 命令が自分でログを積んだ。`recorded` はこの命令の行を足さない。聞かずに済んだ、見せただけの
    * 選択（`選ぶ` の相手に手札を見せる形で手札が 0 枚）で、選んだ行を残さないためと、`複数を選ぶ` が
    * 選んだカードごとに `選ぶ` の行を 1 行ずつ積むためと、`相手の手札を見て選ぶ` が見たことと捨てたカードの行を自分で積むために使う。
    */
   readonly logged?: true
+}
+
+/**
+ * 移動方向を「追加する」効果を作った後の、対象の移動方向。それ以外の命令と、対象がスクエアにいない
+ * 場合は何も持たない（ログは指定された方向のままになる）。
+ */
+function moveDirectionsAfter(
+  state: DuelState,
+  instruction: Extract<Instruction, { readonly kind: '継続効果を作成する' }>,
+): Pick<Outcome, 'moveDirections'> {
+  if (instruction.change.kind !== '移動方向の変更' || instruction.change.method !== '追加する') return {}
+  const unit = unitsOnSquares(state).find((each) => each.id === instruction.target)
+  if (unit === undefined) return {}
+  return { moveDirections: continuousData(state)(unit.id, unit.card).moveIcon }
 }
 
 /**
@@ -923,15 +941,17 @@ function apply(
         throw new Error('効果に見せていないカードが対象にされた')
       }
       // 支配者は作った効果の支配者である（総合ルール 第4部 第7章 1）。並びの末尾に足すので、
-      // 発生した順が保たれる。
+      // 発生した順が保たれる。常在型能力の継続効果と順を比べるための値も持たせる（同 第12章 5-4）。
       const created = {
         target: instruction.target,
         change: instruction.change,
         until: instruction.duration,
         controller: context.controller,
         createdIn: state.turn.number,
+        occurredAt: nextOccurrence(state),
       }
-      return { state: { ...state, createdContinuousEffects: [...state.createdContinuousEffects, created] }, value: undefined }
+      const after = { ...state, createdContinuousEffects: [...state.createdContinuousEffects, created] }
+      return { state: after, value: undefined, ...moveDirectionsAfter(after, instruction) }
     }
     case 'プランを裏返す': {
       // プランが無ければこの行動は実行されない（総合ルール 第1部 第1章 3）。効果は続く。

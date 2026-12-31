@@ -14,6 +14,7 @@ import type {
   Effect,
   GrantModifier,
   JoinedBattleEffect,
+  MoveDirectionModifier,
   OwnDiscardEffect,
   SpModifier,
   UnitAttackEffect,
@@ -789,6 +790,27 @@ export interface MovePreventingAbility {
 }
 
 /**
+ * 継続効果が与える、移動を妨げる常在型能力（総合ルール 第4部 第12章 5-2 の(2)）。
+ *
+ * キーワード能力ではないので、画面に表示できる名前が無い。与えられた誘発型能力
+ * （`GrantedTriggeredAbility`、ADR-0071）と同じく、能力のテキストを文としてカードの側が渡す。
+ * engine は文の中身を参照しない。
+ */
+export interface GrantedMovePreventingAbility extends MovePreventingAbility {
+  readonly description: string
+}
+
+/**
+ * 継続効果が 1 枚のユニットの移動方向を変更する常在型能力（総合ルール 第4部 第4章、第12章 5-2 の(4)）。
+ *
+ * 変更の内容と対象はカードごとに違うので、盤面を見て返すこの関数で表す（`ModifyingAbility` と同じ）。
+ */
+export interface MoveDirectionChangingAbility {
+  readonly kind: '常在型能力'
+  readonly moveDirectionsChanged: (duel: DuelView) => readonly MoveDirectionModifier[]
+}
+
+/**
  * プランによるめくりを置き換える置換効果を生み出す常在型能力
  * （総合ルール 第4部 第13章、第3部 第8章 2-3）。
  *
@@ -1044,6 +1066,7 @@ export type Ability =
   | PlanReplacingAbility
   | MoveCostingAbility
   | MovePreventingAbility
+  | MoveDirectionChangingAbility
 
 /**
  * 誘発型能力を 1 つ書く。
@@ -1225,6 +1248,21 @@ export function movePreventing(
   preventsMove: (duel: DuelView, occasion: MovementOccasion) => boolean,
 ): MovePreventingAbility {
   return { kind: '常在型能力', preventsMove }
+}
+
+/** 与える、移動を妨げる常在型能力を 1 つ実装する。引数は `movePreventing` に、表示のための文を先頭に追加したもの。 */
+export function grantedMovePreventingAbility(
+  description: string,
+  preventsMove: (duel: DuelView, occasion: MovementOccasion) => boolean,
+): GrantedMovePreventingAbility {
+  return { ...movePreventing(preventsMove), description }
+}
+
+/** 移動方向を変更する常在型能力を 1 つ実装する。対象と方向はカードごとに違うので受け取る。 */
+export function moveDirectionChanging(
+  moveDirectionsChanged: (duel: DuelView) => readonly MoveDirectionModifier[],
+): MoveDirectionChangingAbility {
+  return { kind: '常在型能力', moveDirectionsChanged }
 }
 
 /** 属性を加える常在型能力を 1 つ書く。加える内容はカードごとに違うので受け取る。 */

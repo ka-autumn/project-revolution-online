@@ -92,9 +92,10 @@ export function moveUnitRecording(
 /**
  * 移動を妨げる常在型能力が、その移動を妨げているか（総合ルール 第3部 第8章 2-5。ADR-0068）。
  *
- * 妨げる能力を持つのはスクエアにいるユニットで、移動するユニット自身も含む。カードに見せるのは
- * 継続効果を適用した後の盤面（同 第4部 第12章 2）で、移動するユニットも継続効果を適用した後の
- * データで渡す。追加コストの支払いより前に判定するので、妨げられる移動でエネルギーの選択を
+ * 妨げる能力を持つのはスクエアにいるユニットで、移動するユニット自身も含む。能力は継続効果を適用した
+ * 後のデータから取得するので、効果で与えられた能力も妨げる（同 第4部 第12章 5-2 の(2)）。カードに
+ * 見せるのも継続効果を適用した後の盤面（同 第4部 第12章 2）で、移動するユニットも継続効果を適用した
+ * 後のデータで渡す。追加コストの支払いより前に判定するので、妨げられる移動でエネルギーの選択を
  * 求めることはない。
  */
 function preventedByAbility(
@@ -111,7 +112,7 @@ function preventedByAbility(
   }
 
   return unitsOnSquares(state).some((source) =>
-    movePreventingAbilitiesOf(source.card).some((ability) =>
+    movePreventingAbilitiesOf(data(source.id, source.card)).some((ability) =>
       ability.preventsMove(
         duelView(() => state, {
           controller: source.controller,
