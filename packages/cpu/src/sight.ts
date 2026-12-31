@@ -141,9 +141,14 @@ export function levelSatisfied(perspective: DuelPerspective, player: Player, car
   return card.colors.every((color) => energy.some((each) => each.card.colors.includes(color)))
 }
 
-/** 元気を持つか（総合ルール 第5部 第8章）。 */
+/** 元気を持つか（総合ルール 第5部 第8章）。書かれた能力だけを参照する。 */
 export function pepOf(card: Card): boolean {
   return hasPep(card)
+}
+
+/** スクエアにいるユニットが「元気」を持つか。継続効果や常在型能力が与えた分も参照する。 */
+export function unitPepOf(unit: SeenUnit): boolean {
+  return pepOf(unit.card) || unit.grantedKeywords.includes('元気')
 }
 
 /** 信頼を持つか（総合ルール 第5部 第4章）。 */

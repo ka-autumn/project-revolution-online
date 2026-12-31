@@ -7,18 +7,23 @@ import {
   drawCards,
   dream,
   emptyDuelState,
+  grantedMovePreventingAbility,
   granting,
   instantiate,
   lookAtOpponentHandAndDiscard,
   mayDo,
+  pep,
   perspectiveOf,
   putOnSquare,
   randomFromSeed,
 } from '@revolution/engine'
-import type { CardInstance, DuelState, DuelView, Player, PlayerZone } from '@revolution/engine'
+import type { CardInstance, DuelState, DuelView, Instruction, Player, PlayerZone } from '@revolution/engine'
+import { movePrevented } from './effect-view.js'
+import { fighterOf } from './forecast.js'
 import { choiceViewOf } from './player.js'
 import { probeEffectRun, scoreInstructions } from './probe.js'
 import { scoredCpu } from './scored-cpu.js'
+import { unitsOf } from './sight.js'
 
 /**
  * 効果の空回し（ADR-0062）が、「してもよいか聞く」命令（ADR-0064）を、「はい」と「いいえ」の 2 通りとして
@@ -230,5 +235,49 @@ describe('継続効果を適用した後のユニットの空回し', () => {
     } as const
 
     expect(scoreInstructions(setting, [instruction])).toBe(0)
+  })
+
+  // ADR-0088。移動方向の追加も、移動を妨げる能力を与えることも、点数を付けない。「元気」はキーワード能力の付与と同じ点数。
+  const creating = (change: Extract<Instruction, { kind: '継続効果を作成する' }>['change']) =>
+    ({ kind: '継続効果を作成する', duration: 'ターンの終わりまで', target: '味方', change }) as const
+
+  it('移動方向の追加は、味方に 1 つ与えても 0 点である', () => {
+    const setting = { perspective: perspectiveOf(board(), '先攻'), controller: '先攻' } as const
+
+    expect(scoreInstructions(setting, [creating({ kind: '移動方向の変更', method: '追加する', directions: ['下'] })])).toBe(0)
+  })
+
+  it('移動を妨げる能力の付与は、0 点である', () => {
+    const setting = { perspective: perspectiveOf(board(), '先攻'), controller: '先攻' } as const
+    const ability = grantedMovePreventingAbility('テスト・移動できない。', () => true)
+
+    expect(scoreInstructions(setting, [creating({ kind: '能力の付与', ability })])).toBe(0)
+  })
+
+  it('「元気」の付与は、キーワード能力の付与と同じ点数である', () => {
+    const setting = { perspective: perspectiveOf(board(), '先攻'), controller: '先攻' } as const
+
+    expect(scoreInstructions(setting, [creating({ kind: '能力の付与', ability: pep })])).toBe(
+      scoreInstructions(setting, [creating({ kind: '能力の付与', ability: dream })]),
+    )
+    expect(scoreInstructions(setting, [creating({ kind: '能力の付与', ability: pep })])).toBeGreaterThan(0)
+  })
+
+  it('バトルの見込みと移動の見積もりは、与えられた「元気」と、移動を妨げる能力を参照する', () => {
+    const stay = grantedMovePreventingAbility('テスト・移動できない。', () => true)
+    const made: DuelState = {
+      ...board(),
+      createdContinuousEffects: [
+        { target: '味方', change: { kind: '能力の付与', ability: pep }, until: 'ターンの終わりまで', controller: '先攻', createdIn: 1 },
+        { target: '味方', change: { kind: '能力の付与', ability: stay }, until: 'ターンの終わりまで', controller: '先攻', createdIn: 1 },
+      ],
+    }
+    const perspective = perspectiveOf(made, '後攻')
+    const [unit] = unitsOf(perspective)
+
+    expect(fighterOf(unit!).pep).toBe(true)
+    expect(fighterOf(unitsOf(perspectiveOf(board(), '後攻'))[0]!).pep).toBe(false)
+    expect(movePrevented(perspective, unit!, { row: 1, column: 1 }, false)).toBe(true)
+    expect(movePrevented(perspectiveOf(board(), '後攻'), unit!, { row: 1, column: 1 }, false)).toBe(false)
   })
 })

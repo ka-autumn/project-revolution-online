@@ -87,8 +87,13 @@ export function movePrevented(
   onError: boolean,
 ): boolean {
   const occasion = { kind: '移動' as const, unit: onSquareOf(mover), destination }
+  // 書かれた能力に、継続効果が与えた能力を追加して判定する（`DuelPerspective.grantedMovePreventers`）。
+  const preventersOf = (source: SeenUnit) => [
+    ...movePreventingAbilitiesOf(source.card),
+    ...perspective.grantedMovePreventers.filter((each) => each.card === source.id).flatMap((each) => each.abilities),
+  ]
   return unitsOf(perspective).some((source) =>
-    movePreventingAbilitiesOf(source.card).some((ability) => {
+    preventersOf(source).some((ability) => {
       try {
         return ability.preventsMove(
           viewFrom({ perspective, controller: source.controller, self: onSquareOf(source) }),
@@ -119,6 +124,7 @@ export function viewFrom(setting: ProbeSetting): DuelView {
     hand: () => (controller === perspective.viewer ? own('手札') : []),
     handCount: (player) => countIn(perspective, player, '手札'),
     movesThisTurn: (unit) => perspective.movedThisTurn.filter((each) => each === unit.id).length,
+    activePlayer: () => perspective.turn.active,
     discardPile: () => own('捨札') as readonly CardInDiscardPile[],
     planZone: () => own('プランゾーン'),
     energyCount: (player) => countIn(perspective, player, 'エネルギーゾーン'),

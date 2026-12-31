@@ -1,6 +1,6 @@
 import { BATTLE_SPACE, squareInDirection, squaresBeside } from '@revolution/engine'
 import type { Card, CardId, DuelPerspective, Player, Square, UnitCard, WireCardFace } from '@revolution/engine'
-import { areaFor, countIn, opponentOf, pepOf, sameSquare, trustOf, unitsOf } from './sight.js'
+import { areaFor, countIn, opponentOf, pepOf, sameSquare, trustOf, unitPepOf, unitsOf } from './sight.js'
 import type { SeenUnit } from './sight.js'
 import { movePrevented } from './effect-view.js'
 
@@ -60,7 +60,7 @@ export function forecastBattle(attacker: Fighter, defender: Fighter): BattleFore
 
 /** スクエアにいるユニットを、バトルの予測に使う値にする。 */
 export function fighterOf(unit: SeenUnit): Fighter {
-  return { bp: unit.bp, damage: unit.damage, pep: pepOf(unit.card) }
+  return { bp: unit.bp, damage: unit.damage, pep: unitPepOf(unit) }
 }
 
 /** 手札のユニットを、登場した時の値にする。継続効果は見込まず、書かれている BP を使う。 */
@@ -158,7 +158,7 @@ export function survivalAt(
           // 移動を妨げる常在型能力で動けない敵は、攻め込んでこない（ADR-0068）。
           return reached !== undefined && sameSquare(reached, square) && !movePrevented(perspective, unit, reached, false)
         }) &&
-        !forecastBattle({ bp: unit.bp, damage: 0, pep: pepOf(unit.card) }, recovered).defenderSurvives,
+        !forecastBattle({ bp: unit.bp, damage: 0, pep: unitPepOf(unit) }, recovered).defenderSurvives,
     )
   if (moveThreat) return SURVIVAL_AGAINST_MOVE
 
@@ -203,7 +203,7 @@ function guardBasePoints(perspective: DuelPerspective, me: Player, square: Squar
         }),
     )
     .reduce((sum, unit) => {
-      const battle = forecastBattle({ bp: unit.bp, damage: 0, pep: pepOf(unit.card) }, defender)
+      const battle = forecastBattle({ bp: unit.bp, damage: 0, pep: unitPepOf(unit) }, defender)
       return battle.defenderSurvives && !battle.attackerSurvives ? sum + seenBasePoints(unit) * GUARD_RATIO : sum
     }, 0)
 }
