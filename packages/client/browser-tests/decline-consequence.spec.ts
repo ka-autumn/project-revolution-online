@@ -122,31 +122,42 @@ test('PC で、聞く文の側を送った位置は、同じ選択の描き直�
   const panel = page.locator('.duel .controls')
   const text = panel.locator('.choice__text')
   const scrollTopOf = () => text.evaluate((element) => element.scrollTop)
-  const scrollToEnd = async (): Promise<number> => {
-    await text.evaluate((element) => {
-      element.scrollTop = element.scrollHeight
-    })
-    await text.focus()
-    return scrollTopOf()
-  }
-
-  // 読んでいる位置は、下の 1 文が聞く文の側のどこにあるかで比べる。上に「通信中…」が入るとブラウザが送った量を
-  // 増やし、繋がりの知らせでは上の行が増えて領域ごと下がるので、送った量や画面の中の位置は比べられない。
-  const note = panel.locator('.choice__note')
-  const readingAt = async (): Promise<number> => Math.round((await note.boundingBox())!.y - (await text.boundingBox())!.y)
-
   await showLosingChoice(page, board, { sourceName: LONG_NAME })
-  expect(await scrollToEnd()).toBeGreaterThan(0)
+  // 下の 1 文の先頭まで送る。下の内容が足りない時は、末尾で止まる。
+  await text.evaluate((element) => {
+    element.scrollTop += element.querySelector('.choice__note')!.getBoundingClientRect().top - element.getBoundingClientRect().top
+  })
+  await text.focus()
+  expect(await scrollTopOf()).toBeGreaterThan(0)
+
+  // 読んでいる位置は、聞く文の側の上端に見えている要素が、領域のどの高さにあるかで比べる。ブラウザはこの要素の位置を
+  // 保つように送った量を調整するので、送った量は比べられない。繋がりの知らせでは領域ごと下がるので、画面の中の位置も
+  // 比べられない。上端に見えるのは、文字の幅と行の高さによって、下の 1 文のことも見出しの行のこともある。
+  const topmostClass = await text.evaluate((element) => {
+    const { top } = element.getBoundingClientRect()
+    return [...element.children].find((child) => child.getBoundingClientRect().bottom > top)!.className
+  })
+  const topmost = text.locator(`.${topmostClass}`)
+  const readingAt = async (): Promise<number> => Math.round((await topmost.boundingBox())!.y - (await text.boundingBox())!.y)
   const readAt = await readingAt()
+
+  // 「通信中…」が表示されると案内の文が消える。案内の文の行が多い環境では、消える高さのほうが大きく、同じ位置まで
+  // 送れなくなる。その場合は末尾で止まり、読んでいた要素は下がる。末尾でない時は、同じ位置のままになる。
+  const expectReadingKept = async (): Promise<void> => {
+    expect(await scrollTopOf()).toBeGreaterThan(0)
+    const remaining = await text.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop)
+    if (remaining < 1) expect(await readingAt()).toBeGreaterThanOrEqual(readAt)
+    else expect(await readingAt()).toBe(readAt)
+  }
 
   await page.evaluate(() => window.deliver({ kind: '相手の繋がり', connected: false }))
   await expect(text).toBeFocused()
-  expect(await readingAt()).toBe(readAt)
+  await expectReadingKept()
 
   await panel.getByRole('button', { name: '捨てない（捨札に置かれる）', exact: true }).evaluate((element: HTMLElement) => element.click())
   await expect(text).toContainText('通信中')
   await expect(text).toBeFocused()
-  expect(await readingAt()).toBe(readAt)
+  await expectReadingKept()
 
   // 盤面を挟まずに次の選択を届ける。盤面が先に届く時は、その時点でパネルが外れる。
   await showLosingChoice(page, board, { sourceName: LONG_NAME, withBoard: false })
