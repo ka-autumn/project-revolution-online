@@ -445,7 +445,7 @@ body {
 
 /*
  * PC の操作パネルは、高さが足りない時、文の側だけを縮めて縦に送る。続きがある側の端には影を付ける。
- * 候補の並びと戻る側は縮めない。
+ * 候補の並びはボタン 1 つ分の高さまで縮んで縦に送り、戻る側は縮めない。
  */
 @media (min-width: 769px) {
   .choice__text {
@@ -465,7 +465,9 @@ body {
 
   .choice__text > * { flex: none; }
 
-  .choice__list, .choice__back { flex: none; }
+  .choice__list { flex: 1; min-height: 2.25rem; overflow-y: auto; }
+
+  .choice__back { flex: none; }
 
   @keyframes choice-text-more {
     0% {
