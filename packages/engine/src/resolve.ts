@@ -358,7 +358,7 @@ interface Outcome {
   readonly owner?: Player
   /** 動かす前にカードがあった場所（`log.ts` の `ゾーンへ置く`・`山札の1番上をゾーンへ置く`）。 */
   readonly from?: MovedFrom
-  /** 移動方向を「追加する」効果を作った後の、対象の移動方向（`log.ts` の `継続効果を作成する`）。 */
+  /** 移動方向を「追加する」効果を作成した後の、対象の移動方向（`log.ts` の `継続効果を作成する`）。 */
   readonly moveDirections?: readonly MoveDirection[]
   /**
    * 命令が自分でログを積んだ。`recorded` はこの命令の行を足さない。聞かずに済んだ、見せただけの
@@ -369,7 +369,7 @@ interface Outcome {
 }
 
 /**
- * 移動方向を「追加する」効果を作った後の、対象の移動方向。それ以外の命令と、対象がスクエアにいない
+ * 移動方向を「追加する」効果を作成した後の、対象の移動方向。それ以外の命令と、対象がスクエアにいない
  * 場合は何も持たない（ログは指定された方向のままになる）。
  */
 function moveDirectionsAfter(

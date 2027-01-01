@@ -732,11 +732,11 @@ describe('能力を与える作成された継続効果', () => {
   })
 
   // 与えられる種類は型で絞る。ここが通る間は、与えた能力が働かない事態は起きない。
-  it('与えられる能力は「夢」だけで、それ以外は型で弾かれる', () => {
+  it('与えられるのは「夢」「元気」・移動を妨げる能力・誘発型能力だけで、ほかのキーワード能力は型で弾かれる', () => {
     const attempt: Effect = function* (duel) {
       const [ally] = duel.allies()
       if (ally === undefined) return
-      // @ts-expect-error 「夢」以外は、与えても働かないので渡せない
+      // @ts-expect-error 与えられる種類に無い能力は、与えても働かないので渡せない
       yield* createContinuousEffect('ターンの終わりまで', granting(ally, guts))
     }
     expect(typeof attempt).toBe('function')

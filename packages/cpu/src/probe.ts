@@ -552,7 +552,7 @@ export function scoreInstructions(
           grants.push({ target: unit.id, ability: change.ability })
         } else if (!('preventsMove' in change.ability)) {
           // 移動を妨げる能力を与えることそのものは 0 点にする（ADR-0088）。与える相手が敵と味方の両方で、
-          // 得か損かは盤面によって変わる。
+          // 得か損かは盤面によって変化する。
           total += side * GRANT_POINTS
         }
         break

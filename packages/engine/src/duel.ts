@@ -451,7 +451,7 @@ export interface CreatedContinuousEffect {
   readonly createdIn: number
   /**
    * 継続効果が発生した順（総合ルール 第4部 第12章 5-4・5-5）。`DuelState.squarePlacements` の値と
-   * 比べる。解決が作った効果は必ず持つ。省けるのは、盤面を直接組み立てる場合のためで、その効果は
+   * 比べる。解決が作成した効果は必ず持つ。省けるのは、盤面を直接組み立てる場合のためで、その効果は
    * どの配置よりも前に発生したものとして扱う。
    */
   readonly occurredAt?: number
