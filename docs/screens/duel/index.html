@@ -2794,7 +2794,9 @@ body {
         <li class="log__item log__item--自分"><span class="log__whose">自分</span><span>見本・突撃兵はターンの終わりまで「このカードがバトルに勝った時、カードを1枚引く。」を得て、移動方向が↑になった</span></li>
         <!-- 継続効果を作成した行。「元気」、移動を妨げる能力、移動方向の追加（仕様書の「操作ログの効果の行」） -->
         <li class="log__item log__item--自分"><span class="log__whose">自分</span><span>見本・霧島透はターンの終わりまで「元気」を得た</span></li>
-        <li class="log__item log__item--自分"><span class="log__whose">自分</span><span>見本・メカナイトは次の相手のターンの終わりまで「このカードは中央のラインに移動できない。」を得た</span></li>
+        <li class="log__item log__item--自分"><span class="log__whose">自分</span><span>見本・メカナイトは相手のターンの終わりまで「このカードは中央のラインに移動できない。」を得た</span></li>
+        <!-- 支配者が相手の行は、期限を「こちらのターンの終わりまで」と言う。「」の中の能力の文は同じ -->
+        <li class="log__item log__item--相手"><span class="log__whose">相手</span><span>見本・もちぬいはこちらのターンの終わりまで「このカードは中央のラインに移動できない。」を得た</span></li>
         <li class="log__item log__item--自分"><span class="log__whose">自分</span><span>見本・霧島透はターンの終わりまで移動方向が↑↓←→になった</span></li>
         <li class="log__item log__item--自分"><span class="log__whose">自分</span><span>見本・霧島透はターンの終わりまでSP+1000</span></li>
         <li class="log__item log__item--自分"><span class="log__whose">自分</span><span>見本・パルフェ・若葉はターンの終わりまでBP+2000</span></li>
@@ -3360,8 +3362,8 @@ board.append(place(waiting('誘発した能力', [['自分', '見本・パルフ
 
 const rows = [
   { area: '敵エリア', squares: [[card('見本・メカナイト', '相手')], [], [card('見本・森の守護者', '相手', { freeze: true })]] },
-  { area: '中央エリア', squares: [[], [card('見本・メカナイト', '相手', { damage: 1000 }), card('見本・霧島透', '自分', { sp: 1500, move: ['上', '下', '左', '右'], granted: ['元気'], givenAbilities: [{ text: 'このカードは中央のラインに移動できない。', until: '次の相手のターンの終わりまで' }] })], []] },
-  { area: '味方エリア', squares: [[card('見本・パルフェ・若葉', '自分', { bp: 4000, sp: 1000, pickable: true })], [card('見本・突撃兵', '自分', { move: ['上'], givenAbilities: [{ text: 'このカードがバトルに勝った時、カードを1枚引く。', until: 'ターンの終わりまで' }] })], [card('見本・もちぬい', '自分', { pickable: true, freeze: true })]] },
+  { area: '中央エリア', squares: [[], [card('見本・メカナイト', '相手', { damage: 1000 }), card('見本・霧島透', '自分', { sp: 1500, move: ['上', '下', '左', '右'], granted: ['元気'], givenAbilities: [{ text: 'このカードは中央のラインに移動できない。', until: '相手のターンの終わりまで' }] })], []] },
+  { area: '味方エリア', squares: [[card('見本・パルフェ・若葉', '自分', { bp: 4000, sp: 1000, pickable: true })], [card('見本・突撃兵', '自分', { move: ['上'], givenAbilities: [{ text: 'このカードがバトルに勝った時、カードを1枚引く。', until: 'ターンの終わりまで' }] })], [card('見本・もちぬい', '自分', { pickable: true, freeze: true, givenAbilities: [{ text: 'このカードは中央のラインに移動できない。', until: 'こちらのターンの終わりまで' }] })]] },
 ]
 
 rows.forEach((row, r) => {
