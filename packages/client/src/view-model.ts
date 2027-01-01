@@ -1004,11 +1004,12 @@ function continuousDuration(duration: Duration, controller: Player, viewer: Play
 /**
  * 作成された誘発型能力の、いつ何をするかの文を、見る人に向けた言葉にする（ADR-0063・ADR-0065）。
  *
- * 能力の支配者が見る人自身なら、主語を書かず、支配者を「自分の」、その相手を「相手の」と言う。支配者が
- * 見る人の相手なら、行頭に主語「相手は、」を書き、支配者を「自身の」、見る人を「こちらの」と言う
- * （主語を書いた文の「自分の」「相手の」は、主語から見た言い方にも読めるため）。
+ * 能力の支配者が見る人自身なら、主語を書かず、支配者を「自分の」と言う。支配者が見る人の相手なら、
+ * 行頭に主語「相手は、」を書き、支配者を「自身の」と言う（主語を書いた文の「自分の」「相手の」は、
+ * 主語から見た言い方にも読めるため）。
  *
- * 期限を持つ能力は「〈期限〉、〈誘発イベント〉、〈何をするか〉」と言い、期限には「次の」を付けない。
+ * 期限を持つ能力は「〈期限〉、〈誘発イベント〉、〈何をするか〉」と言う。期限の言葉（誰のターンかを「相手の」
+ * 「こちらの」のどちらで言うかを含む）は、`durationForViewer` が持つ。
  * 誰のターンとも書かれていない「ターンの終わり」は「ターンの終わりに」。この画面が知らない種類（#285）は、
  * 読めなかったことを呼ぶ側に返す。`doing` は何をするかの文で、対象のカードがあれば、その名前を含む。
  */
@@ -1021,7 +1022,6 @@ export function createdAbilityText(
 ): string | undefined {
   const mine = controller === viewer
   const self = mine ? '自分' : '自身'
-  const other = mine ? '相手' : 'こちら'
 
   let when: string
   switch (trigger) {
@@ -1079,7 +1079,7 @@ export type GrantedKeyword = PlanKeyword | GrantableKeyword
 /**
  * 与えられたキーワード能力の、カードの詳細に追加する行の文（書かれたテキストと同じ文）。
  *
- * 与えられるのは「夢」と「元気」（エンジンの `GrantableAbility`）で、与えられる種類が増えたら、ここに文を追加する。
+ * 与えられるキーワード能力は「夢」と「元気」（エンジンの `GrantableKeyword`）で、種類が増えたら、ここに文を追加する。
  * 知らない種類は、キーワードの名前だけを返す。
  */
 export function grantedKeywordText(keyword: GrantedKeyword): string {
