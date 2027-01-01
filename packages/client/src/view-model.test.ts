@@ -554,7 +554,7 @@ describe('継続効果を適用した後のデータ', () => {
 
     // ADR-0065・ADR-0088。期限は、能力を与えた効果の支配者を、見る人（先攻）に合わせて言う。能力の文はそのままにする。
     it('与えられた能力の期限は、効果の支配者が見る人自身か相手かで言い方が違う', () => {
-      const text = 'このカードは敵エリアに移動できない。'
+      const text = 'このカードは中央のラインに移動できない。'
       const untilOf = (until: 'ターンの終わりまで' | '次の相手のターンの終わりまで', effectController?: '先攻' | '後攻') => {
         const ability = { text, until, ...(effectController === undefined ? {} : { effectController }) }
         const view = unitView(withEffective([{ ...base, grantedAbilities: [ability] }]))
@@ -1979,12 +1979,12 @@ describe('操作ログ', () => {
 
       // ADR-0065・ADR-0088。期限は、効果の支配者（ここでは先攻）を見る人に合わせて言う。「」の中はカードの文のまま。
       it('期限が次の相手のターンの終わりまでの行は、支配者には「相手の」、その相手には「こちらの」と言う', () => {
-        const prevents: LoggedContinuousChange = { kind: '移動を妨げる能力の付与', description: 'このカードは敵エリアに移動できない。' }
+        const prevents: LoggedContinuousChange = { kind: '移動を妨げる能力の付与', description: 'このカードは中央のラインに移動できない。' }
         const board = withLog(change('置いてある', prevents, '次の相手のターンの終わりまで'))
 
-        expect(texts(board)).toEqual(['テスト・置いてあるは相手のターンの終わりまで「このカードは敵エリアに移動できない。」を得た'])
+        expect(texts(board)).toEqual(['テスト・置いてあるは相手のターンの終わりまで「このカードは中央のラインに移動できない。」を得た'])
         expect(texts({ ...board, viewer: '後攻' })).toEqual([
-          'テスト・置いてあるはこちらのターンの終わりまで「このカードは敵エリアに移動できない。」を得た',
+          'テスト・置いてあるはこちらのターンの終わりまで「このカードは中央のラインに移動できない。」を得た',
         ])
       })
 
