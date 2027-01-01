@@ -26,10 +26,18 @@ import { unitsOnSquares } from './view.js'
 import { PLAYER_ZONES } from './zone.js'
 import type { PlayerZone } from './zone.js'
 
-/** 与えられた誘発型能力の、画面に見せる文と期限（`EffectiveUnitData.grantedAbilities`）。 */
+/**
+ * 与えられた、名前を持たない能力（誘発型能力と、移動を妨げる常在型能力）の、画面に見せる文と期限
+ * （`EffectiveUnitData.grantedAbilities`）。
+ */
 export interface GrantedAbilityText {
   readonly text: string
   readonly until?: Duration
+  /**
+   * その能力を与えた継続効果の支配者。画面が、期限が誰のターンかを見る人に合わせて言うために使う（ADR-0088）。
+   * 能力を持つユニットの支配者とは別の値になりうる。常在型能力が与えた分と、古いサーバのデータには無い。
+   */
+  readonly effectController?: Player
 }
 
 /**
@@ -60,8 +68,9 @@ export interface EffectiveUnitData {
    */
   readonly moveIcon?: readonly MoveDirection[]
   /**
-   * 継続効果が与えた誘発型能力の文と期限（ADR-0071）。与えられたユニットの分だけ含まれる。能力そのものは
-   * 関数で、通信に含まれないため、画面に見せる文だけを送る。常在型能力が与えた分は期限を持たない。
+   * 継続効果が与えた、名前を持たない能力の文と期限（ADR-0071・ADR-0088）。与えられたユニットの分だけ
+   * 含まれる。能力そのものは関数で、通信に含まれないため、画面に見せる文と期限、効果の支配者を送る。
+   * 常在型能力が与えた分は期限も支配者も持たない。
    */
   readonly grantedAbilities?: readonly GrantedAbilityText[]
   /**
@@ -698,8 +707,16 @@ function effectiveUnitData(state: DuelState): readonly EffectiveUnitData[] {
     const applied = data(unit.id, unit.card)
     const entries = granted(unit.id)
     // 名前を持たない能力（誘発型能力と、移動を妨げる常在型能力）は文で、キーワード能力は名前で送る。
-    const texts = entries.flatMap(({ ability, until }): GrantedAbilityText[] =>
-      'description' in ability ? [{ text: ability.description, ...(until === undefined ? {} : { until }) }] : [],
+    const texts = entries.flatMap(({ ability, until, effectController }): GrantedAbilityText[] =>
+      'description' in ability
+        ? [
+            {
+              text: ability.description,
+              ...(until === undefined ? {} : { until }),
+              ...(effectController === undefined ? {} : { effectController }),
+            },
+          ]
+        : [],
     )
     const keywords = [
       ...new Set(

@@ -9,6 +9,7 @@ import {
 import { MOVE_DIRECTIONS } from './board.js'
 import type { MoveDirection } from './board.js'
 import type { Attribute, Card } from './card.js'
+import type { Player } from './player.js'
 import type { CardId, DuelState } from './duel.js'
 import type { ContinuousChange, DuelView, Duration, GrantableAbility, MoveDirectionChangeMethod } from './effect.js'
 import { duelView, unitsOnSquares } from './view.js'
@@ -91,7 +92,7 @@ interface MoveDirectionChange {
  * 継続効果が変更した後の移動方向を取得するもの。渡された書かれた移動方向から始めて、発生した順に
  * 適用する（総合ルール 第4部 第12章 5-4）。変更を受けていなければ、渡された値そのものを返す。
  *
- * 集計元は 2 つある。解決が作った継続効果（発生するのは解決した時）と、移動方向を変更する常在型能力
+ * 集計元は 2 つある。解決が作成した継続効果（発生するのは解決した時）と、移動方向を変更する常在型能力
  * （発生するのは、能力を持つカードがスクエアに置かれた時、同 5-5）である。
  *
  * 移動方向の変更は支配者・テキスト・種別・属性のどの変更でもないので、一般的な継続効果として、
@@ -134,7 +135,7 @@ function moveDirectionsOn(
 }
 
 /**
- * 移動方向の変更を 1 つ適用した向き。追加しても何も加わらなければ、渡された値そのものを返す。
+ * 移動方向の変更を 1 つ適用した向き。追加しても何も追加されなければ、渡された値そのものを返す。
  * CPU の空回しも同じ結果を得るために使う。
  */
 export function changedMoveDirections(
@@ -183,6 +184,8 @@ export function grantedAbilitiesOn(state: DuelState): GrantedAbilities {
 export interface GrantedEntry {
   readonly ability: GrantableAbility
   readonly until?: Duration
+  /** その能力を与えた、作成された継続効果の支配者。常在型能力が与えた分には無い。 */
+  readonly effectController?: Player
 }
 
 /**
@@ -197,7 +200,7 @@ export function grantedEntriesOn(state: DuelState): (id: CardId) => readonly Gra
 
   for (const created of state.createdContinuousEffects) {
     if (created.change.kind !== '能力の付与') continue
-    add(created.target, { ability: created.change.ability, until: created.until })
+    add(created.target, { ability: created.change.ability, until: created.until, effectController: created.controller })
   }
 
   const written: UnitData = (_id, card) => card

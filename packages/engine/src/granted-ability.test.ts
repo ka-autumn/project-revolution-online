@@ -33,7 +33,7 @@ import type {
   UnitCard,
 } from './index.js'
 
-// 総合ルール 第4部 第12章 3・5-2 の(2)、第5部 第8章 1-2（ADR-0088）。与えられる能力の「元気」と、移動を妨げる
+// 総合ルール 第4部 第12章 3・5-2 の(2)、第5部 第8章 2（ADR-0088）。与えられる能力の「元気」と、移動を妨げる
 // 常在型能力。カードはすべてテスト用の架空のもの。
 
 const chooseFirst: Chooser = (candidates) => candidates[0]
@@ -188,9 +188,41 @@ describe('与えられた、移動を妨げる常在型能力', () => {
 
     expect(projected.grantedMovePreventers).toEqual([{ card: '味方', abilities: [stayOut] }])
     expect(projected.effective.find((each) => each.card === '味方')?.grantedAbilities).toEqual([
-      expect.objectContaining({ text: stayOut.description }),
+      { text: stayOut.description, until: 'ターンの終わりまで', effectController: '先攻' },
     ])
     expect(toWire(projected)).not.toHaveProperty('grantedMovePreventers')
+  })
+
+  // ADR-0088。画面が期限を見る人に合わせて言うので、能力を持つユニットの支配者ではなく、効果の支配者を送る。
+  it('視点のデータの支配者は、能力を与えた継続効果の支配者で、能力を持つユニットの支配者ではない', () => {
+    const grantToEnemies: Effect = function* (duel) {
+      yield* createContinuousEffect('次の相手のターンの終わりまで', ...duel.enemies().map((enemy) => granting(enemy, stayOut)))
+    }
+    const state = resolveEffect(putOnSquare(mainPhase(), centerSquare, unit('相手のユニット', plain, '後攻')), grantToEnemies, {
+      controller: '先攻',
+      via: VIA,
+      chooser: chooseFirst,
+    })
+
+    for (const viewer of PLAYERS) {
+      expect(perspectiveOf(state, viewer).effective.find((each) => each.card === '相手のユニット')?.grantedAbilities).toEqual([
+        { text: stayOut.description, until: '次の相手のターンの終わりまで', effectController: '先攻' },
+      ])
+    }
+  })
+
+  it('常在型能力が与えた分は、支配者も期限も持たない', () => {
+    const giver = defineUnit({
+      name: 'テスト・移動を妨げる能力を与えるユニット',
+      level: 1,
+      colors: ['赤'],
+      bp: 1000,
+      sp: 1000,
+      abilities: [abilityGranting((duel) => duel.allies().map((ally) => granting(ally, stayOut)))],
+    })
+    const state = putOnSquare(mainPhase(), otherSquare, unit('与える', giver))
+
+    expect(perspectiveOf(state, '先攻').effective.find((each) => each.card === '与える')?.grantedAbilities).toEqual([{ text: stayOut.description }])
   })
 })
 
