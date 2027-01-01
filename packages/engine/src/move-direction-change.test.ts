@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 // 手札やエネルギーゾーンを組み立てるためだけに `putInZone` を使う。engine の中からゾーンを
 // 差し替えるための関数であり、公開する API ではない（`move.test.ts` と同じ）。
-import { moveToZoneWithoutTriggers, putInZone } from './duel.js'
+import { moveToSquare, moveToZoneWithoutTriggers, putInZone, swapOnSquares } from './duel.js'
 import { continuousData } from './continuous.js'
 import {
   PLAYERS,
@@ -321,7 +321,7 @@ describe('常在型能力による移動方向の変更', () => {
   })
 
   // 同 第12章 5-5: 常在型能力の効果は、必要なゾーンに置かれた時に発生する。
-  it('置き換える効果より先に置かれていれば置き換えた向きだけに、後から置かれれば追加も加わる', () => {
+  it('置き換える効果より先に置かれていれば置き換えた向きだけに、後から置かれれば追加も適用される', () => {
     const placedFirst = resolved(putOnSquare(centerAlly(), leftSquare, unit('与える', downGiver)), allAlliesMoveTo('右'))
     const placedLater = putOnSquare(resolved(centerAlly(), allAlliesMoveTo('右')), leftSquare, unit('与える', downGiver))
 
@@ -338,13 +338,31 @@ describe('常在型能力による移動方向の変更', () => {
   })
 })
 
+// 総合ルール 第4部 第12章 5-5。常在型能力の効果が発生した順は、能力を持つカードがスクエアに置かれた順である。
 describe('スクエアに置かれた順番', () => {
-  it('置くたびに増え、同じカードは置き直すまで変化せず、離れると取り除かれる', () => {
-    const first = putOnSquare(mainPhase(), homeSquare, unit('先', threeWay))
-    const second = putOnSquare(first, leftSquare, unit('後', threeWay))
-    const order = (state: DuelState, id: CardId) => state.squarePlacements.find((each) => each.card === id)?.occurredAt
+  /** 下を追加する能力を持つユニットを置いた後に、移動方向を右に置き換えた盤面。味方が移動できるのは右だけになる。 */
+  const replacedAfterGiver = () => resolved(putOnSquare(centerAlly(), leftSquare, unit('与える', downGiver)), allAlliesMoveTo('右'))
+  const placement = { controller: '先攻', orientation: 'リリース' } as const
 
-    expect(order(second, '先')).toBeLessThan(order(second, '後') as number)
-    expect(order(moveToZoneWithoutTriggers(second, '先', '捨札'), '先')).toBeUndefined()
+  it('能力を持つユニットを別のスクエアへ動かしても、発生した順は変化しない', () => {
+    const moved = moveToSquare(replacedAfterGiver(), '与える', homeSquare, placement)
+
+    expect(cardsOn(moved, homeSquare).map((card) => card.id)).toEqual(['与える'])
+    expect(movesOf(moved, '味方')).toEqual(['右'])
+  })
+
+  it('能力を持つユニットを別のユニットと入れ替えても、発生した順は変化しない', () => {
+    const swapped = swapOnSquares(replacedAfterGiver(), '与える', '味方')
+
+    expect(cardsOn(swapped, forwardSquare).map((card) => card.id)).toEqual(['与える'])
+    expect(movesOf(swapped, '味方')).toEqual(['右'])
+  })
+
+  it('能力を持つユニットが手札へ戻って置き直されると、置き換えより後に適用される', () => {
+    const returned = moveToZoneWithoutTriggers(replacedAfterGiver(), '与える', '手札')
+    const replaced = moveToSquare(returned, '与える', leftSquare, placement)
+
+    expect(movesOf(returned, '味方')).toEqual(['右'])
+    expect(movesOf(replaced, '味方')).toEqual(['下', '右'])
   })
 })
