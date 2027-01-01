@@ -98,15 +98,18 @@ export interface ModifiedData {
    * 画面は、書かれた `moveIcon` ではなくこちらを優先して表示する（`appliedMoveIconOf`）。
    */
   readonly moveIcon: readonly MoveDirection[] | undefined
-  /** 継続効果が与えた誘発型能力の、表示のための文と期限（ADR-0071）。与えられていなければ空。 */
+  /** 継続効果が与えた、名前を持たない能力の、表示のための文と期限（ADR-0071・ADR-0088）。与えられていなければ空。 */
   readonly grantedAbilities: readonly GrantedAbilityView[]
 }
 
-/** 与えられた誘発型能力 1 つ。カードの詳細の「与えられた能力」の枠の 1 行になる。 */
+/**
+ * 与えられた、名前を持たない能力（誘発型能力と、移動を妨げる常在型能力）1 つ。カードの詳細の
+ * 「与えられた能力」の枠の 1 行になる。
+ */
 export interface GrantedAbilityView {
   readonly text: string
-  /** 「ターンの終わりまで」など。常在型能力が与えた分は期限を持たない。 */
-  readonly until: Duration | undefined
+  /** 見る人に向けた期限の言葉（`durationForViewer`）。常在型能力が与えた分は期限を持たない。 */
+  readonly until: string | undefined
 }
 
 /**
@@ -921,6 +924,7 @@ export function faceFieldsOf(face: WireCardFace): FaceFields {
  */
 function modifiedDataOf(
   instance: WireCardInstance,
+  viewer: Player,
   effective: readonly EffectiveUnitData[],
 ): ModifiedData | undefined {
   const applied = effective.find((each) => each.card === instance.id)
@@ -938,7 +942,7 @@ function modifiedDataOf(
   const addedAttributes = [...new Set(applied.attributes)].filter(
     (attribute) => !face.attributes.includes(attribute),
   )
-  // 移動方向と与えられた誘発型能力は、後から追加した項目なので、古いサーバのデータには無い。無ければ変更が無いものとして扱う。
+  // 移動方向と与えられた能力は、後から追加した項目なので、古いサーバのデータには無い。無ければ変更が無いものとして扱う。
   // 書かれたムーブアイコンと同じ向きへの置き換えは、変更が無いものとして扱う（ＢＰ・ＳＰと同じく、値で比較する）。
   const moveIcon =
     face.type === 'ユニット' &&
@@ -946,7 +950,11 @@ function modifiedDataOf(
     (applied.moveIcon.length !== face.moveIcon.length || applied.moveIcon.some((direction) => !face.moveIcon.includes(direction)))
       ? applied.moveIcon
       : undefined
-  const grantedAbilities = (applied.grantedAbilities ?? []).map((each) => ({ text: each.text, until: each.until }))
+  // 効果の支配者は後から追加した項目で、古いサーバのデータには無い。無ければ、期限を元の文のまま表示する。
+  const grantedAbilities = (applied.grantedAbilities ?? []).map(({ text, until, effectController }) => ({
+    text,
+    until: until === undefined || effectController === undefined ? until : (durationForViewer(until, effectController === viewer) ?? until),
+  }))
   if (
     bp === undefined &&
     sp === undefined &&
@@ -969,6 +977,28 @@ function modifiedDataOf(
 function effectiveKeywordsOf(board: WirePerspective): readonly EffectiveKeywords[] {
   const sent: readonly EffectiveKeywords[] | undefined = board.effectiveKeywords
   return sent ?? []
+}
+
+/**
+ * 期限を、見る人に向けた言葉にする（ADR-0065・ADR-0088）。`mine` は、効果の支配者が見る人自身か。
+ * 期限には「次の」を付けず、誰のターンかだけを言う。この画面が知らない値（#285）は `undefined` を返し、
+ * どう扱うかは呼ぶ側が決定する。支配者の相手のターンに作成された効果の言い方は、決定していない。
+ */
+function durationForViewer(duration: Duration, mine: boolean): string | undefined {
+  switch (duration) {
+    case 'ターンの終わりまで':
+      return 'ターンの終わりまで'
+    case '次の相手のターンの終わりまで':
+      return mine ? '相手のターンの終わりまで' : 'こちらのターンの終わりまで'
+    default:
+      duration satisfies never
+      return undefined
+  }
+}
+
+/** 操作ログと演出の帯の、継続効果の期限の言葉。この画面が知らない値は、届いた文のまま表示する。 */
+function continuousDuration(duration: Duration, controller: Player, viewer: Player): string {
+  return durationForViewer(duration, controller === viewer) ?? duration
 }
 
 /**
@@ -1011,17 +1041,9 @@ export function createdAbilityText(
 
   let until = ''
   if (duration !== undefined) {
-    switch (duration) {
-      case 'ターンの終わりまで':
-        until = 'ターンの終わりまで、'
-        break
-      case '次の相手のターンの終わりまで':
-        until = `${other}のターンの終わりまで、`
-        break
-      default:
-        duration satisfies never
-        return undefined
-    }
+    const phrase = durationForViewer(duration, mine)
+    if (phrase === undefined) return undefined
+    until = `${phrase}、`
   }
 
   return `${mine ? '' : '相手は、'}${until}${when}、${doing}`
@@ -1078,7 +1100,7 @@ function faceUpView(
   effectiveKeywords: readonly EffectiveKeywords[] = [],
   pending: ReadonlyMap<CardId, readonly PendingAbilityView[]> = new Map(),
 ): CardView {
-  const modified = modifiedDataOf(instance, effective)
+  const modified = modifiedDataOf(instance, viewer, effective)
   const face = instance.card
   // 与えられた能力を含めた並びで、書かれたキーワード能力と同じアイコンを表示する（ADR-0027）。与えられた分には宝石を付けて見分ける（ADR-0073）。
   const applied = effectiveKeywords.find((each) => each.card === instance.id)
@@ -2254,7 +2276,10 @@ function instructionLine(
     // `BP` で書く（符号を添える。負の時は `-`）。
     case '継続効果を作成する': {
       const change = merged === undefined ? continuousChangeLabel(instruction.change) : mergedContinuousLabel(merged)
-      return change === undefined ? undefined : about(named(instruction.card), 'は', `${instruction.duration}${change}`)
+      if (change === undefined) return undefined
+
+      const until = continuousDuration(instruction.duration, controller, board.viewer)
+      return about(named(instruction.card), 'は', `${until}${change}`)
     }
     case 'プランを裏返す':
       return `${whose(instruction.player)}のプランを裏返した`
@@ -2699,13 +2724,13 @@ function groupedBands(
     if (members.length >= 2 || (head === 1 && members.length === 1 && key !== undefined)) {
       const own = ownOf(first!)!
       const cards = members.map(targetOf) as CardId[]
-      const text = onEnergy(first!) ? groupedEnergyText(board, own.instruction, own.controller, cards.length) : groupedText(board, own.instruction, cards, area, own.unitsOnSquares)
+      const text = onEnergy(first!) ? groupedEnergyText(board, own.instruction, own.controller, cards.length) : groupedText(board, own.instruction, own.controller, cards, area, own.unitsOnSquares)
       bands.push({ text, events: lines.slice(at, until).flatMap(({ events }) => events) })
       at = until
       continue
     }
     const next = lines[at + 1]
-    const statPair = next === undefined ? undefined : pairedStatText(board, ownOf(line)?.instruction, ownOf(next)?.instruction, ownCountOf(line) === 1 && ownCountOf(next) === 1)
+    const statPair = next === undefined ? undefined : pairedStatText(board, ownOf(line), ownOf(next)?.instruction, ownCountOf(line) === 1 && ownCountOf(next) === 1)
     if (statPair !== undefined && next !== undefined) {
       bands.push({ text: statPair, events: [...line.events, ...next.events] })
       at += 2
@@ -2750,6 +2775,7 @@ function groupSubject(
 function groupedText(
   board: WirePerspective,
   instruction: LoggedInstruction,
+  controller: Player,
   cards: readonly CardId[],
   area: SquareIndex | undefined,
   unitsOnSquares: Readonly<Record<Player, number>> | undefined,
@@ -2763,7 +2789,7 @@ function groupedText(
     case '向きを変える':
       return `${subject}を${instruction.orientation}`
     case '継続効果を作成する':
-      return `${subject}は${instruction.duration}${continuousChangeLabel(instruction.change) ?? ''}`
+      return `${subject}は${continuousDuration(instruction.duration, controller, board.viewer)}${continuousChangeLabel(instruction.change) ?? ''}`
     default:
       return subject
   }
@@ -2787,14 +2813,21 @@ function groupedEnergyText(board: WirePerspective, instruction: LoggedInstructio
 }
 
 /** 同じユニットの BP と SP が、同じ期限で続けて変化した時の 1 本の帯。当たらなければ `undefined`。 */
-function pairedStatText(board: WirePerspective, first: LoggedInstruction | undefined, second: LoggedInstruction | undefined, single: boolean): string | undefined {
-  if (!single || first?.kind !== '継続効果を作成する' || second?.kind !== '継続効果を作成する') return undefined
+function pairedStatText(
+  board: WirePerspective,
+  firstLine: { readonly instruction: LoggedInstruction; readonly controller: Player } | undefined,
+  second: LoggedInstruction | undefined,
+  single: boolean,
+): string | undefined {
+  const first = firstLine?.instruction
+  if (!single || firstLine === undefined || first?.kind !== '継続効果を作成する' || second?.kind !== '継続効果を作成する') return undefined
   if (first.card === undefined || first.card !== second.card || first.duration !== second.duration) return undefined
   const kinds = [first.change.kind, second.change.kind]
   if (!kinds.includes('ＢＰの変更') || !kinds.includes('ＳＰの変更')) return undefined
   const name = namesIn(board).get(first.card)
   const [a, b] = [continuousChangeLabel(first.change), continuousChangeLabel(second.change)]
-  return name === undefined || a === undefined || b === undefined ? undefined : `${name}は${first.duration}${a}、${b}`
+  if (name === undefined || a === undefined || b === undefined) return undefined
+  return `${name}は${continuousDuration(first.duration, firstLine.controller, board.viewer)}${a}、${b}`
 }
 
 /**

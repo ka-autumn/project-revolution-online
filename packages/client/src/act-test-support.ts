@@ -1,4 +1,4 @@
-import type { BattleStep, CardId, LoggedInstruction, Player, Square, SquareIndex, TrackingId, WireCardInstance, WireDuelEvent, WireEventBreak, WireLoggedEvent, WirePerspective, WireVisibleCard } from '@revolution/engine'
+import type { BattleStep, CardId, Duration, LoggedInstruction, Player, Square, SquareIndex, TrackingId, WireCardInstance, WireDuelEvent, WireEventBreak, WireLoggedEvent, WirePerspective, WireVisibleCard } from '@revolution/engine'
 
 import type { BoardArrival } from './animation-clock.js'
 
@@ -266,14 +266,21 @@ export function playerDamaged(board: WirePerspective, controller: Player, player
   return { ...instructed(board, controller, { kind: 'プレイヤーにダメージを与える', player, amount }), damage: { ...board.damage, [player]: board.damage[player] + amount } }
 }
 
-/** 効果が、ユニット `card` の BP か SP を、ターンの終わりまで `amount` 変更した盤面（総合ルール 第4部 第12章）。 */
-export function statChanged(board: WirePerspective, controller: Player, card: CardId, part: 'bp' | 'sp', amount: number): WirePerspective {
+/** 効果が、ユニット `card` の BP か SP を、`duration` の間 `amount` 変更した盤面（総合ルール 第4部 第12章）。 */
+export function statChanged(
+  board: WirePerspective,
+  controller: Player,
+  card: CardId,
+  part: 'bp' | 'sp',
+  amount: number,
+  duration: Duration = 'ターンの終わりまで',
+): WirePerspective {
   const unit = board.squares.flat().find(({ id }) => id === card)!
   const face = unit.card.type === 'ユニット' ? unit.card : { bp: 0, sp: 0 }
   const current = board.effective.find((each) => each.card === card) ?? { card, bp: face.bp, sp: face.sp, attributes: [] }
   const applied = { ...current, [part]: current[part] + amount }
   return {
-    ...instructed(board, controller, { kind: '継続効果を作成する', card, duration: 'ターンの終わりまで', change: { kind: part === 'bp' ? 'ＢＰの変更' : 'ＳＰの変更', amount } }),
+    ...instructed(board, controller, { kind: '継続効果を作成する', card, duration, change: { kind: part === 'bp' ? 'ＢＰの変更' : 'ＳＰの変更', amount } }),
     effective: [...board.effective.filter((each) => each.card !== card), applied],
   }
 }
