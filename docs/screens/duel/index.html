@@ -2792,6 +2792,12 @@ body {
         <li class="log__item log__item--相手"><span class="log__whose">相手</span><span>見本・森の守護者を選択した</span></li>
         <li class="log__item log__item--自分"><span class="log__whose">自分</span><span>選択しなかった</span></li>
         <li class="log__item log__item--自分"><span class="log__whose">自分</span><span>見本・突撃兵はターンの終わりまで「このカードがバトルに勝った時、カードを1枚引く。」を得て、移動方向が↑になった</span></li>
+        <!-- 継続効果を作成した行。「元気」、移動を妨げる能力、移動方向の追加（仕様書の「操作ログの効果の行」） -->
+        <li class="log__item log__item--自分"><span class="log__whose">自分</span><span>見本・霧島透はターンの終わりまで「元気」を得た</span></li>
+        <li class="log__item log__item--自分"><span class="log__whose">自分</span><span>見本・メカナイトは相手のターンの終わりまで「このカードは中央のラインに移動できない。」を得た</span></li>
+        <!-- 支配者が相手の行は、期限を「こちらのターンの終わりまで」と言う。「」の中の能力の文は同じ -->
+        <li class="log__item log__item--相手"><span class="log__whose">相手</span><span>見本・もちぬいはこちらのターンの終わりまで「このカードは中央のラインに移動できない。」を得た</span></li>
+        <li class="log__item log__item--自分"><span class="log__whose">自分</span><span>見本・霧島透はターンの終わりまで移動方向が↑↓←→になった</span></li>
         <li class="log__item log__item--自分"><span class="log__whose">自分</span><span>見本・霧島透はターンの終わりまでSP+1000</span></li>
         <li class="log__item log__item--自分"><span class="log__whose">自分</span><span>見本・パルフェ・若葉はターンの終わりまでBP+2000</span></li>
         <li class="log__item log__item--相手"><span class="log__whose">相手</span><span>見本・パルフェ・若葉に2000ダメージ</span></li>
@@ -2930,7 +2936,7 @@ function cardTextParagraph(line) {
   return paragraph
 }
 // 与えられた能力の行（カードの詳細）。書かれたテキストの末尾に追加する。先頭の「＋」の色は、アイコンの宝石の色と合わせる
-const GRANTED_TEXT = { 夢: '夢（プランゾーンからプレイできる）' }
+const GRANTED_TEXT = { 夢: '夢（プランゾーンからプレイできる）', 元気: '元気（元気がない敵に先にダメージを与える）' }
 function grantedLine(keyword) {
   return `<p class="card__granted"><svg class="card__granted-mark" viewBox="-0.7 -0.7 11.4 11.4" aria-hidden="true"><path d="M3.6 0.6h2.8v3h3v2.8h-3v3H3.6v-3h-3V3.6h3z"/></svg><span class="card__granted-reading">与えられた能力: </span>${GRANTED_TEXT[keyword] ?? keyword}</p>`
 }
@@ -3111,7 +3117,7 @@ function faceHtml(name, opts = {}) {
     <div class="card__face">${top}
       <div class="card__bottom">
         <div class="card__title">${stars}<span class="card__name">${name}</span>${keywordIcons(c.keywords, c.granted)}</div>
-        <div class="card__text"><div class="card__lines">${c.text.map((l) => cardTextParagraph(l).outerHTML).join('')}${(c.granted ?? []).map(grantedLine).join('')}</div>${icons}</div>
+        <div class="card__text"><div class="card__lines">${c.text.map((l) => cardTextParagraph(l).outerHTML).join('')}${(opts.granted ?? c.granted ?? []).map(grantedLine).join('')}</div>${icons}</div>
         ${c.traits ? `<span class="card__traits">${c.traits}</span>` : ''}
         <div class="card__stats">${unit ? stat('bp', c.bp, opts.bp) : ''}<span class="block-logos">${logo}</span>${unit ? stat('sp', c.sp, opts.sp) : ''}</div>
       </div>
@@ -3141,7 +3147,9 @@ function card(name, whose, opts = {}) {
   if (opts.sp !== undefined) node.dataset.sp = opts.sp
   if (opts.damage) node.dataset.damage = opts.damage
   if (opts.move) node.dataset.move = opts.move.join(',')
-  if (opts.givenTriggers) node.dataset.givenTriggers = JSON.stringify(opts.givenTriggers)
+  if (opts.givenAbilities) node.dataset.givenAbilities = JSON.stringify(opts.givenAbilities)
+  // スクエアのユニットが与えられたキーワード能力（カードの詳細の「＋」の行になる）
+  if (opts.granted) node.dataset.granted = opts.granted.join(',')
   if (opts.pickable) node.classList.add('mock-pickable')
   node.tabIndex = 0
   node.setAttribute('aria-label', `${whose}の${name}`)
@@ -3354,8 +3362,8 @@ board.append(place(waiting('誘発した能力', [['自分', '見本・パルフ
 
 const rows = [
   { area: '敵エリア', squares: [[card('見本・メカナイト', '相手')], [], [card('見本・森の守護者', '相手', { freeze: true })]] },
-  { area: '中央エリア', squares: [[], [card('見本・メカナイト', '相手', { damage: 1000 }), card('見本・霧島透', '自分', { sp: 1500 })], []] },
-  { area: '味方エリア', squares: [[card('見本・パルフェ・若葉', '自分', { bp: 4000, sp: 1000, pickable: true })], [card('見本・突撃兵', '自分', { move: ['上'], givenTriggers: [{ text: 'このカードがバトルに勝った時、カードを1枚引く。', until: 'ターンの終わりまで' }] })], [card('見本・もちぬい', '自分', { pickable: true, freeze: true })]] },
+  { area: '中央エリア', squares: [[], [card('見本・メカナイト', '相手', { damage: 1000 }), card('見本・霧島透', '自分', { sp: 1500, move: ['上', '下', '左', '右'], granted: ['元気'], givenAbilities: [{ text: 'このカードは中央のラインに移動できない。', until: '相手のターンの終わりまで' }] })], []] },
+  { area: '味方エリア', squares: [[card('見本・パルフェ・若葉', '自分', { bp: 4000, sp: 1000, pickable: true })], [card('見本・突撃兵', '自分', { move: ['上'], givenAbilities: [{ text: 'このカードがバトルに勝った時、カードを1枚引く。', until: 'ターンの終わりまで' }] })], [card('見本・もちぬい', '自分', { pickable: true, freeze: true, givenAbilities: [{ text: 'このカードは中央のラインに移動できない。', until: 'こちらのターンの終わりまで' }] })]] },
 ]
 
 rows.forEach((row, r) => {
@@ -3584,7 +3592,7 @@ function detailParts(node) {
   const big = document.createElement('div')
   const pending = pendingOf(node)
   big.className = `card card--拡大 card--${node.dataset.whose} card--色-${c.color}${c.note ? ' card--注記つき' : ''}${pending.length ? ' card--誘発待ちつき' : ''}`
-  big.innerHTML = faceHtml(name, { text: true, bp: node.dataset.bp, sp: node.dataset.sp, damage: node.dataset.damage, move: node.dataset.move ? node.dataset.move.split(',') : undefined })
+  big.innerHTML = faceHtml(name, { text: true, bp: node.dataset.bp, sp: node.dataset.sp, damage: node.dataset.damage, move: node.dataset.move ? node.dataset.move.split(',') : undefined, granted: node.dataset.granted?.split(',') })
   const notes = [`${node.dataset.whose}のカード`]
   if (node.dataset.freeze) notes.push('フリーズ')
   if (node.dataset.bp && Number(node.dataset.bp) !== c.bp) notes.push(`BP ${c.bp}→${node.dataset.bp}`)
@@ -3632,11 +3640,12 @@ function phoneDetailParts(node) {
   add('作品名', '見本作品Ａ')
   add('ブロック', '旧見本書房')
   info.append(rows)
-  if (c.text.length > 0 || c.granted?.length) {
+  const granted = node.dataset.granted?.split(',') ?? c.granted ?? []
+  if (c.text.length > 0 || granted.length) {
     const text = document.createElement('div')
     text.className = 'detail__text'
     for (const line of c.text) text.append(cardTextParagraph(line))
-    for (const keyword of c.granted ?? []) text.insertAdjacentHTML('beforeend', grantedLine(keyword))
+    for (const keyword of granted) text.insertAdjacentHTML('beforeend', grantedLine(keyword))
     info.append(text)
   }
   if (c.note) info.append(operationalNote(c.note))
@@ -3650,9 +3659,10 @@ function phoneDetailParts(node) {
   info.append(Object.assign(document.createElement('p'), { className: 'detail__note', textContent: notes.join('／') }))
   return [big, info]
 }
-// 継続効果が与えた誘発型能力の枠（ADR-0071）。能力 1 つにつき 1 行で、文と期限を並べる。常在型能力が与えた分は期限を持たない
+// 継続効果が与えた、名前を持たない能力（誘発型能力と移動を妨げる能力）の枠（ADR-0071・ADR-0088）。能力 1 つにつき 1 行で、文と期限を並べる。
+// 常在型能力が与えた分は期限を持たない
 function givenOf(node) {
-  return node.dataset.givenTriggers ? JSON.parse(node.dataset.givenTriggers) : []
+  return node.dataset.givenAbilities ? JSON.parse(node.dataset.givenAbilities) : []
 }
 function givenBox(entries) {
   const box = Object.assign(document.createElement('div'), { className: 'detail__granted' })

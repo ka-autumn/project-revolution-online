@@ -1,8 +1,17 @@
-import { abilityGrantingAbilitiesOf, attributeAddingAbilitiesOf, modifyingAbilitiesOf, bpOf, spOf } from './card.js'
+import {
+  abilityGrantingAbilitiesOf,
+  attributeAddingAbilitiesOf,
+  modifyingAbilitiesOf,
+  moveDirectionChangingAbilitiesOf,
+  bpOf,
+  spOf,
+} from './card.js'
+import { MOVE_DIRECTIONS } from './board.js'
 import type { MoveDirection } from './board.js'
 import type { Attribute, Card } from './card.js'
+import type { Player } from './player.js'
 import type { CardId, DuelState } from './duel.js'
-import type { ContinuousChange, DuelView, Duration, GrantableAbility } from './effect.js'
+import type { ContinuousChange, DuelView, Duration, GrantableAbility, MoveDirectionChangeMethod } from './effect.js'
 import { duelView, unitsOnSquares } from './view.js'
 import type { UnitData } from './view.js'
 
@@ -40,8 +49,9 @@ export function continuousData(state: DuelState): UnitData {
   const granted = grantedAbilitiesOn(state)
   const text = textApplied(granted)
   const added = attributesAddedOn(state, text)
-  const modified = modifiedBy(state, applying(added, text))
-  const directionsOf = moveDirectionsOn(state)
+  const attributed = applying(added, text)
+  const modified = modifiedBy(state, attributed)
+  const directionsOf = moveDirectionsOn(state, attributed)
   const bpModifier = modified.bp
   const spModifier = modified.sp
 
@@ -71,35 +81,78 @@ export function continuousData(state: DuelState): UnitData {
   }
 }
 
+/** 移動方向の変更 1 つと、その発生した順（`DuelState.squarePlacements` と比べる値）。 */
+interface MoveDirectionChange {
+  readonly method: MoveDirectionChangeMethod
+  readonly directions: readonly MoveDirection[]
+  readonly occurredAt: number
+}
+
 /**
- * 作成された継続効果が変更した後の移動方向を取得するもの。渡された書かれた移動方向から始めて、
- * 発生した順に適用する（総合ルール 第4部 第12章 5-4）。変更を受けていなければ、渡された値
- * そのものを返す。
+ * 継続効果が変更した後の移動方向を取得するもの。渡された書かれた移動方向から始めて、発生した順に
+ * 適用する（総合ルール 第4部 第12章 5-4）。変更を受けていなければ、渡された値そのものを返す。
+ *
+ * 集計元は 2 つある。解決が作成した継続効果（発生するのは解決した時）と、移動方向を変更する常在型能力
+ * （発生するのは、能力を持つカードがスクエアに置かれた時、同 5-5）である。
  *
  * 移動方向の変更は支配者・テキスト・種別・属性のどの変更でもないので、一般的な継続効果として、
- * 属性の変更より後、ＢＰ・ＳＰの変更より前に適用する（同 5-2 の(4)）。常在型能力が移動方向を
- * 変更する形は、そのテキストを実装する時に追加する（ADR-0071）。
+ * 属性の変更より後、ＢＰ・ＳＰの変更より前に適用する（同 5-2 の(4)）。常在型能力に見せるのは、
+ * 属性の変更まで適用した盤面である。
  */
 function moveDirectionsOn(
   state: DuelState,
+  data: UnitData,
 ): (id: CardId, written: readonly MoveDirection[]) => readonly MoveDirection[] {
-  const changes = new Map<CardId, Extract<ContinuousChange, { readonly kind: '移動方向の変更' }>[]>()
+  const changes = new Map<CardId, MoveDirectionChange[]>()
+  const add = (target: CardId, change: MoveDirectionChange): void => {
+    if (!onSquare(state, target)) return
+    changes.set(target, [...(changes.get(target) ?? []), change])
+  }
+
   for (const created of state.createdContinuousEffects) {
     if (created.change.kind !== '移動方向の変更') continue
-    if (!onSquare(state, created.target)) continue
-    changes.set(created.target, [...(changes.get(created.target) ?? []), created.change])
+    const { method, directions } = created.change
+    add(created.target, { method, directions, occurredAt: created.occurredAt ?? 0 })
   }
+
+  const placedAt = new Map(state.squarePlacements.map((placement) => [placement.card, placement.occurredAt]))
+  for (const { source, modifier } of gather(state, data, moveDirectionChangingAbilitiesOf, (ability, duel, source) =>
+    ability.moveDirectionsChanged(duel).map((modifier) => ({ source, modifier })),
+  )) {
+    add(modifier.target, {
+      method: modifier.method,
+      directions: modifier.directions,
+      occurredAt: placedAt.get(source) ?? 0,
+    })
+  }
+
   if (changes.size === 0) return (_id, written) => written
 
   return (id, written) =>
-    (changes.get(id) ?? []).reduce<readonly MoveDirection[]>((current, change) => {
-      switch (change.method) {
-        case '置き換える':
-          return change.directions
-        default:
-          return change.method satisfies never
-      }
-    }, written)
+    [...(changes.get(id) ?? [])]
+      .sort((first, second) => first.occurredAt - second.occurredAt)
+      .reduce<readonly MoveDirection[]>((current, change) => changedMoveDirections(current, change), written)
+}
+
+/**
+ * 移動方向の変更を 1 つ適用した向き。追加しても何も追加されなければ、渡された値そのものを返す。
+ * CPU の空回しも同じ結果を得るために使う。
+ */
+export function changedMoveDirections(
+  current: readonly MoveDirection[],
+  change: Pick<MoveDirectionChange, 'method' | 'directions'>,
+): readonly MoveDirection[] {
+  switch (change.method) {
+    case '置き換える':
+      return change.directions
+    case '追加する': {
+      if (change.directions.every((direction) => current.includes(direction))) return current
+      // 追加した後の向きは、盤面が持つ向きの並び（`MOVE_DIRECTIONS`）の順にそろえる。
+      return MOVE_DIRECTIONS.filter((each) => current.includes(each) || change.directions.includes(each))
+    }
+    default:
+      return change.method satisfies never
+  }
 }
 
 /**
@@ -131,6 +184,8 @@ export function grantedAbilitiesOn(state: DuelState): GrantedAbilities {
 export interface GrantedEntry {
   readonly ability: GrantableAbility
   readonly until?: Duration
+  /** その能力を与えた、作成された継続効果の支配者。常在型能力が与えた分には無い。 */
+  readonly effectController?: Player
 }
 
 /**
@@ -145,7 +200,7 @@ export function grantedEntriesOn(state: DuelState): (id: CardId) => readonly Gra
 
   for (const created of state.createdContinuousEffects) {
     if (created.change.kind !== '能力の付与') continue
-    add(created.target, { ability: created.change.ability, until: created.until })
+    add(created.target, { ability: created.change.ability, until: created.until, effectController: created.controller })
   }
 
   const written: UnitData = (_id, card) => card
@@ -328,9 +383,10 @@ function applying(added: AddedAttributes, text: UnitData): UnitData {
  * 働く常在型能力を持つようになった時に、そのゾーンを見に来る。
  *
  * 能力そのものはカードに書かれているものから取得する（`abilitiesOf`）。能力を与える効果（同 第12章
- * 5-2 の(2)）が与えるのは「夢」と誘発型能力（ADR-0071）である。「夢」はＢＰの変更も誘発も起動も生まず、
- * 誘発型能力は `triggeredBy`（`trigger.ts`）が、与えられた分を含めて取得する。このため、常在型能力の
- * 集計は、書かれた能力のままでよい。与えられた能力はビューの `card.abilities` に含まれる形で表し
+ * 5-2 の(2)）が与えるのは「夢」「元気」、移動を妨げる常在型能力、誘発型能力（ADR-0071）である。「夢」と
+ * 「元気」はＢＰの変更も誘発も起動も生まず、移動を妨げる能力は移動の判定（`move.ts`）が、誘発型能力は
+ * `triggeredBy`（`trigger.ts`）が、与えられた分を含めて取得する。このため、この関数の集計は、書かれた
+ * 能力のままでよい。与えられた能力はビューの `card.abilities` に含まれる形で表し
  * （`effect.ts` の `DuelView.hasKeyword`）、尋ねる側はビューから取得する。起動型・ＢＰを変更する常在型の
  * 能力を与える時は、ここも与えられた分から取得するように切り替えてから、渡せる種類
  * （`GrantableAbility`）に追加する。
@@ -342,7 +398,7 @@ function gather<A, T>(
   state: DuelState,
   data: UnitData,
   abilitiesOf: (card: Card) => readonly A[],
-  from: (ability: A, duel: DuelView) => readonly T[],
+  from: (ability: A, duel: DuelView, source: CardId) => readonly T[],
 ): readonly T[] {
   return unitsOnSquares(state).flatMap((source) => {
     const abilities = abilitiesOf(source.card)
@@ -356,7 +412,7 @@ function gather<A, T>(
       show: () => {},
       data: () => data,
     })
-    return abilities.flatMap((ability) => from(ability, duel))
+    return abilities.flatMap((ability) => from(ability, duel, source.id))
   })
 }
 

@@ -7,6 +7,8 @@ import type {
   CreatedUntargetedAbility,
   DiscardOccasion,
   DreamAbility,
+  GrantedMovePreventingAbility,
+  PepAbility,
   GrantedTriggeredAbility,
   IntrusionOccasion,
   JoinedBattleOccasion,
@@ -207,6 +209,13 @@ export interface DuelView {
    * 盤面にいるユニットがいつ移動したかは公開情報である。
    */
   movesThisTurn(unit: UnitOnSquare): number
+  /**
+   * 今が誰のターンか（アクティブプレイヤー、総合ルール 第3部 第4章 1）。「あなたのターンの間」の
+   * ように、能力の支配者のターンだけに働くテキストが `controller` と比べて使う。
+   *
+   * ターンは公開情報なので、どちらのプレイヤーにも同じ値を返す。
+   */
+  activePlayer(): Player
   /**
    * 支配者自身のエネルギーゾーンにあるカードすべて。
    *
@@ -675,17 +684,18 @@ export interface SpModifier {
 /**
  * 継続効果が与えられる能力（総合ルール 第4部 第12章 5-2 の(2)）。
  *
- * 型で絞っているのは、engine が「与えられた分」まで読むようにした種類だけである。いまは
- * 「夢」と誘発型能力（ADR-0071）で、それ以外を渡すとコンパイルの時点で弾かれる。与えたのに
- * 働かない能力を、実装できないようにするためである。種類を追加する時は、その種類を取得する所
- * （`continuous.ts` の `gather` など、書かれた能力から取得している所）を、適用した後のデータから
- * 取得するように切り替えてから、ここに追加する。誘発型能力は、誘発の取得（`trigger.ts` の
- * `triggeredBy`）が与えられた分を含めて取得する。
+ * 型で絞っているのは、engine が「与えられた分」まで参照するようにした種類だけである。それ以外を渡すと
+ * コンパイルの時点で弾かれる。与えたのに働かない能力を、実装できないようにするためである。種類を
+ * 追加する時は、その種類を取得する所（`continuous.ts` の `gather` など、書かれた能力から取得して
+ * いる所）を、適用した後のデータから取得するように切り替えてから、ここに追加する。誘発型能力は、
+ * 誘発の取得（`trigger.ts` の `triggeredBy`）が与えられた分を含めて取得する。「元気」は
+ * バトルダメージの判定（`battle.ts` の `dealsDamageIn`）が、移動を妨げる能力は移動の判定
+ * （`move.ts` の `preventedByAbility`）が、適用した後のデータから取得する。
  */
-export type GrantableAbility = DreamAbility | GrantedTriggeredAbility
+export type GrantableAbility = DreamAbility | PepAbility | GrantedMovePreventingAbility | GrantedTriggeredAbility
 
 /** 与えられるキーワード能力の名前。ログが持つのはこちらである（`LoggedContinuousChange`）。 */
-export type GrantableKeyword = DreamAbility['keyword']
+export type GrantableKeyword = (DreamAbility | PepAbility)['keyword']
 
 /**
  * 継続効果が 1 枚のカードに与える能力（総合ルール 第4部 第12章 5-2 の(2)、第1章 1）。
@@ -702,15 +712,20 @@ export interface GrantModifier {
 }
 
 /**
- * 継続効果が 1 枚のユニットの移動方向に与える変更（総合ルール 第2部 第2章 2、ADR-0071）。
+ * 移動方向の変更の方法。「置き換える」は、対象のユニットが指定された方向にだけ移動できるようにする。
+ * 「追加する」は、今の移動方向に指定された方向を追加する。どちらも、ムーブアイコンを持たないユニットに
+ * 指定すれば、指定された方向に移動できるようになる。
+ */
+export type MoveDirectionChangeMethod = '置き換える' | '追加する'
+
+/**
+ * 継続効果が 1 枚のユニットの移動方向に与える変更（総合ルール 第2部 第2章 2、ADR-0071、ADR-0088）。
  *
- * 変更の方法は種類で持つ。いまは「置き換える」だけで、対象のユニットは、変更されている間、
- * 指定された方向にだけ移動できる。ムーブアイコンを持たないユニットも、指定された方向に移動できる
- * ようになる。「与える・得る」（追加）は、そのテキストを実装する時に方法を追加する。
+ * 複数の変更は、発生した順に適用する（同 第4部 第12章 5-4）。
  */
 export interface MoveDirectionModifier {
   readonly kind: '移動方向の変更'
-  readonly method: '置き換える'
+  readonly method: MoveDirectionChangeMethod
   readonly target: CardId
   readonly directions: readonly MoveDirection[]
 }
@@ -758,23 +773,27 @@ export type ContinuousChange =
   | { readonly kind: '能力の付与'; readonly ability: GrantableAbility }
   | {
       readonly kind: '移動方向の変更'
-      readonly method: '置き換える'
+      readonly method: MoveDirectionChangeMethod
       readonly directions: readonly MoveDirection[]
     }
 
 /**
- * ログに残す形にした `ContinuousChange`。数値の変更と移動方向の変更はそのまま、能力の付与は
- * キーワード能力なら名前だけ、誘発型能力なら表示のための文だけを持つ（能力そのものは関数を含み、
- * 通信に含まれない）。
+ * ログに残す形式の `ContinuousChange`。数値の変更はそのまま、能力の付与はキーワード能力なら名前だけ、
+ * それ以外は表示のための文だけを持つ（能力そのものは関数を含み、通信に含まれない）。
+ *
+ * 移動方向の変更の `directions` は、変更を適用した後の移動方向を言う。「置き換える」では指定された
+ * 方向そのもので、「追加する」では、追加する前から持っていた方向も含む。画面が変更を 1 行の文にする時に、
+ * 盤面を持たずに実装できるようにするためである。
  */
 export type LoggedContinuousChange =
   | { readonly kind: 'ＢＰの変更'; readonly amount: number }
   | { readonly kind: 'ＳＰの変更'; readonly amount: number }
   | { readonly kind: '能力の付与'; readonly keyword: GrantableKeyword }
   | { readonly kind: '誘発型能力の付与'; readonly description: string }
+  | { readonly kind: '移動を妨げる能力の付与'; readonly description: string }
   | {
       readonly kind: '移動方向の変更'
-      readonly method: '置き換える'
+      readonly method: MoveDirectionChangeMethod
       readonly directions: readonly MoveDirection[]
     }
 
@@ -785,8 +804,11 @@ export function loggedChangeOf(change: ContinuousChange): LoggedContinuousChange
     case 'ＳＰの変更':
       return change
     case '能力の付与':
-      return change.ability.kind === '誘発型能力'
-        ? { kind: '誘発型能力の付与', description: change.ability.description }
+      if (change.ability.kind === '誘発型能力') {
+        return { kind: '誘発型能力の付与', description: change.ability.description }
+      }
+      return 'preventsMove' in change.ability
+        ? { kind: '移動を妨げる能力の付与', description: change.ability.description }
         : { kind: '能力の付与', keyword: change.ability.keyword }
     case '移動方向の変更':
       return change
@@ -817,6 +839,14 @@ export function spPlus(target: UnitOnSquare, amount: number): SpModifier {
  */
 export function replacingMoveDirection(target: UnitOnSquare, directions: readonly MoveDirection[]): MoveDirectionModifier {
   return { kind: '移動方向の変更', method: '置き換える', target: target.id, directions }
+}
+
+/**
+ * 「そのユニットに、指定した向きの移動方向を与える」（追加。ADR-0088）。すでに持つ向きを指定しても、
+ * 何も失われない。対象の取り方は `bpPlus` と同じ。
+ */
+export function addingMoveDirection(target: UnitOnSquare, directions: readonly MoveDirection[]): MoveDirectionModifier {
+  return { kind: '移動方向の変更', method: '追加する', target: target.id, directions }
 }
 
 /**

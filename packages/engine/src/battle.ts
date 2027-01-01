@@ -2,7 +2,7 @@ import { triggerAttack, triggerBattleDamaged, triggerBattleWin } from './bank.js
 import { BATTLE_SPACE, indexOfSquare } from './board.js'
 import type { Square } from './board.js'
 import { bpOf, hasPep } from './card.js'
-import { bpModification } from './continuous.js'
+import { bpModification, continuousData } from './continuous.js'
 import type { UnitCard } from './card.js'
 import { cardsOn, dealDamage, withEventBreak } from './duel.js'
 import type { BankedAbility, CardId, CardInstance, DuelState } from './duel.js'
@@ -259,7 +259,10 @@ function exchangeBattleDamage(state: DuelState, battle: Battle): DuelState {
   const attacked = unitInBattle(state, battle, battle.attacked)
   if (attacker === undefined || attacked === undefined) return state
 
-  const dealers = [attacker, attacked].filter((unit) => dealsDamageIn(battle, unit))
+  // 「元気」は効果で与えられることもあるので、継続効果を適用した後のデータから取得する
+  // （総合ルール 第4部 第12章 5-2 の(2)）。ステップを始める時点で決定する。
+  const data = continuousData(state)
+  const dealers = [attacker, attacked].filter((unit) => dealsDamageIn(battle, unit.id, data(unit.id, unit.card)))
   if (dealers.length === 0) return state
 
   // 継続効果による変更も「この時点でのＢＰ」に含まれる。与える量を決める前に 1 度だけ
@@ -296,10 +299,8 @@ function exchangeBattleDamage(state: DuelState, battle: Battle): DuelState {
  * 第5部 第8章 2）、第２ダメージステップに与えるのは第１ダメージステップで与えていない
  * ユニット（同 第3部 第15章 1）である。
  */
-function dealsDamageIn(battle: Battle, unit: UnitInstance): boolean {
-  return battle.step === '第１ダメージステップ'
-    ? hasPep(unit.card)
-    : !battle.dealtDamage.includes(unit.id)
+function dealsDamageIn(battle: Battle, id: CardId, card: UnitCard): boolean {
+  return battle.step === '第１ダメージステップ' ? hasPep(card) : !battle.dealtDamage.includes(id)
 }
 
 /**

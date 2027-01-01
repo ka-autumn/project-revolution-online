@@ -14,6 +14,7 @@ import type {
   EffectiveUnitData,
   Duration,
   LegalAction,
+  GrantableKeyword,
   LoggedContinuousChange,
   LoggedInstruction,
   MoveDirection,
@@ -97,15 +98,18 @@ export interface ModifiedData {
    * 画面は、書かれた `moveIcon` ではなくこちらを優先して表示する（`appliedMoveIconOf`）。
    */
   readonly moveIcon: readonly MoveDirection[] | undefined
-  /** 継続効果が与えた誘発型能力の、表示のための文と期限（ADR-0071）。与えられていなければ空。 */
+  /** 継続効果が与えた、名前を持たない能力の、表示のための文と期限（ADR-0071・ADR-0088）。与えられていなければ空。 */
   readonly grantedAbilities: readonly GrantedAbilityView[]
 }
 
-/** 与えられた誘発型能力 1 つ。カードの詳細の「与えられた能力」の枠の 1 行になる。 */
+/**
+ * 与えられた、名前を持たない能力（誘発型能力と、移動を妨げる常在型能力）1 つ。カードの詳細の
+ * 「与えられた能力」の枠の 1 行になる。
+ */
 export interface GrantedAbilityView {
   readonly text: string
-  /** 「ターンの終わりまで」など。常在型能力が与えた分は期限を持たない。 */
-  readonly until: Duration | undefined
+  /** 見る人に向けた期限の言葉（`durationForViewer`）。常在型能力が与えた分は期限を持たない。 */
+  readonly until: string | undefined
 }
 
 /**
@@ -187,11 +191,12 @@ export type CardView =
       /** プランゾーンに関わるキーワード能力（対戦画面のカードの面のアイコン、ADR-0027）。 */
       readonly keywords: readonly PlanKeyword[]
       /**
-       * `keywords` のうち、カードに書かれておらず、継続効果や常在型能力が与えたもの（見分けて表示する決定は ADR-0073）。
-       * 書かれたものと見分けて表示するための項目で、無ければ空。通信のデータの形式は変更せず、
-       * 適用した後の並びから、カードに書かれた並びを引いて取得する。
+       * カードに書かれておらず、継続効果や常在型能力が与えたキーワード能力（見分けて表示する決定は ADR-0073）。
+       * 書かれたものと見分けて表示するための項目で、無ければ空。通信のデータの形式は変更せず、プランゾーンの
+       * カードは適用した後の並びから書かれた並びを引いて、スクエアのユニットは盤面が送る与えられた分から
+       * 取得する。「元気」はアイコンが無いので、`keywords` には含まれない。
        */
-      readonly grantedKeywords: readonly PlanKeyword[]
+      readonly grantedKeywords: readonly GrantedKeyword[]
       /** カードに書かれている属性（総合ルール 第2部 第13章）。持たなければ空。 */
       readonly attributes: readonly Attribute[]
       /**
@@ -919,6 +924,7 @@ export function faceFieldsOf(face: WireCardFace): FaceFields {
  */
 function modifiedDataOf(
   instance: WireCardInstance,
+  viewer: Player,
   effective: readonly EffectiveUnitData[],
 ): ModifiedData | undefined {
   const applied = effective.find((each) => each.card === instance.id)
@@ -936,7 +942,7 @@ function modifiedDataOf(
   const addedAttributes = [...new Set(applied.attributes)].filter(
     (attribute) => !face.attributes.includes(attribute),
   )
-  // 移動方向と与えられた誘発型能力は、後から追加した項目なので、古いサーバのデータには無い。無ければ変更が無いものとして扱う。
+  // 移動方向と与えられた能力は、後から追加した項目なので、古いサーバのデータには無い。無ければ変更が無いものとして扱う。
   // 書かれたムーブアイコンと同じ向きへの置き換えは、変更が無いものとして扱う（ＢＰ・ＳＰと同じく、値で比較する）。
   const moveIcon =
     face.type === 'ユニット' &&
@@ -944,7 +950,11 @@ function modifiedDataOf(
     (applied.moveIcon.length !== face.moveIcon.length || applied.moveIcon.some((direction) => !face.moveIcon.includes(direction)))
       ? applied.moveIcon
       : undefined
-  const grantedAbilities = (applied.grantedAbilities ?? []).map((each) => ({ text: each.text, until: each.until }))
+  // 効果の支配者は後から追加した項目で、古いサーバのデータには無い。無ければ、期限を元の文のまま表示する。
+  const grantedAbilities = (applied.grantedAbilities ?? []).map(({ text, until, effectController }) => ({
+    text,
+    until: until === undefined || effectController === undefined ? until : (durationForViewer(until, effectController === viewer) ?? until),
+  }))
   if (
     bp === undefined &&
     sp === undefined &&
@@ -970,13 +980,36 @@ function effectiveKeywordsOf(board: WirePerspective): readonly EffectiveKeywords
 }
 
 /**
+ * 期限を、見る人に向けた言葉にする（ADR-0065・ADR-0088）。`mine` は、効果の支配者が見る人自身か。
+ * 期限には「次の」を付けず、誰のターンかだけを言う。この画面が知らない値（#285）は `undefined` を返し、
+ * どう扱うかは呼ぶ側が決定する。支配者の相手のターンに作成された効果の言い方は、決定していない。
+ */
+function durationForViewer(duration: Duration, mine: boolean): string | undefined {
+  switch (duration) {
+    case 'ターンの終わりまで':
+      return 'ターンの終わりまで'
+    case '次の相手のターンの終わりまで':
+      return mine ? '相手のターンの終わりまで' : 'こちらのターンの終わりまで'
+    default:
+      duration satisfies never
+      return undefined
+  }
+}
+
+/** 操作ログと演出の帯の、継続効果の期限の言葉。この画面が知らない値は、届いた文のまま表示する。 */
+function continuousDuration(duration: Duration, controller: Player, viewer: Player): string {
+  return durationForViewer(duration, controller === viewer) ?? duration
+}
+
+/**
  * 作成された誘発型能力の、いつ何をするかの文を、見る人に向けた言葉にする（ADR-0063・ADR-0065）。
  *
- * 能力の支配者が見る人自身なら、主語を書かず、支配者を「自分の」、その相手を「相手の」と言う。支配者が
- * 見る人の相手なら、行頭に主語「相手は、」を書き、支配者を「自身の」、見る人を「こちらの」と言う
- * （主語を書いた文の「自分の」「相手の」は、主語から見た言い方にも読めるため）。
+ * 能力の支配者が見る人自身なら、主語を書かず、支配者を「自分の」と言う。支配者が見る人の相手なら、
+ * 行頭に主語「相手は、」を書き、支配者を「自身の」と言う（主語を書いた文の「自分の」「相手の」は、
+ * 主語から見た言い方にも読めるため）。
  *
- * 期限を持つ能力は「〈期限〉、〈誘発イベント〉、〈何をするか〉」と言い、期限には「次の」を付けない。
+ * 期限を持つ能力は「〈期限〉、〈誘発イベント〉、〈何をするか〉」と言う。期限の言葉（誰のターンかを「相手の」
+ * 「こちらの」のどちらで言うかを含む）は、`durationForViewer` が持つ。
  * 誰のターンとも書かれていない「ターンの終わり」は「ターンの終わりに」。この画面が知らない種類（#285）は、
  * 読めなかったことを呼ぶ側に返す。`doing` は何をするかの文で、対象のカードがあれば、その名前を含む。
  */
@@ -989,7 +1022,6 @@ export function createdAbilityText(
 ): string | undefined {
   const mine = controller === viewer
   const self = mine ? '自分' : '自身'
-  const other = mine ? '相手' : 'こちら'
 
   let when: string
   switch (trigger) {
@@ -1009,17 +1041,9 @@ export function createdAbilityText(
 
   let until = ''
   if (duration !== undefined) {
-    switch (duration) {
-      case 'ターンの終わりまで':
-        until = 'ターンの終わりまで、'
-        break
-      case '次の相手のターンの終わりまで':
-        until = `${other}のターンの終わりまで、`
-        break
-      default:
-        duration satisfies never
-        return undefined
-    }
+    const phrase = durationForViewer(duration, mine)
+    if (phrase === undefined) return undefined
+    until = `${phrase}、`
   }
 
   return `${mine ? '' : '相手は、'}${until}${when}、${doing}`
@@ -1049,14 +1073,24 @@ function pendingAbilitiesIn(
   return grouped
 }
 
+/** カードの詳細の「＋」の行で言うキーワード能力。プランに関わるものと、与えられる種類（`GrantableKeyword`）。 */
+export type GrantedKeyword = PlanKeyword | GrantableKeyword
+
 /**
  * 与えられたキーワード能力の、カードの詳細に追加する行の文（書かれたテキストと同じ文）。
  *
- * 与えられるのは「夢」だけ（エンジンの `GrantableAbility`）で、与えられる種類が増えたら、ここに文を追加する。
+ * 与えられるキーワード能力は「夢」と「元気」（エンジンの `GrantableKeyword`）で、種類が増えたら、ここに文を追加する。
  * 知らない種類は、キーワードの名前だけを返す。
  */
-export function grantedKeywordText(keyword: PlanKeyword): string {
-  return keyword === '夢' ? '夢（プランゾーンからプレイできる）' : keyword
+export function grantedKeywordText(keyword: GrantedKeyword): string {
+  switch (keyword) {
+    case '夢':
+      return '夢（プランゾーンからプレイできる）'
+    case '元気':
+      return '元気（元気がない敵に先にダメージを与える）'
+    default:
+      return keyword
+  }
 }
 
 function faceUpView(
@@ -1066,11 +1100,16 @@ function faceUpView(
   effectiveKeywords: readonly EffectiveKeywords[] = [],
   pending: ReadonlyMap<CardId, readonly PendingAbilityView[]> = new Map(),
 ): CardView {
-  const modified = modifiedDataOf(instance, effective)
+  const modified = modifiedDataOf(instance, viewer, effective)
   const face = instance.card
   // 与えられた能力を含めた並びで、書かれたキーワード能力と同じアイコンを表示する（ADR-0027）。与えられた分には宝石を付けて見分ける（ADR-0073）。
   const applied = effectiveKeywords.find((each) => each.card === instance.id)
   const written = face.keywords ?? []
+  // プランゾーンのカードの分は、適用した後の並びのうち、書かれていないもの。スクエアのユニットの分は、盤面が
+  // 与えられた分だけを送る。何が与えられるかは盤面が決定していて、ここでは並べるだけである（ADR-0010）。
+  const grantedToPlan = applied === undefined ? [] : applied.keywords.filter((keyword) => !written.includes(keyword))
+  const grantedOnSquare = effective.find((each) => each.card === instance.id)?.grantedKeywords ?? []
+  const grantedKeywords: readonly GrantedKeyword[] = [...new Set<GrantedKeyword>([...grantedToPlan, ...grantedOnSquare])]
 
   return {
     kind: '表',
@@ -1082,9 +1121,7 @@ function faceUpView(
     modified,
     ...faceFieldsOf(face),
     ...(applied === undefined ? {} : { keywords: applied.keywords }),
-    // 与えられた分は、適用した後の並びのうち、書かれていないもの。何が与えられるかは盤面が決定していて、
-    // ここでするのは、書かれた並びと見比べることだけである（ADR-0010）。
-    grantedKeywords: applied === undefined ? [] : applied.keywords.filter((keyword) => !written.includes(keyword)),
+    grantedKeywords,
     pending: pending.get(instance.id) ?? [],
     orientation: instance.orientation,
     damage: instance.damage,
@@ -1879,6 +1916,7 @@ function continuousChangeLabel(change: LoggedContinuousChange): string | undefin
     case '能力の付与':
       return `「${change.keyword}」を得た`
     case '誘発型能力の付与':
+    case '移動を妨げる能力の付与':
       return `「${change.description}」を得た`
     case '移動方向の変更':
       return `移動方向が${arrowsOf(change.directions)}になった`
@@ -2112,18 +2150,20 @@ function continuousLineGroups(events: readonly WireDuelEvent[]): {
 const MERGED_CHANGE_KINDS: ReadonlySet<LoggedContinuousChange['kind']> = new Set([
   '能力の付与',
   '誘発型能力の付与',
+  '移動を妨げる能力の付与',
   '移動方向の変更',
 ])
 
 /**
  * まとめた継続効果の変更を、1 行の文にする。与えられた能力は「」で囲み、続けて移動方向を言う。
- * 移動方向の置き換えが重なれば、あとに発生したものだけが残る（総合ルール 第4部 第12章 5-4）。
+ * 移動方向の変更が重なれば、あとに発生したものの向きを言う。ログが持つ向きは、変更した後の向きである
+ * （`LoggedContinuousChange`、総合ルール 第4部 第12章 5-4）。
  */
 function mergedContinuousLabel(changes: readonly LoggedContinuousChange[]): string {
   const granted = changes.flatMap((change) =>
     change.kind === '能力の付与'
       ? [`「${change.keyword}」`]
-      : change.kind === '誘発型能力の付与'
+      : change.kind === '誘発型能力の付与' || change.kind === '移動を妨げる能力の付与'
         ? [`「${change.description}」`]
         : [],
   )
@@ -2236,7 +2276,10 @@ function instructionLine(
     // `BP` で書く（符号を添える。負の時は `-`）。
     case '継続効果を作成する': {
       const change = merged === undefined ? continuousChangeLabel(instruction.change) : mergedContinuousLabel(merged)
-      return change === undefined ? undefined : about(named(instruction.card), 'は', `${instruction.duration}${change}`)
+      if (change === undefined) return undefined
+
+      const until = continuousDuration(instruction.duration, controller, board.viewer)
+      return about(named(instruction.card), 'は', `${until}${change}`)
     }
     case 'プランを裏返す':
       return `${whose(instruction.player)}のプランを裏返した`
@@ -2681,13 +2724,13 @@ function groupedBands(
     if (members.length >= 2 || (head === 1 && members.length === 1 && key !== undefined)) {
       const own = ownOf(first!)!
       const cards = members.map(targetOf) as CardId[]
-      const text = onEnergy(first!) ? groupedEnergyText(board, own.instruction, own.controller, cards.length) : groupedText(board, own.instruction, cards, area, own.unitsOnSquares)
+      const text = onEnergy(first!) ? groupedEnergyText(board, own.instruction, own.controller, cards.length) : groupedText(board, own.instruction, own.controller, cards, area, own.unitsOnSquares)
       bands.push({ text, events: lines.slice(at, until).flatMap(({ events }) => events) })
       at = until
       continue
     }
     const next = lines[at + 1]
-    const statPair = next === undefined ? undefined : pairedStatText(board, ownOf(line)?.instruction, ownOf(next)?.instruction, ownCountOf(line) === 1 && ownCountOf(next) === 1)
+    const statPair = next === undefined ? undefined : pairedStatText(board, ownOf(line), ownOf(next)?.instruction, ownCountOf(line) === 1 && ownCountOf(next) === 1)
     if (statPair !== undefined && next !== undefined) {
       bands.push({ text: statPair, events: [...line.events, ...next.events] })
       at += 2
@@ -2732,6 +2775,7 @@ function groupSubject(
 function groupedText(
   board: WirePerspective,
   instruction: LoggedInstruction,
+  controller: Player,
   cards: readonly CardId[],
   area: SquareIndex | undefined,
   unitsOnSquares: Readonly<Record<Player, number>> | undefined,
@@ -2745,7 +2789,7 @@ function groupedText(
     case '向きを変える':
       return `${subject}を${instruction.orientation}`
     case '継続効果を作成する':
-      return `${subject}は${instruction.duration}${continuousChangeLabel(instruction.change) ?? ''}`
+      return `${subject}は${continuousDuration(instruction.duration, controller, board.viewer)}${continuousChangeLabel(instruction.change) ?? ''}`
     default:
       return subject
   }
@@ -2769,14 +2813,21 @@ function groupedEnergyText(board: WirePerspective, instruction: LoggedInstructio
 }
 
 /** 同じユニットの BP と SP が、同じ期限で続けて変化した時の 1 本の帯。当たらなければ `undefined`。 */
-function pairedStatText(board: WirePerspective, first: LoggedInstruction | undefined, second: LoggedInstruction | undefined, single: boolean): string | undefined {
-  if (!single || first?.kind !== '継続効果を作成する' || second?.kind !== '継続効果を作成する') return undefined
+function pairedStatText(
+  board: WirePerspective,
+  firstLine: { readonly instruction: LoggedInstruction; readonly controller: Player } | undefined,
+  second: LoggedInstruction | undefined,
+  single: boolean,
+): string | undefined {
+  const first = firstLine?.instruction
+  if (!single || firstLine === undefined || first?.kind !== '継続効果を作成する' || second?.kind !== '継続効果を作成する') return undefined
   if (first.card === undefined || first.card !== second.card || first.duration !== second.duration) return undefined
   const kinds = [first.change.kind, second.change.kind]
   if (!kinds.includes('ＢＰの変更') || !kinds.includes('ＳＰの変更')) return undefined
   const name = namesIn(board).get(first.card)
   const [a, b] = [continuousChangeLabel(first.change), continuousChangeLabel(second.change)]
-  return name === undefined || a === undefined || b === undefined ? undefined : `${name}は${first.duration}${a}、${b}`
+  if (name === undefined || a === undefined || b === undefined) return undefined
+  return `${name}は${continuousDuration(first.duration, firstLine.controller, board.viewer)}${a}、${b}`
 }
 
 /**

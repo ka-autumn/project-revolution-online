@@ -1,7 +1,7 @@
-import type { CreatedTrigger } from './ability.js'
+import type { CreatedTrigger, MovePreventingAbility } from './ability.js'
 import type { Battle } from './battle.js'
 import type { MoveDirection } from './board.js'
-import { planKeywordsOf } from './card.js'
+import { hasKeyword, planKeywordsOf } from './card.js'
 import type { Attribute, PlanKeyword } from './card.js'
 import { appliedCard, continuousData, grantedEntriesOn } from './continuous.js'
 import { cardsIn, findAnywhere } from './duel.js'
@@ -26,10 +26,18 @@ import { unitsOnSquares } from './view.js'
 import { PLAYER_ZONES } from './zone.js'
 import type { PlayerZone } from './zone.js'
 
-/** 与えられた誘発型能力の、画面に見せる文と期限（`EffectiveUnitData.grantedAbilities`）。 */
+/**
+ * 与えられた、名前を持たない能力（誘発型能力と、移動を妨げる常在型能力）の、画面に見せる文と期限
+ * （`EffectiveUnitData.grantedAbilities`）。
+ */
 export interface GrantedAbilityText {
   readonly text: string
   readonly until?: Duration
+  /**
+   * その能力を与えた継続効果の支配者。画面が、期限が誰のターンかを見る人に合わせて言うために使う（ADR-0088）。
+   * 能力を持つユニットの支配者とは別の値になりうる。常在型能力が与えた分と、古いサーバのデータには無い。
+   */
+  readonly effectController?: Player
 }
 
 /**
@@ -60,13 +68,15 @@ export interface EffectiveUnitData {
    */
   readonly moveIcon?: readonly MoveDirection[]
   /**
-   * 継続効果が与えた誘発型能力の文と期限（ADR-0071）。与えられたユニットの分だけ含まれる。能力そのものは
-   * 関数で、通信に含まれないため、画面に見せる文だけを送る。常在型能力が与えた分は期限を持たない。
+   * 継続効果が与えた、名前を持たない能力の文と期限（ADR-0071・ADR-0088）。与えられたユニットの分だけ
+   * 含まれる。能力そのものは関数で、通信に含まれないため、画面に見せる文と期限、効果の支配者を送る。
+   * 常在型能力が与えた分は期限も支配者も持たない。
    */
   readonly grantedAbilities?: readonly GrantedAbilityText[]
   /**
    * 継続効果や常在型能力が与えたキーワード能力の名前（ADR-0070）。与えられたユニットの分だけ含まれる。
-   * CPU が空回しで「その能力を持つか」を尋ねられるようにするためで、画面はこれを使わない。
+   * カードに書かれた能力と同じ名前は含めず、同じ名前は 1 回だけ並ぶ。CPU は空回しで「その能力を持つか」を
+   * 尋ねるために参照し、画面はカードの詳細の「＋」の行にする（ADR-0073・ADR-0088）。
    */
   readonly grantedKeywords?: readonly GrantableKeyword[]
 }
@@ -82,6 +92,12 @@ export interface EffectiveUnitData {
 export interface EffectiveKeywords {
   readonly card: CardId
   readonly keywords: readonly PlanKeyword[]
+}
+
+/** 与えられた、移動を妨げる常在型能力を持つユニット 1 体（`DuelPerspective.grantedMovePreventers`）。 */
+export interface GrantedMovePreventer {
+  readonly card: CardId
+  readonly abilities: readonly MovePreventingAbility[]
 }
 
 /**
@@ -240,6 +256,13 @@ export interface DuelPerspective<T extends MaybeTracked = MaybeTracked> {
    * 動いたことは両方のプレイヤーに見えているので、視点によって落とすものは無い。
    */
   readonly movedThisTurn: readonly CardId[]
+  /**
+   * 継続効果が与えた、移動を妨げる常在型能力（与えられたユニットの分だけ）。能力は関数なので、通信には
+   * 含めない（`wire.ts` の `toWire`）。CPU が空回しで移動できるかどうかを判定するためにある。
+   * 与えられた能力の文は `effective` の `grantedAbilities` に含まれていて、画面はそちらを使う。
+   * 与えられたことは両方のプレイヤーに見えているので、視点によって省くものは無い。
+   */
+  readonly grantedMovePreventers: readonly GrantedMovePreventer[]
   /** 視点のプレイヤーが持っている、発動条件が満たされているトラップ。きっかけごとに 1 件ずつ並び、同じトラップの件が複数あってよい（ADR-0039）。 */
   readonly trapConditionsMet: readonly TrapConditionMet[]
   /** 視点のプレイヤーの、「勇気」の起動条件が満たされていること。きっかけごとに 1 件ずつ並ぶ（ADR-0039）。 */
@@ -683,10 +706,25 @@ function effectiveUnitData(state: DuelState): readonly EffectiveUnitData[] {
   return unitsOnSquares(state).map((unit) => {
     const applied = data(unit.id, unit.card)
     const entries = granted(unit.id)
-    const texts = entries.flatMap(({ ability, until }): GrantedAbilityText[] =>
-      ability.kind === '誘発型能力' ? [{ text: ability.description, ...(until === undefined ? {} : { until }) }] : [],
+    // 名前を持たない能力（誘発型能力と、移動を妨げる常在型能力）は文で、キーワード能力は名前で送る。
+    const texts = entries.flatMap(({ ability, until, effectController }): GrantedAbilityText[] =>
+      'description' in ability
+        ? [
+            {
+              text: ability.description,
+              ...(until === undefined ? {} : { until }),
+              ...(effectController === undefined ? {} : { effectController }),
+            },
+          ]
+        : [],
     )
-    const keywords = entries.flatMap(({ ability }) => (ability.kind === '誘発型能力' ? [] : [ability.keyword]))
+    const keywords = [
+      ...new Set(
+        entries.flatMap(({ ability }) =>
+          'description' in ability || hasKeyword(unit.card, ability.keyword) ? [] : [ability.keyword],
+        ),
+      ),
+    ]
     return {
       card: unit.id,
       bp: applied.bp,
@@ -715,6 +753,15 @@ function effectiveKeywordsOf(state: DuelState): readonly EffectiveKeywords[] {
       return same ? [] : [{ card: id, keywords }]
     }),
   )
+}
+
+/** 与えられた、移動を妨げる常在型能力を、スクエアにいるユニットごとに並べる。与えられていなければ含めない。 */
+function grantedMovePreventersOf(state: DuelState): readonly GrantedMovePreventer[] {
+  const granted = grantedEntriesOn(state)
+  return unitsOnSquares(state).flatMap((unit) => {
+    const abilities = granted(unit.id).flatMap(({ ability }) => ('preventsMove' in ability ? [ability] : []))
+    return abilities.length === 0 ? [] : [{ card: unit.id, abilities }]
+  })
 }
 
 /** ログ以外の射影。 */
@@ -751,6 +798,7 @@ function projectBoard<T extends MaybeTracked>(state: DuelState, viewer: Player, 
     ),
     playedIntoCenter: state.playedIntoCenter,
     movedThisTurn: state.movedThisTurn,
+    grantedMovePreventers: grantedMovePreventersOf(state),
     trapConditionsMet: state.trapConditionsMet.filter((met) => ownsTrap(state, viewer, met)),
     courageConditionsMet: state.courageConditionsMet.filter((met) => met.player === viewer),
     battles: state.battles.map((battle) => visibleBattle(battle, visible)),

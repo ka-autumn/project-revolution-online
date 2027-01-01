@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest'
 // 手札やエネルギーゾーンを組み立てるためだけに `putInZone` を使う。engine の中からゾーンを
 // 差し替えるための関数であり、公開する API ではない（`move.test.ts` と同じ）。
-import { putInZone } from './duel.js'
+import { moveToSquare, moveToZoneWithoutTriggers, putInZone, swapOnSquares } from './duel.js'
 import { continuousData } from './continuous.js'
 import {
   PLAYERS,
+  addingMoveDirection,
+  alsoTreatedAs,
+  attributeAdding,
+  moveDirectionChanging,
   cardsOn,
   createContinuousEffect,
   defineUnit,
@@ -204,5 +208,161 @@ describe('移動方向の変更', () => {
 
     expect(projected.effective.find((each) => each.card === '味方')?.moveIcon).toEqual(['上'])
     expect(projected.effective.find((each) => each.card === '敵')).not.toHaveProperty('moveIcon')
+  })
+})
+
+// ADR-0088。移動方向の「追加する」と、常在型能力による変更。総合ルール 第4部 第12章 5-2 の(4)・5-4・5-5。
+
+/** 味方全員に、ターンの終わりまで、その向きを追加する効果。 */
+const allAlliesAlsoMoveTo = (...directions: readonly MoveDirection[]): Effect =>
+  function* (duel) {
+    yield* createContinuousEffect(
+      'ターンの終わりまで',
+      ...duel.allies().map((ally) => addingMoveDirection(ally, directions)),
+    )
+  }
+
+/** 他の味方の移動方向に、下を追加する常在型能力を持つユニット。 */
+const downGiver = defineUnit({
+  name: 'テスト・下を追加するユニット',
+  level: 1,
+  colors: ['赤'],
+  bp: 1000,
+  sp: 1000,
+  abilities: [
+    moveDirectionChanging((duel) => {
+      const self = duel.self()
+      return duel
+        .allies()
+        .filter((ally) => ally.id !== self?.id)
+        .map((ally) => addingMoveDirection(ally, ['下']))
+    }),
+  ],
+})
+
+/** 属性「テスト属性」を持つ味方の移動方向に、下を追加するユニット。 */
+const downGiverToTraited = defineUnit({
+  name: 'テスト・属性で絞るユニット',
+  level: 1,
+  colors: ['赤'],
+  bp: 1000,
+  sp: 1000,
+  abilities: [
+    moveDirectionChanging((duel) =>
+      duel
+        .allies()
+        .filter((ally) => ally.card.attributes.includes('テスト属性'))
+        .map((ally) => addingMoveDirection(ally, ['下'])),
+    ),
+  ],
+})
+
+/** 味方全員に「テスト属性」を追加する常在型能力を持つユニット。 */
+const traitAdder = defineUnit({
+  name: 'テスト・属性を追加するユニット',
+  level: 1,
+  colors: ['赤'],
+  bp: 1000,
+  sp: 1000,
+  abilities: [attributeAdding((duel) => duel.allies().map((ally) => alsoTreatedAs(ally, 'テスト属性')))],
+})
+
+const movesOf = (state: DuelState, id: CardId) => continuousData(state)(id, threeWay).moveIcon
+
+/** 味方が 1 体いる、中央エリアの盤面。下へも移動できる位置である。 */
+const centerAlly = () => putOnSquare(mainPhase(), forwardSquare, unit('味方', threeWay))
+
+describe('移動方向の追加', () => {
+  it('今の向きに、与えられた向きを追加して移動できる', () => {
+    const state = resolved(centerAlly(), allAlliesAlsoMoveTo('下'))
+
+    expect(movesOf(state, '味方')).toEqual(['上', '下', '左', '右'])
+    expect(canMove(state, '味方', homeSquare)).toBe(true)
+    expect(canMove(state, '味方', { row: 2, column: 1 })).toBe(true)
+  })
+
+  it('すでに持っている向きを与えられても、何も失わず、カードはそのまま返る', () => {
+    const state = resolved(centerAlly(), allAlliesAlsoMoveTo('上'))
+
+    expect(continuousData(state)('味方', threeWay)).toBe(threeWay)
+  })
+
+  it('置き換えた後に追加すると、置き換えた向きと追加した向きになる。追加した後に置き換えると、置き換えた向きだけになる', () => {
+    const replacedThenAdded = resolved(resolved(centerAlly(), allAlliesMoveTo('右')), allAlliesAlsoMoveTo('下'))
+    const addedThenReplaced = resolved(resolved(centerAlly(), allAlliesAlsoMoveTo('下')), allAlliesMoveTo('右'))
+
+    expect(movesOf(replacedThenAdded, '味方')).toEqual(['下', '右'])
+    expect(movesOf(addedThenReplaced, '味方')).toEqual(['右'])
+  })
+
+  it('操作ログは、追加した後の向きを持つ', () => {
+    const state = resolved(centerAlly(), allAlliesAlsoMoveTo('下'))
+    const changes = state.log.flatMap(({ event }) =>
+      event.kind === '命令を実行した' && event.instruction.kind === '継続効果を作成する' ? [event.instruction.change] : [],
+    )
+
+    expect(changes).toEqual([{ kind: '移動方向の変更', method: '追加する', directions: ['上', '下', '左', '右'] }])
+  })
+
+  it('解決した後にスクエアに置かれたユニットには及ばない', () => {
+    const made = resolved(centerAlly(), allAlliesAlsoMoveTo('下'))
+    const later = putOnSquare(made, leftSquare, unit('後から置かれた味方', threeWay))
+
+    expect(movesOf(later, '後から置かれた味方')).toEqual(['上', '左', '右'])
+  })
+})
+
+describe('常在型能力による移動方向の変更', () => {
+  it('能力を持つユニットがスクエアにいる間だけ追加され、離れると元に戻る', () => {
+    const state = putOnSquare(centerAlly(), leftSquare, unit('与える', downGiver))
+
+    expect(movesOf(state, '味方')).toEqual(['上', '下', '左', '右'])
+    expect(movesOf(moveToZoneWithoutTriggers(state, '与える', '捨札'), '味方')).toEqual(['上', '左', '右'])
+  })
+
+  // 同 第12章 5-5: 常在型能力の効果は、必要なゾーンに置かれた時に発生する。
+  it('置き換える効果より先に置かれていれば置き換えた向きだけに、後から置かれれば追加も適用される', () => {
+    const placedFirst = resolved(putOnSquare(centerAlly(), leftSquare, unit('与える', downGiver)), allAlliesMoveTo('右'))
+    const placedLater = putOnSquare(resolved(centerAlly(), allAlliesMoveTo('右')), leftSquare, unit('与える', downGiver))
+
+    expect(movesOf(placedFirst, '味方')).toEqual(['右'])
+    expect(movesOf(placedLater, '味方')).toEqual(['下', '右'])
+  })
+
+  // 同 第12章 5-2: 属性の変更の後に適用する。
+  it('対象の絞り込みは、属性を変更した後のデータを参照する', () => {
+    const board = putOnSquare(centerAlly(), leftSquare, unit('絞る', downGiverToTraited))
+
+    expect(movesOf(board, '味方')).toEqual(['上', '左', '右'])
+    expect(movesOf(putOnSquare(board, rightSquare, unit('属性', traitAdder)), '味方')).toEqual(['上', '下', '左', '右'])
+  })
+})
+
+// 総合ルール 第4部 第12章 5-5。常在型能力の効果が発生した順は、能力を持つカードがスクエアに置かれた順である。
+describe('スクエアに置かれた順番', () => {
+  /** 下を追加する能力を持つユニットを置いた後に、移動方向を右に置き換えた盤面。味方が移動できるのは右だけになる。 */
+  const replacedAfterGiver = () => resolved(putOnSquare(centerAlly(), leftSquare, unit('与える', downGiver)), allAlliesMoveTo('右'))
+  const placement = { controller: '先攻', orientation: 'リリース' } as const
+
+  it('能力を持つユニットを別のスクエアへ動かしても、発生した順は変化しない', () => {
+    const moved = moveToSquare(replacedAfterGiver(), '与える', homeSquare, placement)
+
+    expect(cardsOn(moved, homeSquare).map((card) => card.id)).toEqual(['与える'])
+    expect(movesOf(moved, '味方')).toEqual(['右'])
+  })
+
+  it('能力を持つユニットを別のユニットと入れ替えても、発生した順は変化しない', () => {
+    const swapped = swapOnSquares(replacedAfterGiver(), '与える', '味方')
+
+    expect(cardsOn(swapped, forwardSquare).map((card) => card.id)).toEqual(['与える'])
+    expect(movesOf(swapped, '味方')).toEqual(['右'])
+  })
+
+  it('能力を持つユニットが手札へ戻って置き直されると、置き換えより後に適用される', () => {
+    const returned = moveToZoneWithoutTriggers(replacedAfterGiver(), '与える', '手札')
+    const replaced = moveToSquare(returned, '与える', leftSquare, placement)
+
+    expect(movesOf(returned, '味方')).toEqual(['右'])
+    expect(movesOf(replaced, '味方')).toEqual(['下', '右'])
   })
 })

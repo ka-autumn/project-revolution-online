@@ -8,6 +8,7 @@ import type {
   HopeAbility,
   MoveCostingAbility,
   MovePreventingAbility,
+  MoveDirectionChangingAbility,
   NamedKeyword,
   PlanReplacingAbility,
 } from './ability.js'
@@ -615,6 +616,14 @@ export function planReplacingAbilitiesOf(card: Card): readonly PlanReplacingAbil
 export function moveCostingAbilitiesOf(card: Card): readonly MoveCostingAbility[] {
   return card.abilities.filter(
     (ability): ability is MoveCostingAbility => ability.kind === '常在型能力' && 'moveCost' in ability,
+  )
+}
+
+/** そのカードが持つ、移動方向を変更する常在型能力（総合ルール 第4部 第12章 5-2 の(4)）。 */
+export function moveDirectionChangingAbilitiesOf(card: Card): readonly MoveDirectionChangingAbility[] {
+  return card.abilities.filter(
+    (ability): ability is MoveDirectionChangingAbility =>
+      ability.kind === '常在型能力' && 'moveDirectionsChanged' in ability,
   )
 }
 

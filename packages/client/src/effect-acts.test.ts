@@ -383,6 +383,28 @@ describe('効果で引いたカード（総合ルール 第2部 第21章 1-5）'
   })
 })
 
+// ADR-0065・ADR-0088。期限は、効果の支配者を見る人（ここでは先攻）に合わせて言う。
+describe('期限が次の相手のターンの終わりまでの帯', () => {
+  const cases = [
+    [ME, '相手'],
+    [RIVAL, 'こちら'],
+  ] as const
+
+  it.each(cases)('%s の効果の、まとめた帯は「%sのターンの終わりまで」と言う', (by, whose) => {
+    const lift = (card: string) => counted((board) => statChanged(board, by, card, 'bp', 1000, '次の相手のターンの終わりまで'))
+    const { timeline } = resolving(duel(), (b) => effectBegun(b, by, undefined, 'プレイ'), lift(ENEMY_A.id), lift(ENEMY_B.id))
+
+    expect(bandsAt(timeline, 1000).at(-1)).toBe(`敵全員は${whose}のターンの終わりまでBP+1000`)
+  })
+
+  it.each(cases)('%s の効果の、BP と SP をまとめた帯も「%sのターンの終わりまで」と言う', (by, whose) => {
+    const lift = (part: 'bp' | 'sp', amount: number) => (board: WirePerspective) => statChanged(board, by, OWN.id, part, amount, '次の相手のターンの終わりまで')
+    const { timeline } = resolving(duel(), (b) => effectBegun(b, by, undefined, 'プレイ'), lift('bp', 2000), lift('sp', 500))
+
+    expect(bandsAt(timeline, 1000).at(-1)).toBe(`テスト・自分は${whose}のターンの終わりまでBP+2000、SP+500`)
+  })
+})
+
 describe('BP・SP の変化（総合ルール 第4部 第12章 5-2）', () => {
   it('数値を数え上げている 1.75 秒の間は、カードの数値を変化の前の値のまま隠し、終わったら新しい値にする', () => {
     const { timeline } = resolving(duel(), play, (b) => statChanged(b, ME, OWN.id, 'bp', 2000))

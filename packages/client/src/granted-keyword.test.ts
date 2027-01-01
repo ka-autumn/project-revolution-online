@@ -97,6 +97,17 @@ describe('カードの詳細の、与えられた誘発型能力の枠', () => {
     expect(lines.map((line) => line.textContent)).toEqual(['1 つ目の文（ターンの終わりまで）', '2 つ目の文'])
   })
 
+  // ADR-0088。期限の言葉は `view-model.ts` が見る人に合わせて決定し、部品は受け取った言葉を添えるだけである。
+  it('期限は、受け取った言葉をそのまま添える', () => {
+    const box = grantedAbilitiesBox([
+      { text: '1 つ目の文', until: '相手のターンの終わりまで' },
+      { text: '2 つ目の文', until: 'こちらのターンの終わりまで' },
+    ])
+    const [, ...lines] = box.children
+
+    expect(lines.map((line) => line.textContent)).toEqual(['1 つ目の文（相手のターンの終わりまで）', '2 つ目の文（こちらのターンの終わりまで）'])
+  })
+
   it('行頭に十字を付け、読み上げの対象から外す。「●」は付けない', () => {
     const box = grantedAbilitiesBox([{ text: '文', until: 'ターンの終わりまで' }])
     const [, line] = box.children

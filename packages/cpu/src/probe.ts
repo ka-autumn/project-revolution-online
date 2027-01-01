@@ -1,4 +1,11 @@
-import { UNTARGETED_MAY_ACTIONS, ZONE_PLACE_SPECS, defineTrap, defineUnit, hasKeyword } from '@revolution/engine'
+import {
+  UNTARGETED_MAY_ACTIONS,
+  ZONE_PLACE_SPECS,
+  changedMoveDirections,
+  defineTrap,
+  defineUnit,
+  hasKeyword,
+} from '@revolution/engine'
 import type {
   Card,
   CardId,
@@ -538,12 +545,14 @@ export function scoreInstructions(
           spChange.set(unit.id, (spChange.get(unit.id) ?? 0) + change.amount)
           total += side * change.amount * 0.5
         } else if (change.kind === '移動方向の変更') {
-          // 移動方向の置き換えそのものは 0 点にする（ADR-0071）。同じ効果が与えた能力が誘発しそうかを見積もる時に、
+          // 移動方向の変更そのものは 0 点にする（ADR-0071）。同じ効果が与えた能力が誘発しそうかを見積もる時に、
           // 変更後の向きで、攻め込めるかを判定する。
-          moveIcons.set(unit.id, change.directions)
+          moveIcons.set(unit.id, changedMoveDirections(moveIcons.get(unit.id) ?? unit.moveIcon, change))
         } else if (triggersOnWinning(change.ability) && setting.nested !== true) {
           grants.push({ target: unit.id, ability: change.ability })
-        } else {
+        } else if (!('preventsMove' in change.ability)) {
+          // 移動を妨げる能力を与えることそのものは 0 点にする（ADR-0088）。与える相手が敵と味方の両方で、
+          // 得か損かは盤面によって変化する。
           total += side * GRANT_POINTS
         }
         break

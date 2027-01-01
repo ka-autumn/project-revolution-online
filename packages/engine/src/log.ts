@@ -1,7 +1,7 @@
 import type { CreatedTrigger } from './ability.js'
 import type { BattleStep } from './battle.js'
 import { BATTLE_SPACE, isArea, rowOfArea } from './board.js'
-import type { Square, SquareIndex } from './board.js'
+import type { MoveDirection, Square, SquareIndex } from './board.js'
 import type { CardId, DuelResult, DuelState, MovedFrom } from './duel.js'
 import { loggedChangeOf } from './effect.js'
 import type {
@@ -809,7 +809,12 @@ export function loggedInstruction(
   subject: unknown,
   controller: Player,
   /** 実行してみないと分からない、命令そのものには書かれていないもの（`subject` 以外）。 */
-  outcome: { readonly declined?: true; readonly owner?: Player; readonly from?: MovedFrom } = {},
+  outcome: {
+    readonly declined?: true
+    readonly owner?: Player
+    readonly from?: MovedFrom
+    readonly moveDirections?: readonly MoveDirection[]
+  } = {},
 ): LoggedInstruction {
   switch (instruction.kind) {
     case '選ぶ': {
@@ -883,7 +888,11 @@ export function loggedInstruction(
         kind: '継続効果を作成する',
         card: instruction.target,
         duration: instruction.duration,
-        change: loggedChangeOf(instruction.change),
+        change: loggedChangeOf(
+          instruction.change.kind === '移動方向の変更' && outcome.moveDirections !== undefined
+            ? { ...instruction.change, directions: outcome.moveDirections }
+            : instruction.change,
+        ),
       }
     case 'プランを裏返す':
       return { kind: 'プランを裏返す', player: instruction.player }

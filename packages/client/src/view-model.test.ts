@@ -552,6 +552,33 @@ describe('継続効果を適用した後のデータ', () => {
       ])
     })
 
+    // ADR-0065・ADR-0088。期限は、能力を与えた効果の支配者を、見る人（先攻）に合わせて言う。能力の文はそのままにする。
+    it('与えられた能力の期限は、効果の支配者が見る人自身か相手かで言い方が違う', () => {
+      const text = 'このカードは中央のラインに移動できない。'
+      const untilOf = (until: 'ターンの終わりまで' | '次の相手のターンの終わりまで', effectController?: '先攻' | '後攻') => {
+        const ability = { text, until, ...(effectController === undefined ? {} : { effectController }) }
+        const view = unitView(withEffective([{ ...base, grantedAbilities: [ability] }]))
+        return view.kind === '表' ? view.modified?.grantedAbilities : undefined
+      }
+
+      expect(untilOf('次の相手のターンの終わりまで', '先攻')).toEqual([{ text, until: '相手のターンの終わりまで' }])
+      expect(untilOf('次の相手のターンの終わりまで', '後攻')).toEqual([{ text, until: 'こちらのターンの終わりまで' }])
+      expect(untilOf('ターンの終わりまで', '先攻')).toEqual([{ text, until: 'ターンの終わりまで' }])
+      expect(untilOf('ターンの終わりまで', '後攻')).toEqual([{ text, until: 'ターンの終わりまで' }])
+      // 効果の支配者が届かない時（古いサーバ）は、元の文のまま表示する。
+      expect(untilOf('次の相手のターンの終わりまで')).toEqual([{ text, until: '次の相手のターンの終わりまで' }])
+    })
+
+    // ADR-0073・ADR-0088。「元気」はアイコンが無いので、アイコンの並び（`keywords`）には含まれない。
+    it('スクエアのユニットの与えられたキーワード能力は、詳細の行にする分だけが含まれ、アイコンの並びは変化しない', () => {
+      const view = unitView(withEffective([{ ...base, grantedKeywords: ['元気'] }]))
+      const unchanged = unitView(withEffective([base]))
+
+      expect(view.kind === '表' && view.grantedKeywords).toEqual(['元気'])
+      expect(view.kind === '表' && view.keywords).toEqual(unchanged.kind === '表' ? unchanged.keywords : undefined)
+      expect(unchanged.kind === '表' && unchanged.grantedKeywords).toEqual([])
+    })
+
     it('何も与えられておらず、移動方向も変更されていなければ、変更後のデータは含まれない', () => {
       const view = unitView(withEffective([base]))
 
@@ -1941,6 +1968,47 @@ describe('操作ログ', () => {
         ])
       })
 
+      // ADR-0088。
+      it('移動を妨げる能力の付与は、与えられた能力の文を「」で囲んで言う', () => {
+        const prevents: LoggedContinuousChange = { kind: '移動を妨げる能力の付与', description: 'このカードは中央のラインに移動できない。' }
+
+        expect(texts(withLog(change('置いてある', prevents)))).toEqual([
+          'テスト・置いてあるはターンの終わりまで「このカードは中央のラインに移動できない。」を得た',
+        ])
+      })
+
+      // ADR-0065・ADR-0088。期限は、効果の支配者（ここでは先攻）を見る人に合わせて言う。「」の中はカードの文のまま。
+      it('期限が次の相手のターンの終わりまでの行は、支配者には「相手の」、その相手には「こちらの」と言う', () => {
+        const prevents: LoggedContinuousChange = { kind: '移動を妨げる能力の付与', description: 'このカードは中央のラインに移動できない。' }
+        const board = withLog(change('置いてある', prevents, '次の相手のターンの終わりまで'))
+
+        expect(texts(board)).toEqual(['テスト・置いてあるは相手のターンの終わりまで「このカードは中央のラインに移動できない。」を得た'])
+        expect(texts({ ...board, viewer: '後攻' })).toEqual([
+          'テスト・置いてあるはこちらのターンの終わりまで「このカードは中央のラインに移動できない。」を得た',
+        ])
+      })
+
+      it('数値の変更の行も、期限を見る人に合わせて言う', () => {
+        const board = withLog(change('置いてある', { kind: 'ＢＰの変更', amount: 1000 }, '次の相手のターンの終わりまで'))
+
+        expect(texts(board)).toEqual(['テスト・置いてあるは相手のターンの終わりまでBP+1000'])
+        expect(texts({ ...board, viewer: '後攻' })).toEqual(['テスト・置いてあるはこちらのターンの終わりまでBP+1000'])
+      })
+
+      it('「元気」の付与は、「〈カード名〉はターンの終わりまで「元気」を得た」の文になる', () => {
+        expect(texts(withLog(change('置いてある', { kind: '能力の付与', keyword: '元気' })))).toEqual([
+          'テスト・置いてあるはターンの終わりまで「元気」を得た',
+        ])
+      })
+
+      it('移動方向の追加は、追加した後の向きを矢印で言う', () => {
+        const added: LoggedContinuousChange = { kind: '移動方向の変更', method: '追加する', directions: ['上', '下', '左', '右'] }
+
+        expect(texts(withLog(change('置いてある', added)))).toEqual([
+          'テスト・置いてあるはターンの終わりまで移動方向が↑↓←→になった',
+        ])
+      })
+
       it('移動方向の変更は、矢印で言う', () => {
         expect(texts(withLog(change('置いてある', onlyUp)))).toEqual(['テスト・置いてあるはターンの終わりまで移動方向が↑になった'])
         expect(
@@ -2987,8 +3055,18 @@ describe('操作ログのまとめ', () => {
       expect(texts(board)).toEqual([
         '誘発：テスト・A',
         'テスト・Aはターンの終わりまで「このカードがバトルに勝った時、カードを1枚引く。」を得た',
-        'テスト・Aは次の相手のターンの終わりまで移動方向が↑になった',
+        'テスト・Aは相手のターンの終わりまで移動方向が↑になった',
       ])
+    })
+
+    // ADR-0065・ADR-0088。
+    it('1 行にまとめた行も、期限を見る人に合わせて言う', () => {
+      const until = '次の相手のターンの終わりまで'
+      const board = withLog(RESOLVED, change('A', wins, until), change('A', onlyUp, until))
+      const line = (whose: string) => `テスト・Aは${whose}のターンの終わりまで「このカードがバトルに勝った時、カードを1枚引く。」を得て、移動方向が↑になった`
+
+      expect(texts(board)).toEqual(['誘発：テスト・A', line('相手')])
+      expect(texts({ ...board, viewer: '後攻' })).toContain(line('こちら'))
     })
 
     it('解決が別なら、同じ対象でもまとめない', () => {
@@ -3871,9 +3949,10 @@ describe('継続効果を適用した後のキーワード能力', () => {
     })
   })
 
-  // 詳細に追加する行の文。与えられるのは「夢」だけ（エンジンの `GrantableAbility`）。
-  it('与えられた「夢」の文は、書かれた「夢」と同じ文になる', () => {
+  // 詳細に追加する行の文。与えられるキーワード能力は「夢」と「元気」（エンジンの `GrantableAbility`）。
+  it('与えられた「夢」と「元気」の文は、書かれたものと同じ文になる', () => {
     expect(grantedKeywordText('夢')).toBe('夢（プランゾーンからプレイできる）')
+    expect(grantedKeywordText('元気')).toBe('元気（元気がない敵に先にダメージを与える）')
   })
 })
 

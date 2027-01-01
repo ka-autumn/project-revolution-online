@@ -403,7 +403,8 @@ export function toWire<T extends MaybeTracked>(
     ) as Record<PlayerZone, readonly (WireVisibleCard & T)[]>
 
   // 画面は使わないので、通信には載せない（ADR-0068）。CPU が読む視点にだけある。
-  const { movedThisTurn: _movedThisTurn, ...shown } = perspective
+  // `grantedMovePreventers` は能力（関数）を持つので、通信に含まれない。
+  const { movedThisTurn: _movedThisTurn, grantedMovePreventers: _grantedMovePreventers, ...shown } = perspective
 
   return {
     ...shown,

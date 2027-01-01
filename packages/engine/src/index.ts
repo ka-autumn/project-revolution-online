@@ -14,6 +14,8 @@ export {
   hope,
   moveCosting,
   movePreventing,
+  grantedMovePreventingAbility,
+  moveDirectionChanging,
   pep,
   planReplacing,
   spirit,
@@ -45,6 +47,8 @@ export type {
   DreamAbility,
   FriendshipAbility,
   GrantedTriggeredAbility,
+  GrantedMovePreventingAbility,
+  MoveDirectionChangingAbility,
   GutsAbility,
   HopeAbility,
   AttackOccasion,
@@ -122,6 +126,7 @@ export {
   isStrategy,
   moveCostingAbilitiesOf,
   movePreventingAbilitiesOf,
+  moveDirectionChangingAbilitiesOf,
   planKeywordsOf,
   planReplacingAbilitiesOf,
   spOf,
@@ -150,7 +155,7 @@ export type {
   TriggerIcon,
   UnitCard,
 } from './card.js'
-export { appliedCard, bpModification, spModification } from './continuous.js'
+export { appliedCard, bpModification, changedMoveDirections, spModification } from './continuous.js'
 export type { BpModification, SpModification } from './continuous.js'
 export { satisfiesLevel } from './cost.js'
 export {
@@ -224,6 +229,7 @@ export {
   freeze,
   granting,
   replacingMoveDirection,
+  addingMoveDirection,
   letOpponentChooseFromMyHand,
   lookAtOpponentHand,
   lookAtOpponentHandAndDiscard,
@@ -262,6 +268,7 @@ export type {
   GrantableKeyword,
   GrantModifier,
   MoveDirectionModifier,
+  MoveDirectionChangeMethod,
   HandCondition,
   HandDisposal,
   Instruction,
@@ -304,6 +311,7 @@ export type {
   DuelPerspective,
   EffectiveKeywords,
   EffectiveUnitData,
+  GrantedMovePreventer,
   GrantedAbilityText,
   MaybeTracked,
   Tracked,

@@ -138,6 +138,7 @@ export function duelView(currentState: () => DuelState, source: ViewSource): Due
     energyCount: (player) => cardsIn(currentState(), player, 'エネルギーゾーン').length,
     // 回数だけを返すので、見せたカードとして覚えるものが無い。
     movesThisTurn: (unit) => currentState().movedThisTurn.filter((each) => each === unit.id).length,
+    activePlayer: () => currentState().turn.active,
     energyZone: () => {
       const energies = cardsIn(currentState(), controller, 'エネルギーゾーン').map(
         (instance): EnergyInZone => ({

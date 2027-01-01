@@ -294,7 +294,7 @@ describe('与えられた誘発型能力を、視点のデータが運ぶ', () =
     const enemy = projected.effective.find((each) => each.card === '攻める側')
 
     expect(guard?.grantedAbilities).toEqual([
-      { text: 'このカードがバトルに勝った時、相手に100ダメージを与える。', until: 'ターンの終わりまで' },
+      { text: 'このカードがバトルに勝った時、相手に100ダメージを与える。', until: 'ターンの終わりまで', effectController: '先攻' },
     ])
     expect(enemy).not.toHaveProperty('grantedAbilities')
     // 2 人に同じ内容が届き、JSON を通る。
